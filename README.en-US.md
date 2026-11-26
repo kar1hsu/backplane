@@ -130,6 +130,8 @@ REDIS_PASSWORD=replace-with-redis-password
 
 Set the same `redis.db` and `redis.key_prefix` in `config.yaml` on each host. Set `JWT_SECRET` on Admin hosts and use the same secret across replicas. `ADMIN_BIND_ADDRESS` defaults to loopback. For a reverse proxy on another host, set it to a host address the proxy can reach.
 
+API and Admin define their CORS policies in their respective `internal/middleware/cors.go` files. Set allowed origins with `api.cors.allow_origins` and `admin.cors.allow_origins`, or override each list in `.env` with `API_CORS_ALLOW_ORIGINS` and `ADMIN_CORS_ALLOW_ORIGINS`. Separate multiple origins with commas. A service without its own setting inherits the legacy `server.allow_origins`. An explicit empty list or no origin settings allows `*`.
+
 For each installation or upgrade, run the migration once from a designated host. After it succeeds, start each service on its assigned host. Run these commands from `deploy`.
 
 ```bash
@@ -156,7 +158,7 @@ cd backplane
 cp config/config.yaml.example config/config.yaml
 # Configure the database and Redis. Run the migration on first install and upgrades.
 go run ./services/migrate
-LOG_DIRECTORY=logs/api go run ./services/api
+go run ./services/api
 ```
 
 To start Admin, set `jwt.secret` in `config/config.yaml` to the output of `openssl rand -hex 32`. In a second terminal, run the following commands from the repository root.
@@ -164,7 +166,7 @@ To start Admin, set `jwt.secret` in `config/config.yaml` to the output of `opens
 ```bash
 npm ci --prefix services/admin/web
 npm run build --prefix services/admin/web
-LOG_DIRECTORY=logs/admin go run ./services/admin
+go run ./services/admin
 ```
 
 The Vue build writes to `services/admin/web/dist`, which Admin embeds at compile time. Go code that previously used `backplane.AdminDist` can import `github.com/kar1hsu/backplane/services/admin/web` and use `web.Dist()` to read `index.html` at the filesystem root.
@@ -178,9 +180,11 @@ go run ./services/worker
 go run ./services/scheduler
 ```
 
+The services write separate rotating files named `api.log`, `admin.log`, `worker.log`, `scheduler.log`, and `migrate.log`. Local runs use `log.directory` or `LOG_DIRECTORY`, defaulting to `logs/`. Compose mounts the `app_logs` volume at `/app/logs/`. When upgrading, point collectors that follow `app.log` or `<service>/app.log` at `<service>.log` in the log directory.
+
 ## Build Your Business Module
 
-Each service enters its own `internal/app.Run` from `main.go`. It reads its configuration, opens its logger, database pool and Redis client, and passes those dependencies to its routes and handlers. API wires upload storage and public settings queries. Admin wires JWT, Casbin, auditing and settings management. Each application drains its HTTP requests before closing its resources.
+API and Admin each enter their own `internal/app.Run` from `main.go`. Each reads its configuration, opens its logger, database pool and Redis client, and passes those dependencies to its routes and handlers. API wires upload storage and public settings queries. Admin wires JWT, Casbin, auditing and settings management. Each application drains its HTTP requests before closing its resources.
 
 API and Admin use the same `sys_config` table. API's private settings repository exposes a read-only public projection. Admin's private repository handles configuration writes. Shared table models live in `internal/model`, and runtime settings reads and the Redis cache format live in `internal/setting`.
 
@@ -229,6 +233,7 @@ backplane/
 │   ├── config/             # configuration file and environment loading
 │   ├── database/           # database connections and transactions
 │   ├── logging/            # logging and file rotation
+│   ├── middleware/         # common HTTP access logging and panic recovery
 │   ├── model/              # data models
 │   ├── password/           # password handling for login and migration
 │   ├── repository/         # shared data access
@@ -245,9 +250,13 @@ backplane/
     ├── api/
     │   ├── main.go
     │   └── internal/       # public routes, settings queries, upload middleware, responses and storage
-    ├── migrate/main.go
-    ├── scheduler/main.go
-    └── worker/main.go
+    ├── migrate/            # main.go and internal/migration for schema and seed data
+    ├── scheduler/
+    │   ├── main.go
+    │   └── internal/       # app starts the scheduler, handler defines schedules, queues and deduplication
+    └── worker/
+        ├── main.go
+        └── internal/       # app starts the consumer, handler processes email and audit log cleanup
 ```
 
 ## Quality Checks

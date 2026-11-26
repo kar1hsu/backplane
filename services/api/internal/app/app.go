@@ -25,7 +25,7 @@ func Run(ctx context.Context, cfgFile string, modules ...server.Module) error {
 		return err
 	}
 
-	log, closeLog := logging.New(cfg.Log)
+	log, closeLog := logging.New("api", cfg.Log)
 	defer closeLog()
 	log.Infof("timezone set to %s", cfg.Timezone)
 
@@ -51,7 +51,7 @@ func Run(ctx context.Context, cfgFile string, modules ...server.Module) error {
 	log.Infof("storage initialized at %s", uploadConfig.Directory)
 
 	settings := setting.NewReader(db, setting.NewCache(cache.NewRedisStore(redis, cfg.Redis.KeyPrefix)))
-	engine, err := router.New(cfg.Server, router.Dependencies{
+	engine, err := router.New(cfg.Server, cfg.CORSOrigins, router.Dependencies{
 		Log:          log,
 		Configs:      repository.NewConfigRepo(db),
 		Settings:     settings,

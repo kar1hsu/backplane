@@ -1,18 +1,19 @@
-package main
+package handler
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
 
+	"github.com/hibiken/asynq"
 	"github.com/kar1hsu/backplane/internal/task"
 	"go.uber.org/zap"
 )
 
-func emailHandler(log *zap.SugaredLogger) HandlerFunc {
-	return func(_ context.Context, payload []byte) error {
+func Email(log *zap.SugaredLogger) asynq.HandlerFunc {
+	return func(_ context.Context, job *asynq.Task) error {
 		var p task.EmailPayload
-		if err := json.Unmarshal(payload, &p); err != nil {
+		if err := json.Unmarshal(job.Payload(), &p); err != nil {
 			return fmt.Errorf("unmarshal email payload: %w", err)
 		}
 

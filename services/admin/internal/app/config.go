@@ -11,6 +11,7 @@ import (
 type Config struct {
 	config.Config `mapstructure:",squash"`
 	Port          int          `mapstructure:"-"`
+	CORSOrigins   []string     `mapstructure:"-"`
 	JWT           jwt.Config   `mapstructure:"jwt"`
 	Casbin        CasbinConfig `mapstructure:"casbin"`
 }
@@ -40,5 +41,12 @@ func LoadConfig(file string) (Config, error) {
 	if err := cfg.JWT.ValidateSecret(); err != nil {
 		return Config{}, err
 	}
-	return cfg, cfg.Server.Validate()
+	if err := cfg.Server.Validate(); err != nil {
+		return Config{}, err
+	}
+	cfg.CORSOrigins, err = config.ReadCORSOrigins(v, "admin.cors.allow_origins")
+	if err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
 }

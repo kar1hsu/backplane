@@ -29,7 +29,7 @@ func Run(ctx context.Context, configFile string) error {
 	if err := config.SetTimezone(cfg.Timezone); err != nil {
 		return err
 	}
-	log, closeLog := logging.New(cfg.Log)
+	log, closeLog := logging.New("admin", cfg.Log)
 	defer closeLog()
 	log.Infof("timezone set to %s", cfg.Timezone)
 
@@ -74,7 +74,7 @@ func Run(ctx context.Context, configFile string) error {
 	menuService := service.NewMenuService(menus, roles, apis, users, policies, sessions)
 	authService := service.NewAuthService(users, settings, sessions, tokens, log)
 
-	r, err := router.New(cfg.Server, log, router.Routes{
+	r, err := router.New(cfg.Server, cfg.CORSOrigins, log, router.Routes{
 		Auth:          handler.NewAuthHandler(authService, userService, menuService, sessions, audit),
 		Users:         handler.NewUserHandler(userService, log, tasks),
 		Roles:         handler.NewRoleHandler(service.NewRoleService(roles, menus, policies), log),

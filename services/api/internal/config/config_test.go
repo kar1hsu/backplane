@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -50,6 +51,32 @@ func TestLoadRejectsInvalidTrustedProxies(t *testing.T) {
 	t.Setenv("SERVER_TRUSTED_PROXIES", "")
 	if _, err := Load(file); err == nil || !strings.Contains(err.Error(), "server.trusted_proxies") {
 		t.Fatalf("Load() error = %v, want invalid trusted proxy error", err)
+	}
+}
+
+func TestLoadUsesOnlyAPICORS(t *testing.T) {
+	const yaml = `server:
+  allow_origins: [https://legacy.example.com]
+api:
+  cors:
+    allow_origins: [https://api.example.com]
+admin:
+  cors:
+    allow_origins: {}
+`
+	file := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(file, []byte(yaml), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("API_CORS_ALLOW_ORIGINS", "")
+	t.Setenv("ADMIN_CORS_ALLOW_ORIGINS", ",")
+	cfg, err := Load(file)
+	if err != nil || !slices.Equal(cfg.CORSOrigins, []string{"https://api.example.com"}) {
+		t.Fatalf("Load() origins = %v, error = %v", cfg.CORSOrigins, err)
+	}
+	t.Setenv("API_CORS_ALLOW_ORIGINS", ",")
+	if _, err := Load(file); err == nil || !strings.Contains(err.Error(), "api.cors.allow_origins") {
+		t.Fatalf("Load() error = %v, want API CORS error", err)
 	}
 }
 

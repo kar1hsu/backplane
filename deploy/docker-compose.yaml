@@ -4,6 +4,7 @@ name: ${GROUP_NAME:-backplane}
 # Default to the bundled MySQL and Redis. Set connection overrides for external services.
 x-app-environment: &app-environment
   SERVER_MODE: ${SERVER_MODE:-release}
+  LOG_DIRECTORY: /app/logs
   DATABASE_DRIVER: ${DATABASE_DRIVER:-}
   DATABASE_HOST: ${DATABASE_HOST:-mysql}
   DATABASE_PORT: ${DATABASE_PORT:-}
@@ -103,7 +104,6 @@ services:
     environment:
       <<: *app-environment
       SEED_ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
-      LOG_DIRECTORY: /app/logs/migrate
 
   api:
     <<: *app
@@ -115,7 +115,8 @@ services:
     environment:
       <<: *app-environment
       SERVER_PORT: "8080"
-      LOG_DIRECTORY: /app/logs/api
+      API_CORS_ALLOW_ORIGINS: ${API_CORS_ALLOW_ORIGINS:-}
+      SERVER_ALLOW_ORIGINS: ${SERVER_ALLOW_ORIGINS:-}
     volumes:
       - *app-config
       - app_logs:/app/logs
@@ -134,16 +135,15 @@ services:
       <<: *app-environment
       SERVER_ADMIN_PORT: "8081"
       JWT_SECRET: ${JWT_SECRET:-}
-      LOG_DIRECTORY: /app/logs/admin
+      ADMIN_CORS_ALLOW_ORIGINS: ${ADMIN_CORS_ALLOW_ORIGINS:-}
+      SERVER_ALLOW_ORIGINS: ${SERVER_ALLOW_ORIGINS:-}
 
   worker:
     <<: *app
     build:
       <<: *app-build
       target: worker
-    environment:
-      <<: *app-environment
-      LOG_DIRECTORY: /app/logs/worker
+    environment: *app-environment
 
   # 定时任务调度器：必须单实例，切勿 scale > 1（asynq.Scheduler 无选主）
   scheduler:
@@ -151,9 +151,7 @@ services:
     build:
       <<: *app-build
       target: scheduler
-    environment:
-      <<: *app-environment
-      LOG_DIRECTORY: /app/logs/scheduler
+    environment: *app-environment
 
 volumes:
   mysql_data:

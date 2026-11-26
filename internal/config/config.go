@@ -19,8 +19,7 @@ type Config struct {
 }
 
 type ServerConfig struct {
-	Mode         string   `mapstructure:"mode"`
-	AllowOrigins []string `mapstructure:"allow_origins"`
+	Mode string `mapstructure:"mode"`
 	// TrustedProxies lists the reverse proxies (IP or CIDR) whose
 	// X-Forwarded-For / X-Real-IP headers are honored. Empty trusts none.
 	TrustedProxies []string `mapstructure:"trusted_proxies"`
@@ -111,7 +110,6 @@ func setConfigDefaults(v *viper.Viper) {
 	v.SetDefault("timezone", "Asia/Shanghai")
 	v.SetDefault("server.mode", "debug")
 	v.SetDefault("server.trusted_proxies", []string{})
-	v.SetDefault("server.allow_origins", []string{})
 	// Register nested keys so they can also be supplied by the environment
 	// when omitted from the YAML file.
 	v.SetDefault("database.driver", "")

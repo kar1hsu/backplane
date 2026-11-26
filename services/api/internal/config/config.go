@@ -11,6 +11,7 @@ import (
 type Config struct {
 	commonconfig.Config `mapstructure:",squash"`
 	Port                int           `mapstructure:"-"`
+	CORSOrigins         []string      `mapstructure:"-"`
 	Storage             StorageConfig `mapstructure:"storage"`
 }
 
@@ -34,6 +35,10 @@ func Load(file string) (Config, error) {
 		return Config{}, fmt.Errorf("decode server.port: %w", err)
 	}
 	if err := cfg.Server.Validate(); err != nil {
+		return Config{}, err
+	}
+	cfg.CORSOrigins, err = commonconfig.ReadCORSOrigins(v, "api.cors.allow_origins")
+	if err != nil {
 		return Config{}, err
 	}
 	return cfg, nil

@@ -1,4 +1,4 @@
-package main
+package migration
 
 import (
 	"bytes"
@@ -28,8 +28,8 @@ func TestRunRejectsShortSeedPasswordBeforeConnecting(t *testing.T) {
 	if err := os.WriteFile(file, []byte("{}"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := run(file); err == nil || !strings.Contains(err.Error(), "seed.admin_password") {
-		t.Fatalf("run() error = %v, want seed password validation", err)
+	if err := Run(file); err == nil || !strings.Contains(err.Error(), "seed.admin_password") {
+		t.Fatalf("Run() error = %v, want seed password validation", err)
 	}
 }
 

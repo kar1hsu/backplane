@@ -25,6 +25,7 @@ import (
 	"github.com/kar1hsu/backplane/services/api/internal/storage"
 	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 	"gorm.io/gorm"
 )
 
@@ -49,6 +50,64 @@ func TestAPIRoutes(t *testing.T) {
 		if recorder.Code != tt.status || !strings.Contains(recorder.Body.String(), tt.body) {
 			t.Errorf("%s %s: got %d %q, want %d containing %q", tt.method, tt.path, recorder.Code, recorder.Body, tt.status, tt.body)
 		}
+	}
+}
+
+func TestAPICORS(t *testing.T) {
+	const apiOrigin = "https://api.example.com"
+	const adminOrigin = "https://admin.example.com"
+	origins := []string{apiOrigin, "https://*.legacy.example.com", "https://legacy.example.com/", `/^https://[a-z]+\.client\.example\.com$/`}
+	core, entries := observer.New(zap.InfoLevel)
+	router, err := New(config.ServerConfig{Mode: gin.TestMode}, origins, Dependencies{Log: zap.New(core).Sugar()}, extraModule{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		method string
+		path   string
+		origin string
+		status int
+		allow  string
+	}{
+		{http.MethodOptions, "/api/upload", apiOrigin, http.StatusNoContent, apiOrigin},
+		{http.MethodOptions, "/api/upload", adminOrigin, http.StatusForbidden, ""},
+		{http.MethodGet, "/api/health", apiOrigin, http.StatusOK, apiOrigin},
+		{http.MethodGet, "/api/health", adminOrigin, http.StatusForbidden, ""},
+		{http.MethodGet, "/api/health", "https://a.legacy.example.com", http.StatusForbidden, ""},
+		{http.MethodGet, "/api/health", "https://legacy.example.com", http.StatusForbidden, ""},
+		{http.MethodGet, "/api/health", "https://a.client.example.com", http.StatusOK, "https://a.client.example.com"},
+		{http.MethodGet, "/api/health", "", http.StatusOK, ""},
+		{http.MethodGet, "/api/missing", apiOrigin, http.StatusNotFound, apiOrigin},
+		{http.MethodGet, "/extra/ping", apiOrigin, http.StatusNoContent, apiOrigin},
+	}
+	for _, tt := range tests {
+		request := httptest.NewRequest(tt.method, tt.path, nil)
+		request.Header.Set("Origin", tt.origin)
+		request.Header.Set("Access-Control-Request-Method", http.MethodPost)
+		request.Header.Set("Access-Control-Request-Headers", "Authorization, Content-Type")
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, request)
+		if got := recorder.Header().Get("Access-Control-Allow-Origin"); recorder.Code != tt.status || got != tt.allow {
+			t.Errorf("%s %s with Origin %q = %d, allow %q, want %d, allow %q", tt.method, tt.path, tt.origin, recorder.Code, got, tt.status, tt.allow)
+		}
+		if tt.method == http.MethodOptions && tt.allow != "" {
+			headers := recorder.Header()
+			if !strings.Contains(headers.Get("Access-Control-Allow-Headers"), "Authorization") ||
+				!strings.Contains(headers.Get("Access-Control-Allow-Methods"), http.MethodPost) ||
+				headers.Get("Access-Control-Max-Age") != "43200" || len(headers.Values("Vary")) != 3 {
+				t.Errorf("unexpected preflight headers: %v", headers)
+			}
+		}
+	}
+	if got := entries.FilterMessage("request").Len(); got != len(tests) {
+		t.Errorf("request logger recorded %d entries for %d requests", got, len(tests))
+	}
+}
+
+func TestAPIRouterRejectsInvalidCORSOriginPattern(t *testing.T) {
+	_, err := New(config.ServerConfig{Mode: gin.TestMode}, []string{`/^https://[invalid/`}, Dependencies{Log: zap.NewNop().Sugar()})
+	if err == nil || !strings.Contains(err.Error(), "invalid origin pattern") {
+		t.Fatalf("New() error = %v, want invalid origin pattern error", err)
 	}
 }
 
@@ -163,7 +222,7 @@ func (extraModule) RegisterRoutes(rg *gin.RouterGroup) {
 func newTestRouter(t *testing.T, deps Dependencies, modules ...server.Module) *gin.Engine {
 	t.Helper()
 	deps.Log = zap.NewNop().Sugar()
-	router, err := New(config.ServerConfig{Mode: gin.TestMode}, deps, modules...)
+	router, err := New(config.ServerConfig{Mode: gin.TestMode}, nil, deps, modules...)
 	if err != nil {
 		t.Fatal(err)
 	}

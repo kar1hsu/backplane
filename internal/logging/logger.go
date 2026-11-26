@@ -2,6 +2,7 @@ package logging
 
 import (
 	"os"
+	"path/filepath"
 
 	"github.com/kar1hsu/backplane/internal/config"
 
@@ -10,8 +11,8 @@ import (
 	"gopkg.in/natefinch/lumberjack.v2"
 )
 
-// New returns the application logger and its cleanup function.
-func New(cfg config.LogConfig) (*zap.SugaredLogger, func()) {
+// New writes the service's logs to stdout and its own rotating file.
+func New(service string, cfg config.LogConfig) (*zap.SugaredLogger, func()) {
 	level := zapcore.InfoLevel
 	switch cfg.Level {
 	case "debug":
@@ -35,7 +36,7 @@ func New(cfg config.LogConfig) (*zap.SugaredLogger, func()) {
 	}
 
 	fileWriter := &lumberjack.Logger{
-		Filename:   cfg.Directory + "/app.log",
+		Filename:   filepath.Join(cfg.Directory, service+".log"),
 		MaxSize:    cfg.MaxSize,
 		MaxBackups: cfg.MaxBackups,
 		MaxAge:     cfg.MaxAge,
@@ -48,7 +49,7 @@ func New(cfg config.LogConfig) (*zap.SugaredLogger, func()) {
 		zapcore.NewCore(encoder, zapcore.AddSync(fileWriter), level),
 	)
 
-	logger := zap.New(core, zap.AddCaller(), zap.AddCallerSkip(1))
+	logger := zap.New(core, zap.AddCaller(), zap.Fields(zap.String("service", service)))
 	return logger.Sugar(), func() {
 		_ = logger.Sync()
 		_ = fileWriter.Close()

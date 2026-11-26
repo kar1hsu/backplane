@@ -5,6 +5,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/kar1hsu/backplane/internal/config"
+	sharedmiddleware "github.com/kar1hsu/backplane/internal/middleware"
 	"github.com/kar1hsu/backplane/internal/server"
 	"github.com/kar1hsu/backplane/internal/setting"
 	"github.com/kar1hsu/backplane/services/api/internal/handler"
@@ -27,9 +28,14 @@ type module struct {
 	deps Dependencies
 }
 
-func New(cfg config.ServerConfig, deps Dependencies, modules ...server.Module) (*gin.Engine, error) {
+func New(cfg config.ServerConfig, corsOrigins []string, deps Dependencies, modules ...server.Module) (*gin.Engine, error) {
+	cors, err := middleware.CORS(corsOrigins)
+	if err != nil {
+		return nil, err
+	}
 	apiModule := &module{deps: deps}
-	r, err := server.NewRouter(cfg, deps.Log, append([]server.Module{apiModule}, modules...)...)
+	r, err := server.NewRouter(cfg, deps.Log, append([]server.Module{apiModule}, modules...),
+		sharedmiddleware.RequestLogger(deps.Log), sharedmiddleware.Recovery(deps.Log), cors)
 	if err != nil {
 		return nil, err
 	}

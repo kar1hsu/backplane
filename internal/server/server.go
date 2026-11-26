@@ -13,7 +13,7 @@ type Module interface {
 	RegisterRoutes(rg *gin.RouterGroup)
 }
 
-func NewRouter(cfg config.ServerConfig, log *zap.SugaredLogger, modules ...Module) (*gin.Engine, error) {
+func NewRouter(cfg config.ServerConfig, log *zap.SugaredLogger, modules []Module, middleware ...gin.HandlerFunc) (*gin.Engine, error) {
 	gin.SetMode(cfg.Mode)
 
 	r := gin.New()
@@ -23,9 +23,7 @@ func NewRouter(cfg config.ServerConfig, log *zap.SugaredLogger, modules ...Modul
 	if err := r.SetTrustedProxies(cfg.TrustedProxies); err != nil {
 		return nil, fmt.Errorf("set trusted proxies: %w", err)
 	}
-	r.Use(gin.Recovery())
-	r.Use(corsMiddleware(cfg.AllowOrigins))
-	r.Use(requestLogger(log))
+	r.Use(middleware...)
 
 	for _, m := range modules {
 		group := r.Group("/" + m.Name())

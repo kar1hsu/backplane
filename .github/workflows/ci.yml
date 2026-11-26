@@ -30,14 +30,15 @@ jobs:
           go-version-file: go.mod
           cache-dependency-path: go.sum
 
-      - name: Build and test API with its own sources
+      - name: Build and test API, Worker, Scheduler and Migrate independently
         run: |
-          src="$RUNNER_TEMP/backplane-api-src"
-          mkdir -p "$src"
-          git archive HEAD go.mod go.sum internal services/api | tar -x -C "$src"
-          cd "$src"
-          CGO_ENABLED=0 go build -o "$RUNNER_TEMP/backplane-api" ./services/api
-          go test ./services/api/...
+          for service in api worker scheduler migrate; do
+            src="$RUNNER_TEMP/backplane-$service-src"
+            mkdir -p "$src"
+            git archive HEAD go.mod go.sum internal "services/$service" | tar -x -C "$src"
+            CGO_ENABLED=0 go -C "$src" build -o "$RUNNER_TEMP/backplane-$service" "./services/$service"
+            go -C "$src" test "./services/$service/..."
+          done
 
       - name: Validate Compose configuration
         env:

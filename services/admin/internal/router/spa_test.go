@@ -28,7 +28,7 @@ func TestAdminRoutesAndStaticFallback(t *testing.T) {
 	router, err := newRouter(fstest.MapFS{
 		"index.html":    {Data: []byte(index)},
 		"assets/app.js": {Data: []byte(asset)},
-	}, config.ServerConfig{Mode: gin.TestMode}, zap.NewNop().Sugar(), testAdminRoutes(), testModule{})
+	}, config.ServerConfig{Mode: gin.TestMode}, nil, zap.NewNop().Sugar(), testAdminRoutes(), testModule{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,5 +61,65 @@ func TestAdminRoutesAndStaticFallback(t *testing.T) {
 		if recorder.Code != tt.status || !strings.Contains(body, tt.body) || (tt.body == "" && body != "") {
 			t.Errorf("%s %s: got %d %q, want %d with body %q", tt.method, tt.path, recorder.Code, body, tt.status, tt.body)
 		}
+	}
+}
+
+func TestAdminCORS(t *testing.T) {
+	const adminOrigin = "https://admin.example.com"
+	const apiOrigin = "https://api.example.com"
+	dist := fstest.MapFS{"index.html": {Data: []byte("<html>Admin</html>")}}
+	cfg := config.ServerConfig{Mode: gin.TestMode}
+	log := zap.NewNop().Sugar()
+	router, err := newRouter(dist, cfg, []string{adminOrigin}, log, testAdminRoutes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		method string
+		path   string
+		origin string
+		status int
+		allow  string
+	}{
+		{http.MethodOptions, "/admin/login", adminOrigin, http.StatusNoContent, adminOrigin},
+		{http.MethodOptions, "/admin/profile", adminOrigin, http.StatusNoContent, adminOrigin},
+		{http.MethodOptions, "/admin/profile", apiOrigin, http.StatusForbidden, ""},
+		{http.MethodGet, "/admin/profile", adminOrigin, http.StatusUnauthorized, adminOrigin},
+		{http.MethodGet, "/admin/missing", adminOrigin, http.StatusNotFound, adminOrigin},
+		{http.MethodGet, "/dashboard/overview", adminOrigin, http.StatusOK, adminOrigin},
+		{http.MethodGet, "/dashboard/overview", apiOrigin, http.StatusForbidden, ""},
+		{http.MethodGet, "/dashboard/overview", "", http.StatusOK, ""},
+	} {
+		request := httptest.NewRequest(tt.method, tt.path, nil)
+		request.Header.Set("Origin", tt.origin)
+		request.Header.Set("Access-Control-Request-Method", http.MethodGet)
+		request.Header.Set("Access-Control-Request-Headers", "Authorization")
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, request)
+		if got := recorder.Header().Get("Access-Control-Allow-Origin"); recorder.Code != tt.status || got != tt.allow {
+			t.Errorf("%s %s with Origin %q = %d, allow %q, want %d, allow %q", tt.method, tt.path, tt.origin, recorder.Code, got, tt.status, tt.allow)
+		}
+		if tt.method == http.MethodOptions && tt.allow != "" && !strings.Contains(recorder.Header().Get("Access-Control-Allow-Headers"), "Authorization") {
+			t.Errorf("preflight did not allow Authorization: %v", recorder.Header())
+		}
+	}
+
+	openRouter, err := newRouter(dist, cfg, []string{}, log, testAdminRoutes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/dashboard/overview", nil)
+	request.Header.Set("Origin", apiOrigin)
+	recorder := httptest.NewRecorder()
+	openRouter.ServeHTTP(recorder, request)
+	if got := recorder.Header().Get("Access-Control-Allow-Origin"); recorder.Code != http.StatusOK || got != "*" {
+		t.Errorf("empty allow list returned %d, allow %q, want 200, allow *", recorder.Code, got)
+	}
+}
+
+func TestAdminRouterRejectsInvalidCORSOrigin(t *testing.T) {
+	_, err := newRouter(fstest.MapFS{}, config.ServerConfig{Mode: gin.TestMode}, []string{"example.com"}, zap.NewNop().Sugar(), testAdminRoutes())
+	if err == nil || !strings.Contains(err.Error(), "admin.cors.allow_origins") {
+		t.Fatalf("newRouter() error = %v, want Admin CORS origin error", err)
 	}
 }

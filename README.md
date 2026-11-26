@@ -130,6 +130,8 @@ REDIS_PASSWORD=replace-with-redis-password
 
 各主机的 `config.yaml` 使用相同的 `redis.db` 和 `redis.key_prefix`。Admin 主机需要设置 `JWT_SECRET`，多实例使用同一个密钥。`ADMIN_BIND_ADDRESS` 默认只绑定本机，有跨主机访问需求时可将它设为反向代理可达的宿主机地址。
 
+API 和 Admin 在各自的 `internal/middleware/cors.go` 中定义跨域策略。用 `api.cors.allow_origins`、`admin.cors.allow_origins` 分别设置允许的来源，也可在 `.env` 中用 `API_CORS_ALLOW_ORIGINS`、`ADMIN_CORS_ALLOW_ORIGINS` 覆盖，多项用逗号分隔。省略某一端的配置时，该端沿用旧的 `server.allow_origins`。显式空列表或所有来源配置均缺省时允许 `*`。
+
 部署或升级时，从一台指定主机运行一次迁移，成功后再到各自的主机启动对应服务。以下命令都在 `deploy` 目录执行。
 
 ```bash
@@ -156,7 +158,7 @@ cd backplane
 cp config/config.yaml.example config/config.yaml
 # 填写数据库与 Redis 配置，首次运行或升级时先执行迁移
 go run ./services/migrate
-LOG_DIRECTORY=logs/api go run ./services/api
+go run ./services/api
 ```
 
 启动 Admin 时，在 `config/config.yaml` 中将 `jwt.secret` 设为 `openssl rand -hex 32` 生成的值，在另一个终端从仓库根目录执行以下命令。
@@ -164,7 +166,7 @@ LOG_DIRECTORY=logs/api go run ./services/api
 ```bash
 npm ci --prefix services/admin/web
 npm run build --prefix services/admin/web
-LOG_DIRECTORY=logs/admin go run ./services/admin
+go run ./services/admin
 ```
 
 Vue 构建产物位于 `services/admin/web/dist`，Admin 在编译时将其嵌入。此前直接使用 `backplane.AdminDist` 的 Go 代码可以改用 `github.com/kar1hsu/backplane/services/admin/web` 包的 `web.Dist()`，从根目录直接读取 `index.html`。
@@ -177,6 +179,8 @@ Vue 构建产物位于 `services/admin/web/dist`，Admin 在编译时将其嵌�
 go run ./services/worker
 go run ./services/scheduler
 ```
+
+五个服务分别写入 `api.log`、`admin.log`、`worker.log`、`scheduler.log` 和 `migrate.log`，各文件独立轮转。本地日志目录由 `log.directory` 或 `LOG_DIRECTORY` 指定，默认是 `logs/`。Compose 将 `app_logs` 卷挂载到 `/app/logs/`。升级时，原先跟踪 `app.log` 或 `<服务名>/app.log` 的采集器需要改为跟踪日志目录下的 `<服务名>.log`。
 
 ## 开始写业务
 
@@ -229,6 +233,7 @@ backplane/
 │   ├── config/             # 读取配置文件与环境变量
 │   ├── database/           # 数据库连接与事务
 │   ├── logging/            # 日志与文件轮转
+│   ├── middleware/         # 共用的 HTTP 请求日志和异常恢复
 │   ├── model/              # 数据模型
 │   ├── password/           # 登录与迁移共用的密码处理
 │   ├── repository/         # 共用数据访问
@@ -245,14 +250,18 @@ backplane/
     ├── api/
     │   ├── main.go
     │   └── internal/       # 公开路由、配置查询、上传中间件、响应和存储
-    ├── migrate/main.go
-    ├── scheduler/main.go
-    └── worker/main.go
+    ├── migrate/            # main.go 与 internal/migration 下的建表、种子数据
+    ├── scheduler/
+    │   ├── main.go
+    │   └── internal/       # app 启停调度器，handler 定义定时任务、队列与去重时间
+    └── worker/
+        ├── main.go
+        └── internal/       # app 启停消费者，handler 执行邮件和操作日志清理任务
 ```
 
 ## 质量检查
 
-GitHub Actions 分别在仅含公共包和目标服务源码的目录中构建并测试 API 与 Admin，同时检查 Compose 配置和 Admin 的前端嵌入。可在仓库根目录运行以下命令检查前端和 Go 代码。
+GitHub Actions 分别在仅含公共包和目标服务源码的目录中构建并测试五个服务，同时检查 Compose 配置和 Admin 的前端嵌入。可在仓库根目录运行以下命令检查前端和 Go 代码。
 
 ```bash
 npm ci --prefix services/admin/web

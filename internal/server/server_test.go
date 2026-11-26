@@ -32,7 +32,7 @@ func TestNewRouterClientIPTrustedProxies(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := config.ServerConfig{Mode: gin.TestMode, TrustedProxies: tt.proxies}
-			router, err := NewRouter(cfg, zap.NewNop().Sugar(), clientIPModule("probe"))
+			router, err := NewRouter(cfg, zap.NewNop().Sugar(), []Module{clientIPModule("probe")})
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -78,6 +79,30 @@ func TestLoadConfigAdminPortAndEnvOverrides(t *testing.T) {
 	}
 	if cfg.Log.Directory != os.Getenv("LOG_DIRECTORY") {
 		t.Fatalf("log.directory = %q, want %q", cfg.Log.Directory, os.Getenv("LOG_DIRECTORY"))
+	}
+}
+
+func TestLoadConfigUsesOnlyAdminCORS(t *testing.T) {
+	const yaml = `server:
+  allow_origins: [https://legacy.example.com]
+api:
+  cors:
+    allow_origins: {}
+admin:
+  cors:
+    allow_origins: [https://admin.example.com]
+`
+	file := writeTestConfig(t, yaml)
+	t.Setenv("JWT_SECRET", strings.Repeat("s", minJWTSecretLen))
+	t.Setenv("API_CORS_ALLOW_ORIGINS", ",")
+	t.Setenv("ADMIN_CORS_ALLOW_ORIGINS", " https://admin-a.example.com, https://admin-b.example.com ")
+	cfg, err := LoadConfig(file)
+	if err != nil || !slices.Equal(cfg.CORSOrigins, []string{"https://admin-a.example.com", "https://admin-b.example.com"}) {
+		t.Fatalf("LoadConfig() origins = %v, error = %v", cfg.CORSOrigins, err)
+	}
+	t.Setenv("ADMIN_CORS_ALLOW_ORIGINS", ",")
+	if _, err := LoadConfig(file); err == nil || !strings.Contains(err.Error(), "admin.cors.allow_origins") {
+		t.Fatalf("LoadConfig() error = %v, want Admin CORS error", err)
 	}
 }
 

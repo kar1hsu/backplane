@@ -6,14 +6,20 @@ server:
   port: 8080       # 公共 API 端口
   admin_port: 8081 # 管理端 HTTP 端口
   mode: debug # debug | release | test
-  # 允许的跨域来源；留空或不配置则回退为 "*"。生产环境建议配置显式白名单：
-  # allow_origins:
-  #   - https://admin.example.com
   # 可信反向代理（IP 或 CIDR）。只有来自这些地址的 X-Forwarded-For / X-Real-IP 才会被采信，
   # 留空表示不信任任何代理、直接使用连接来源 IP。部署在 Nginx / LB 之后时需配置：
   # trusted_proxies:
   #   - 127.0.0.1
   #   - 10.0.0.0/8
+
+# 两个 HTTP 服务分别读取自己的跨域来源。省略时沿用旧的 server.allow_origins。
+# 显式 [] 或没有任何来源配置时使用 "*"。
+# api:
+#   cors:
+#     allow_origins: ["https://app.example.com", "https://www.example.com"]
+# admin:
+#   cors:
+#     allow_origins: ["https://admin.example.com"]
 
 database:
   driver: mysql # mysql | postgres
@@ -59,7 +65,7 @@ task:
 log:
   level: info       # debug | info | warn | error
   format: console   # console | json
-  directory: logs    # 文件日志目录；当前文件为 app.log
+  directory: logs   # 每个服务在该目录写自己的文件，如 api.log、admin.log
   max_size: 100      # MB，达到大小后轮转，不按天主动切分
   max_backups: 10    # 保留旧日志文件数量
   max_age: 30        # days，文件日志旧文件最长保留天数；0 表示不按天数清理。数据库操作日志由系统配置 log.operation_retain_days 控制

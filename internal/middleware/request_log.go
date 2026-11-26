@@ -1,4 +1,4 @@
-package server
+package middleware
 
 import (
 	"time"
@@ -7,7 +7,7 @@ import (
 	"go.uber.org/zap"
 )
 
-func requestLogger(log *zap.SugaredLogger) gin.HandlerFunc {
+func RequestLogger(log *zap.SugaredLogger) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		start := time.Now()
 		path := c.Request.URL.Path
