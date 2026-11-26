@@ -1,6 +1,6 @@
 # Backplane
 
-[![CI](https://github.com/kar1hsu/backplane/actions/workflows/ci.yml/badge.svg)](https://github.com/kar1hsu/backplane/actions/workflows/ci.yml)
+[![2.0.0 CI](https://github.com/kar1hsu/backplane/actions/workflows/ci.yml/badge.svg?branch=2.0.0)](https://github.com/kar1hsu/backplane/actions/workflows/ci.yml?query=branch%3A2.0.0)
 
 简体中文 | [English](README.en-US.md)
 
@@ -8,55 +8,34 @@ Backplane 是一个可以直接用于业务开发的 Go 模块化后台管理框
 
 它已经准备好后台项目最常见、也最容易重复造轮子的部分：用户与角色、按钮级 RBAC、权限策略自动同步、运行时系统配置、操作审计、任务队列、文件上传和 Docker 部署。你可以保留这些基础能力，把精力放在自己的业务模块上。
 
-> 管理端提供两套实现：`master` 使用 Element Plus；[`naive-ui`](https://github.com/kar1hsu/backplane/tree/naive-ui) 分支使用 Naive UI。
+本文对应 `2.0.0` 分支，管理端使用 Element Plus。本版重做了系统配置的列表和编辑体验，并新增数据字典管理。[Naive UI 版文档](https://github.com/kar1hsu/backplane/blob/naive-ui/README.md)
 
 ## 界面预览
 
-### master · Element Plus
+截图基于本版的首次安装数据，另行添加了用于演示的用户、角色和字典。
 
 | 登录 | 控制台 |
 | --- | --- |
 | ![Element Plus 登录页](docs/images/login-element-plus.png) | ![Element Plus 控制台](docs/images/admin-element-plus.png) |
 
+| 系统配置 | 数据字典 |
+| --- | --- |
+| ![系统配置列表](docs/images/settings-element-plus.png) | ![数据字典列表](docs/images/dictionaries-element-plus.png) |
+
+| 编辑配置 | 管理字典条目 |
+| --- | --- |
+| ![系统配置编辑抽屉](docs/images/settings-edit-element-plus.png) | ![数据字典条目编辑](docs/images/dictionary-items-element-plus.png) |
+
 <details>
-<summary>查看 Element Plus 核心功能页面</summary>
+<summary>查看用户、角色、菜单和操作日志</summary>
 
 | 用户管理 | 角色管理 |
 | --- | --- |
 | ![Element Plus 用户管理](docs/images/users-element-plus.png) | ![Element Plus 角色管理](docs/images/roles-element-plus.png) |
 
-| 菜单与按钮权限 | 系统配置 |
+| 菜单与按钮权限 | 操作日志 |
 | --- | --- |
-| ![Element Plus 菜单管理](docs/images/menus-element-plus.png) | ![Element Plus 系统配置](docs/images/settings-element-plus.png) |
-
-![Element Plus 操作日志](docs/images/operation-logs-element-plus.png)
-
-</details>
-
-### naive-ui · Naive UI
-
-Naive UI 重构版位于 [`naive-ui`](https://github.com/kar1hsu/backplane/tree/naive-ui) 分支：
-
-```bash
-git switch naive-ui
-```
-
-| 登录 | 控制台 |
-| --- | --- |
-| ![Naive UI 登录页](docs/images/login-naive-ui.png) | ![Naive UI 控制台](docs/images/admin-naive-ui.png) |
-
-<details>
-<summary>查看 Naive UI 核心功能页面</summary>
-
-| 用户管理 | 角色管理 |
-| --- | --- |
-| ![Naive UI 用户管理](docs/images/users-naive-ui.png) | ![Naive UI 角色管理](docs/images/roles-naive-ui.png) |
-
-| 菜单与按钮权限 | 系统配置 |
-| --- | --- |
-| ![Naive UI 菜单管理](docs/images/menus-naive-ui.png) | ![Naive UI 系统配置](docs/images/settings-naive-ui.png) |
-
-![Naive UI 操作日志](docs/images/operation-logs-naive-ui.png)
+| ![Element Plus 菜单管理](docs/images/menus-element-plus.png) | ![Element Plus 操作日志](docs/images/operation-logs-element-plus.png) |
 
 </details>
 
@@ -85,10 +64,10 @@ git switch naive-ui
 
 API、Admin 和 Scheduler 各运行一个容器。只有消费队列的 Worker 支持在同一台服务器上扩容，默认一个容器。首次安装或升级时，应用等待一次性任务 `migrate` 成功后启动。
 
-安装 Git 和 Docker 后，执行以下命令完成首次安装。升级时切换到新版本，在 `deploy` 目录执行最后一条命令。
+安装 Git 和 Docker 后，执行以下命令完成首次安装。已有仓库可用 `git fetch origin` 和 `git switch 2.0.0` 切换到本版。升级时继续使用原有配置文件，并在 `deploy` 目录执行最后一条命令。
 
 ```bash
-git clone git@github.com:kar1hsu/backplane.git
+git clone --branch 2.0.0 https://github.com/kar1hsu/backplane.git
 cd backplane/deploy
 
 cp .env.example .env
@@ -97,7 +76,7 @@ cp ../config/config.yaml.example config.yaml
 docker compose up -d --build api admin worker scheduler
 ```
 
-API 默认监听 `8080`，可以访问 [API 健康检查](http://localhost:8080/api/health)。Admin 同时提供 Vue 页面和 `/admin/*` 管理接口，默认发布到 [127.0.0.1:8081](http://127.0.0.1:8081)。宿主机端口由 `.env` 中的 `API_PORT` 和 `ADMIN_PORT` 控制，`ADMIN_BIND_ADDRESS` 控制管理端的监听地址。MySQL、PostgreSQL 和 Redis 的宿主机端口只绑定在本机。
+Admin 默认在 `127.0.0.1:8081` 提供 Vue 后台和 `/admin/*` 管理接口。API 默认使用 `8080`。宿主机端口由 `.env` 中的 `API_PORT` 和 `ADMIN_PORT` 控制，`ADMIN_BIND_ADDRESS` 控制管理端的绑定地址。MySQL、PostgreSQL 和 Redis 的宿主机端口只绑定在本机。[后台登录](http://127.0.0.1:8081/#/login) · [API 健康检查](http://127.0.0.1:8080/api/health)
 
 API 和 Admin 共用数据库和 Redis。当前版本已完成迁移且依赖正在运行时，可在 `deploy` 目录选择对应命令更新 API 或 Admin。
 
@@ -110,11 +89,11 @@ docker compose up -d --build --no-deps admin
 
 `migrate` 按版本执行 MySQL 或 PostgreSQL 的 SQL 脚本，并初始化基础权限、默认配置和超级管理员 `admin`。初始密码取自 `ADMIN_PASSWORD`，留空时可在首次初始化后通过 `docker compose logs migrate` 查看随机密码。登录后请修改密码。
 
-已有数据库可直接运行同一项迁移。原有配置默认启用，迁移保留已有配置值、菜单和角色授权。数据字典入口追加到系统配置所在的菜单分组，初始授予 `admin`，其他角色可在「角色管理」中分配。旧的 `GET /api/configs/public` 已移除。
+首次安装时，「系统管理」按系统配置、数据字典、操作日志的顺序显示这三个菜单。升级时，原有配置默认启用，迁移保留已有配置值、菜单和角色授权。新增的数据字典入口追加到系统配置所在的菜单分组，权限授予 `admin` 角色，其他角色可在「角色管理」中分配。旧的 `GET /api/configs/public` 已移除。[字典及权限迁移 SQL](apps/migrate/internal/migration/sql/common/data/0002_dictionary_resources.sql)
 
 站点、用户、安全和日志的 12 条内置配置由同一份 SQL 提供。它只补充缺失的键，包括自定义名称、值和历史删除状态在内的已有记录都予以保留。首次安装的菜单、API 和角色绑定也由 SQL 初始化，初始管理员密码在安装时生成或从环境读取，再以 bcrypt 哈希写入。[配置初始数据](apps/migrate/internal/migration/sql/common/data/0003_runtime_settings.sql) · [首次安装 SQL](apps/migrate/internal/migration/sql/common/bootstrap)
 
-从旧版 Compose 升级时，使用原项目名和数据卷，切换前用旧 Compose 文件执行 `docker compose stop server` 释放 `8080`。已有反向代理应将 `/api/*` 发往 API，将 `/admin/*` 和后台页面、静态资源发往 Admin。
+从仍使用 `server` 容器的旧版 Compose 升级时，保留原项目名和数据卷，切换前用旧 Compose 文件执行 `docker compose stop server` 释放 `8080`。已有反向代理应将 `/api/*` 发往 API，将 `/admin/*` 和后台页面、静态资源发往 Admin。
 
 ### 数据库、Redis 和 CORS 配置
 
@@ -143,7 +122,7 @@ API 和 Admin 在各自的 `internal/middleware/cors.go` 中定义跨域策略�
 
 ### Worker 扩容
 
-在 `deploy/.env` 中设置 `WORKER_REPLICAS`，默认值为 `1`。以下示例运行三个 Worker 容器。
+在 `deploy/.env` 中设置 `WORKER_REPLICAS`，默认值为 `1`。以下示例在同一台服务器上运行三个 Worker 容器。
 
 ```dotenv
 WORKER_REPLICAS=3
@@ -164,7 +143,7 @@ Compose 将共享的 `app_logs` 卷挂载到 `/app/logs/`。每个 Worker 在 `w
 需要 Go 1.25+、MySQL 8+ 或 PostgreSQL 14+，以及 Redis 6+。构建 Admin 的前端另需 Node.js 20+。
 
 ```bash
-git clone git@github.com:kar1hsu/backplane.git
+git clone --branch 2.0.0 https://github.com/kar1hsu/backplane.git
 cd backplane
 
 cp config/config.yaml.example config/config.yaml
@@ -183,9 +162,9 @@ go run ./apps/admin
 
 Vue 构建产物位于 `web/admin/dist`，Admin 在编译时将其嵌入。此前直接使用 `backplane.AdminDist` 的 Go 代码可以改用 `github.com/kar1hsu/backplane/web/admin` 包的 `admin.Dist()`，从根目录直接读取 `index.html`。
 
-两个 Go 进程分别读取 `server.port` 和 `server.admin_port`。在 `web/admin` 运行 `npm run dev` 时，Vite 将 `/api` 代理到 `8080`，`/admin` 代理到 `8081`。[前端开发入口](http://localhost:5173)
+API 和 Admin 分别读取 `server.port` 和 `server.admin_port`。本地首次登录使用 `seed.admin_password` 或迁移命令打印的随机密码。在 `web/admin` 运行 `npm run dev` 时，Vite 将 `/api` 代理到 `8080`，`/admin` 代理到 `8081`。[后台登录](http://127.0.0.1:8081/#/login) · [前端开发入口](http://localhost:5173/#/login)
 
-任务消费者和定时调度器按需独立启动：
+需要处理队列或定时任务时，可从仓库根目录启动相应进程。同时运行 Worker 和 Scheduler 时，请在两个终端分别执行以下命令。
 
 ```bash
 go run ./apps/worker
@@ -274,7 +253,7 @@ backplane/
 
 ## 质量检查
 
-GitHub Actions 独立构建并测试五个服务，检查 Compose 配置，并在 MySQL 和 PostgreSQL 上分别执行两次迁移。只有 Admin 构建需要 `web/admin` 的前端产物。可在仓库根目录运行以下命令检查前端和 Go 代码。
+向 `2.0.0` 或 `master` 推送提交，或向这两个分支发起或更新 PR，都会触发 GitHub Actions CI。工作流独立构建并测试五个服务，检查 Compose 配置，并在 MySQL 和 PostgreSQL 上分别执行两次迁移。只有 Admin 构建需要 `web/admin` 的前端产物。可在仓库根目录运行以下命令检查前端和 Go 代码。
 
 ```bash
 npm ci --prefix web/admin
@@ -287,6 +266,6 @@ golangci-lint run
 
 ## 致谢
 
-感谢 [Gin](https://gin-gonic.com/)、[GORM](https://gorm.io/)、[Casbin](https://casbin.org/)、[Vue](https://vuejs.org/)、[Element Plus](https://element-plus.org/) 以及 [Naive UI](https://www.naiveui.com/) 等开源项目。`naive-ui` 分支的界面重构建立在 Naive UI 之上。
+感谢 [Gin](https://gin-gonic.com/)、[GORM](https://gorm.io/)、[Casbin](https://casbin.org/)、[Vue](https://vuejs.org/) 和 [Element Plus](https://element-plus.org/) 等开源项目。
 
 如果 Backplane 对你有帮助，欢迎在 [GitHub](https://github.com/kar1hsu/backplane) 点一个 Star，也欢迎提交 Issue 和 Pull Request。

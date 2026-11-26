@@ -1,6 +1,6 @@
 # Backplane
 
-[![CI](https://github.com/kar1hsu/backplane/actions/workflows/ci.yml/badge.svg)](https://github.com/kar1hsu/backplane/actions/workflows/ci.yml)
+[![2.0.0 CI](https://github.com/kar1hsu/backplane/actions/workflows/ci.yml/badge.svg?branch=2.0.0)](https://github.com/kar1hsu/backplane/actions/workflows/ci.yml?query=branch%3A2.0.0)
 
 English | [简体中文](README.md)
 
@@ -8,55 +8,34 @@ Backplane is a modular Go admin framework. All applications share one Go module 
 
 It provides the infrastructure most admin projects repeatedly rebuild: users and roles, button-level RBAC, automatic policy synchronization, runtime settings, operation auditing, task queues, file uploads, and Docker deployment. Keep the foundation and focus on your business modules.
 
-> Two admin interfaces are available: `master` uses Element Plus, while the [`naive-ui`](https://github.com/kar1hsu/backplane/tree/naive-ui) branch uses Naive UI.
+This guide covers the `2.0.0` branch and its Element Plus admin panel. This version redesigns the runtime settings list and editor and adds data dictionary management. [Naive UI documentation](https://github.com/kar1hsu/backplane/blob/naive-ui/README.en-US.md)
 
 ## Screenshots
 
-### master · Element Plus
+The screenshots show a fresh installation with sample users, roles, and dictionaries added for demonstration.
 
 | Login | Dashboard |
 | --- | --- |
 | ![Element Plus login](docs/images/login-element-plus.png) | ![Element Plus dashboard](docs/images/admin-element-plus.png) |
 
+| Runtime settings | Data dictionaries |
+| --- | --- |
+| ![Runtime settings list](docs/images/settings-element-plus.png) | ![Data dictionary list](docs/images/dictionaries-element-plus.png) |
+
+| Edit a setting | Manage dictionary items |
+| --- | --- |
+| ![Runtime settings editor](docs/images/settings-edit-element-plus.png) | ![Data dictionary item editor](docs/images/dictionary-items-element-plus.png) |
+
 <details>
-<summary>View the Element Plus core pages</summary>
+<summary>View users, roles, menus, and operation logs</summary>
 
 | Users | Roles |
 | --- | --- |
 | ![Element Plus user management](docs/images/users-element-plus.png) | ![Element Plus role management](docs/images/roles-element-plus.png) |
 
-| Menus and button permissions | Runtime settings |
+| Menus and button permissions | Operation logs |
 | --- | --- |
-| ![Element Plus menu management](docs/images/menus-element-plus.png) | ![Element Plus runtime settings](docs/images/settings-element-plus.png) |
-
-![Element Plus operation logs](docs/images/operation-logs-element-plus.png)
-
-</details>
-
-### naive-ui · Naive UI
-
-The Naive UI redesign lives on the [`naive-ui`](https://github.com/kar1hsu/backplane/tree/naive-ui) branch:
-
-```bash
-git switch naive-ui
-```
-
-| Login | Dashboard |
-| --- | --- |
-| ![Naive UI login](docs/images/login-naive-ui.png) | ![Naive UI dashboard](docs/images/admin-naive-ui.png) |
-
-<details>
-<summary>View the Naive UI core pages</summary>
-
-| Users | Roles |
-| --- | --- |
-| ![Naive UI user management](docs/images/users-naive-ui.png) | ![Naive UI role management](docs/images/roles-naive-ui.png) |
-
-| Menus and button permissions | Runtime settings |
-| --- | --- |
-| ![Naive UI menu management](docs/images/menus-naive-ui.png) | ![Naive UI runtime settings](docs/images/settings-naive-ui.png) |
-
-![Naive UI operation logs](docs/images/operation-logs-naive-ui.png)
+| ![Element Plus menu management](docs/images/menus-element-plus.png) | ![Element Plus operation logs](docs/images/operation-logs-element-plus.png) |
 
 </details>
 
@@ -85,10 +64,10 @@ git switch naive-ui
 
 API, Admin, and Scheduler each run in one container. The queue worker is the only application that supports multiple replicas on the same server. It defaults to one container. On first installation or upgrade, the applications start after the one-off `migrate` job succeeds.
 
-Install Git and Docker, then run the following commands for the first installation. To upgrade, switch to the new version and run the last command from `deploy`.
+Install Git and Docker, then run the following commands for a first installation. For an existing checkout, run `git fetch origin` and `git switch 2.0.0` to switch to this version. For an upgrade, keep your existing configuration files and run the last command from `deploy`.
 
 ```bash
-git clone git@github.com:kar1hsu/backplane.git
+git clone --branch 2.0.0 https://github.com/kar1hsu/backplane.git
 cd backplane/deploy
 
 cp .env.example .env
@@ -97,7 +76,7 @@ cp ../config/config.yaml.example config.yaml
 docker compose up -d --build api admin worker scheduler
 ```
 
-The API listens on port `8080` by default. Use the [API health endpoint](http://localhost:8080/api/health) to check it. Admin serves the Vue panel and `/admin/*` on [127.0.0.1:8081](http://127.0.0.1:8081). Set `API_PORT` and `ADMIN_PORT` in `.env` to change the published ports. `ADMIN_BIND_ADDRESS` controls the host address for Admin. MySQL, PostgreSQL, and Redis publish their ports on loopback.
+Admin serves the Vue panel and `/admin/*` at `127.0.0.1:8081` by default. The API uses port `8080`. Set `API_PORT` and `ADMIN_PORT` in `.env` to change the published ports. `ADMIN_BIND_ADDRESS` controls the host address for Admin. MySQL, PostgreSQL, and Redis publish their ports on loopback. [Admin login](http://127.0.0.1:8081/#/login) · [API health check](http://127.0.0.1:8080/api/health)
 
 API and Admin share a database and Redis instance. Once the current version's migration has completed and its dependencies are running, use the corresponding command from `deploy` to update either service.
 
@@ -110,11 +89,11 @@ To build an image separately, run `docker compose build api` or `docker compose 
 
 The `migrate` job runs versioned SQL for MySQL or PostgreSQL and seeds permissions, default settings, and the `admin` account. Its initial password comes from `ADMIN_PASSWORD`. If the value is empty, retrieve the generated password with `docker compose logs migrate` after the first migration. Change it after signing in.
 
-Run the same migration on an existing database. Existing settings start enabled and retain their stored values. The migration appends Data Dictionaries to the settings menu group and grants it to `admin`. Other roles can be granted access in Role Management. Existing menus and role grants are preserved. The former `GET /api/configs/public` endpoint has been removed.
+On a fresh installation, the System Management group lists Runtime Settings, Data Dictionaries, and Operation Logs in that order. On upgrade, existing settings start enabled and retain their stored values. The migration preserves existing menus and role grants and appends the new Data Dictionaries entry to the group containing Runtime Settings. It grants access to the `admin` role. Assign other roles access in Role Management. The former `GET /api/configs/public` endpoint has been removed. [Dictionary and permission migration SQL](apps/migrate/internal/migration/sql/common/data/0002_dictionary_resources.sql)
 
 One SQL file supplies the 12 built-in site, user, security, and log settings. It inserts missing keys and preserves existing names, values, and deletion status. First-install SQL also initializes menus, APIs, and role bindings. The installer hashes the generated or configured administrator password with bcrypt before inserting it. [Initial settings](apps/migrate/internal/migration/sql/common/data/0003_runtime_settings.sql) · [First-install SQL](apps/migrate/internal/migration/sql/common/bootstrap)
 
-To upgrade an existing Compose installation, use the same project name and volumes. Free port `8080` by running `docker compose stop server` with the old Compose file before the cutover. Route `/api/*` to the API and `/admin/*`, admin pages, and frontend assets to Admin in any existing reverse proxy.
+If your old Compose installation still uses the `server` container, keep the same project name and volumes. Before the cutover, run `docker compose stop server` with the old Compose file to free port `8080`. Route `/api/*` to the API and `/admin/*`, admin pages, and frontend assets to Admin in any existing reverse proxy.
 
 ### Database, Redis, and CORS Settings
 
@@ -143,7 +122,7 @@ API and Admin define their CORS policies in their respective `internal/middlewar
 
 ### Scaling Worker
 
-Set `WORKER_REPLICAS` in `deploy/.env`. It defaults to `1`. For example, the following setting runs three Worker containers.
+Set `WORKER_REPLICAS` in `deploy/.env`. It defaults to `1`. The following example runs three Worker containers on one server.
 
 ```dotenv
 WORKER_REPLICAS=3
@@ -164,7 +143,7 @@ Compose mounts the shared `app_logs` volume at `/app/logs/`. Each Worker writes 
 Local development requires Go 1.25+, MySQL 8+ or PostgreSQL 14+, and Redis 6+. Building the Admin frontend also requires Node.js 20+.
 
 ```bash
-git clone git@github.com:kar1hsu/backplane.git
+git clone --branch 2.0.0 https://github.com/kar1hsu/backplane.git
 cd backplane
 
 cp config/config.yaml.example config/config.yaml
@@ -183,9 +162,9 @@ go run ./apps/admin
 
 The Vue build writes to `web/admin/dist`, which Admin embeds at compile time. Go code that previously used `backplane.AdminDist` can import `github.com/kar1hsu/backplane/web/admin` and use `admin.Dist()` to read `index.html` at the filesystem root.
 
-The API reads `server.port` and Admin reads `server.admin_port`. Running `npm run dev` in `web/admin` proxies `/api` to port `8080` and `/admin` to port `8081`. [Frontend development server](http://localhost:5173)
+The API reads `server.port` and Admin reads `server.admin_port`. For the first local login, use `seed.admin_password` or the random password printed by the migration command. Running `npm run dev` in `web/admin` proxies `/api` to port `8080` and `/admin` to port `8081`. [Admin login](http://127.0.0.1:8081/#/login) · [Frontend development server](http://localhost:5173/#/login)
 
-Start the task worker and scheduler as separate processes when needed:
+Start the Worker or Scheduler from the repository root as needed. To run both, use a separate terminal for each command.
 
 ```bash
 go run ./apps/worker
@@ -274,7 +253,7 @@ backplane/
 
 ## Quality Checks
 
-GitHub Actions builds and tests each application independently, checks the Compose configuration, and runs migrations twice on both MySQL and PostgreSQL. Only Admin requires the frontend built from `web/admin`. Run the frontend and Go checks from the repository root.
+GitHub Actions runs CI on pushes to `2.0.0` and `master`, and on pull requests targeting either branch. The workflow builds and tests each application independently, checks the Compose configuration, and runs migrations twice on both MySQL and PostgreSQL. Only Admin requires the frontend built from `web/admin`. Run the frontend and Go checks from the repository root.
 
 ```bash
 npm ci --prefix web/admin
@@ -287,6 +266,6 @@ golangci-lint run
 
 ## Acknowledgements
 
-Thanks to [Gin](https://gin-gonic.com/), [GORM](https://gorm.io/), [Casbin](https://casbin.org/), [Vue](https://vuejs.org/), [Element Plus](https://element-plus.org/), [Naive UI](https://www.naiveui.com/), and the wider open-source community. The `naive-ui` redesign is built on Naive UI.
+Thanks to [Gin](https://gin-gonic.com/), [GORM](https://gorm.io/), [Casbin](https://casbin.org/), [Vue](https://vuejs.org/), [Element Plus](https://element-plus.org/), and the wider open-source community.
 
 If Backplane helps you, please consider giving the [GitHub repository](https://github.com/kar1hsu/backplane) a Star. Issues and pull requests are welcome.
