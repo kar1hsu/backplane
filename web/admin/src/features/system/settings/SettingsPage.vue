@@ -1,18 +1,20 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { isAxiosError } from 'axios'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/store/user'
 import { batchUpdateConfigs, deleteConfig, listConfigs, refreshConfig, type ConfigRecord } from './api'
-import { configOptions, editorValue, messageOf, validateValue } from './form'
+import { configOptions, editorValue, messageOf, optionsForStoredValue, validateValue } from './form'
 import { formatSettingJson } from './format-json'
 import ConfigDrawer from './ConfigDrawer.vue'
 import ConfigValueInput from './ConfigValueInput.vue'
 
 const user = useUserStore()
-const canRead = computed(() => user.hasPermission('system:config:list'))
-const canEdit = computed(() => user.hasPermission('system:config:edit'))
-const canAdd = computed(() => user.hasPermission('system:config:add'))
-const canDelete = computed(() => user.hasPermission('system:config:delete'))
+const canRead = ref(false)
+const forbidden = ref(false)
+const canEdit = computed(() => canRead.value && user.hasPermission('system:config:edit'))
+const canAdd = computed(() => canRead.value && user.hasPermission('system:config:add'))
+const canDelete = computed(() => canRead.value && user.hasPermission('system:config:delete'))
 const rows = ref<ConfigRecord[]>([])
 const loading = ref(false)
 const error = ref('')
@@ -39,10 +41,17 @@ async function load() {
     const { data } = await listConfigs()
     if (sequence !== listSequence) return
     rows.value = (data ?? []).map(row => ({ ...row, enabled: row.enabled ?? true }))
+    canRead.value = true
+    forbidden.value = false
   } catch (cause) {
     if (sequence !== listSequence) return
     rows.value = []
-    error.value = messageOf(cause)
+    canRead.value = false
+    forbidden.value = isAxiosError(cause) && cause.response?.status === 403
+    drawer.value = false
+    preview.value = undefined
+    endBatch()
+    if (!forbidden.value) error.value = messageOf(cause)
   } finally {
     if (sequence === listSequence) loading.value = false
   }
@@ -66,6 +75,9 @@ const saving = ref(false)
 const batchError = ref('')
 const changes = computed(() => batch.value ? rows.value.filter(row =>
   row.editable !== false && drafts.value[row.id] !== editorValue(row.type, row.value)) : [])
+function rowOptions(row: ConfigRecord) {
+  return optionsForStoredValue(configOptions(row.options), row.value)
+}
 function startBatch() {
   drafts.value = Object.fromEntries(rows.value.map(row => [row.id, editorValue(row.type, row.value)]))
   batchError.value = ''
@@ -88,7 +100,7 @@ async function saveBatch() {
   if (saving.value || !canEdit.value || !changes.value.length) return
   batchError.value = ''
   for (const row of changes.value) {
-    const problem = validateValue(row.type, drafts.value[row.id], configOptions(row.options))
+    const problem = validateValue(row.type, drafts.value[row.id], rowOptions(row))
     if (problem) { batchError.value = row.key + '：' + problem; return }
   }
   saving.value = true
@@ -124,19 +136,12 @@ async function remove(row: ConfigRecord) {
 function resetFilter() {
   Object.assign(filter, { keyword: '', group: '', enabled: '' })
 }
-watch(canRead, allowed => {
-  if (allowed) { void load(); return }
-  ++listSequence
-  rows.value = []
-  drawer.value = false
-  preview.value = undefined
-  endBatch()
-  loading.value = false
-}, { immediate: true })
+onMounted(load)
+onBeforeUnmount(() => { ++listSequence })
 </script>
 
 <template>
-  <el-card v-if="canRead">
+  <el-card v-if="!forbidden">
     <template #header>
       <div class="heading">
         <h2>系统配置</h2>
@@ -175,7 +180,7 @@ watch(canRead, allowed => {
       <el-table-column label="配置值" min-width="175">
         <template #default="{ row }">
           <ConfigValueInput v-if="batch && row.editable !== false" v-model="drafts[row.id]" compact
-            :disabled="saving || !canEdit" :type="row.type" :options="configOptions(row.options)" />
+            :disabled="saving || !canEdit" :type="row.type" :options="rowOptions(row)" />
           <el-button v-else-if="row.type === 'json' && row.value" link type="primary" @click="preview = row">查看 JSON</el-button>
           <span v-else class="value-text">{{ row.value || '—' }}</span>
         </template>

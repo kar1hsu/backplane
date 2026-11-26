@@ -43,7 +43,7 @@ func validateConfigMetadata(name, group, remark string) error {
 
 // validateConfigValue checks value against the config's type, so a typo like
 // "30天" in an int setting is rejected instead of silently read back as 0.
-func validateConfigValue(typ, options, value string) error {
+func validateConfigValue(typ, options, value, previousOptions string) error {
 	if len(value) > 4096 {
 		return errors.New("配置值不能超过 4096 字节")
 	}
@@ -67,27 +67,44 @@ func validateConfigValue(typ, options, value string) error {
 			return errors.New("值必须是合法的 JSON")
 		}
 	case "select":
-		return validateConfigSelection(options, value)
+		match, err := matchConfigSelection(options, value)
+		if err != nil || match.exact {
+			return err
+		}
+		if match.legacyNumber != "" && previousOptions != "" {
+			previous, err := matchConfigSelection(previousOptions, value)
+			if err == nil && !previous.exact && previous.legacyNumber == match.legacyNumber {
+				return nil
+			}
+		}
+		return fmt.Errorf("值不在可选项中: %q", value)
 	default:
 		return fmt.Errorf("不支持的配置类型: %s", typ)
 	}
 	return nil
 }
 
+type configSelectionMatch struct {
+	exact        bool
+	legacyNumber string
+}
+
 // Older option arrays used strings or objects with numeric or boolean values.
-func validateConfigSelection(options, value string) error {
+func matchConfigSelection(options, value string) (configSelectionMatch, error) {
 	var items []any
 	decoder := json.NewDecoder(strings.NewReader(options))
 	decoder.UseNumber()
 	if !json.Valid([]byte(options)) || decoder.Decode(&items) != nil || len(items) == 0 {
-		return errors.New("select 选项必须是非空 JSON 数组")
+		return configSelectionMatch{}, errors.New("select 选项必须是非空 JSON 数组")
 	}
 	seen := make(map[string]bool, len(items))
+	legacyMatches := 0
+	var legacyNumber string
 	for _, item := range items {
 		if obj, ok := item.(map[string]any); ok {
 			item = obj["value"]
 		} else if _, ok := item.(string); !ok {
-			return errors.New("select 选项应为字符串或包含 value 的对象")
+			return configSelectionMatch{}, errors.New("select 选项应为字符串或包含 value 的对象")
 		}
 		var option string
 		switch v := item.(type) {
@@ -95,20 +112,27 @@ func validateConfigSelection(options, value string) error {
 			option = v
 		case json.Number:
 			option = v.String()
+			if option != value {
+				// The old backend compared numeric options as float64 strings.
+				if n, err := v.Float64(); err == nil && strconv.FormatFloat(n, 'g', -1, 64) == value {
+					legacyMatches++
+					legacyNumber = option
+				}
+			}
 		case bool:
 			option = strconv.FormatBool(v)
 		default:
-			return errors.New("select 选项缺少有效的存储值")
+			return configSelectionMatch{}, errors.New("select 选项缺少有效的存储值")
 		}
 		if option == "" || seen[option] {
-			return errors.New("select 选项的存储值必填且不能重复")
+			return configSelectionMatch{}, errors.New("select 选项的存储值必填且不能重复")
 		}
 		seen[option] = true
 	}
-	if !seen[value] {
-		return fmt.Errorf("值不在可选项中: %q", value)
+	if legacyMatches != 1 {
+		legacyNumber = ""
 	}
-	return nil
+	return configSelectionMatch{exact: seen[value], legacyNumber: legacyNumber}, nil
 }
 
 func (s *ConfigService) List(ctx context.Context, group string) ([]model.SysConfig, error) {
@@ -190,7 +214,7 @@ func (s *ConfigService) Create(ctx context.Context, req *CreateConfigRequest) er
 	if typ == "" {
 		typ = "string"
 	}
-	if err := validateConfigValue(typ, req.Options, req.Value); err != nil {
+	if err := validateConfigValue(typ, req.Options, req.Value, ""); err != nil {
 		return err
 	}
 	exists, err := s.repo.Exists(ctx, &sharedrepo.QueryOptions{
@@ -274,7 +298,11 @@ func checkConfigEdit(c *model.SysConfig, value, options string) error {
 	if !c.Editable && value != c.Value {
 		return fmt.Errorf("配置不允许修改: %s", c.Key)
 	}
-	if err := validateConfigValue(c.Type, options, value); err != nil {
+	var previousOptions string
+	if value == c.Value {
+		previousOptions = c.Options
+	}
+	if err := validateConfigValue(c.Type, options, value, previousOptions); err != nil {
 		return fmt.Errorf("%s: %w", c.Key, err)
 	}
 	return nil

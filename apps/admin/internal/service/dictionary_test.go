@@ -206,6 +206,7 @@ func TestDictionaryValidation(t *testing.T) {
 		{"empty name", func(v *DictionaryFields) { v.Name = "  " }},
 		{"name width", func(v *DictionaryFields) { v.Name = strings.Repeat("字", 65) }},
 		{"description width", func(v *DictionaryFields) { v.Description = strings.Repeat("字", 257) }},
+		{"description control char", func(v *DictionaryFields) { v.Description = "一\t二" }},
 		{"missing items", func(v *DictionaryFields) { v.Items = nil }},
 		{"too many items", func(v *DictionaryFields) { v.Items = make([]model.SysDictionaryItem, 201) }},
 		{"empty value", func(v *DictionaryFields) { v.Items[0].Value = "" }},
@@ -225,5 +226,27 @@ func TestDictionaryValidation(t *testing.T) {
 				t.Fatalf("validation: %v", err)
 			}
 		})
+	}
+}
+
+func TestDictionaryDescriptionPreservesLineBreaks(t *testing.T) {
+	_, svc := openDictionaryDB(t, filepath.Join(t.TempDir(), "dictionary.db"))
+	const description = "第一行\n第二行\r\n第三行"
+	req := CreateDictionaryRequest{
+		Code: "multi.line",
+		DictionaryFields: DictionaryFields{
+			Name: "多行说明", Description: description, Items: []model.SysDictionaryItem{},
+		},
+	}
+	detail, err := svc.Create(t.Context(), &req)
+	if err != nil || detail.Record.Description != description {
+		t.Fatalf("create with line breaks = %+v, error %v", detail, err)
+	}
+	req.Description = "更新\n说明"
+	updated, err := svc.Update(t.Context(), detail.Record.ID, &UpdateDictionaryRequest{
+		Revision: detail.Record.Revision, DictionaryFields: req.DictionaryFields,
+	})
+	if err != nil || updated.Record.Description != req.Description {
+		t.Fatalf("update with line breaks = %+v, error %v", updated, err)
 	}
 }

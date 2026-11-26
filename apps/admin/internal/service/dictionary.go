@@ -69,8 +69,8 @@ func (in *DictionaryFields) validate() error {
 	switch {
 	case !validDictionaryText(in.Name, 64, false):
 		return fmt.Errorf("%w：名称须为 1–64 字，不能包含控制字符", ErrDictionaryInput)
-	case !validDictionaryText(in.Description, 256, true):
-		return fmt.Errorf("%w：说明最多 256 字，不能包含控制字符", ErrDictionaryInput)
+	case !validDictionaryDescription(in.Description):
+		return fmt.Errorf("%w：说明最多 256 字，仅允许换行控制字符", ErrDictionaryInput)
 	case in.Items == nil:
 		return fmt.Errorf("%w：请提交完整的 items 数组，清空时使用 []", ErrDictionaryInput)
 	case len(in.Items) > 200:
@@ -92,6 +92,11 @@ func (in *DictionaryFields) validate() error {
 		seen[item.Value] = true
 	}
 	return nil
+}
+
+func validDictionaryDescription(text string) bool {
+	return utf8.ValidString(text) && utf8.RuneCountInString(text) <= 256 &&
+		!strings.ContainsFunc(text, func(r rune) bool { return r != '\r' && r != '\n' && unicode.IsControl(r) })
 }
 
 func (s *DictionaryService) List(ctx context.Context, page, size int, keyword string, enabled *bool) ([]model.SysDictionary, int64, error) {

@@ -2,7 +2,7 @@
 import { computed, reactive, ref } from 'vue'
 import { ElMessage, type FormInstance } from 'element-plus'
 import { configTypes, createConfig, updateConfig, type ConfigRecord, type ConfigType } from './api'
-import { configOptions, editorValue, messageOf, validateValue } from './form'
+import { configOptions, editorValue, messageOf, optionsForStoredValue, serializeConfigOptions, validateValue } from './form'
 import ConfigValueInput from './ConfigValueInput.vue'
 
 const props = defineProps<{ record?: ConfigRecord; writable: boolean }>()
@@ -16,7 +16,9 @@ const form = reactive({
 })
 const initialOptions = configOptions(source?.options ?? '')
 const options = ref(initialOptions.map(option => ({ ...option })))
-const validOptions = computed(() => options.value.filter(option => option.value !== ''))
+const validOptions = computed(() => optionsForStoredValue(
+  options.value.filter(option => option.value !== ''), source?.value ?? '', initialOptions,
+))
 const formRef = ref<FormInstance>()
 const saving = ref(false)
 const error = ref('')
@@ -40,12 +42,12 @@ async function save() {
       error.value = '请填写至少一个选项，每个存储值必填且唯一'
       return
     }
-    serializedOptions = JSON.stringify(options.value.map(option => ({ value: option.value, label: option.label || option.value })))
+    serializedOptions = serializeConfigOptions(options.value)
   }
   // A metadata-only edit must preserve the stored spelling (legacy booleans can be "1" or "0").
   const unchanged = source && source.type === form.type && form.value === editorValue(source.type, source.value)
   if (!unchanged || (form.type === 'select' && serializedOptions !== source?.options)) {
-    error.value = validateValue(form.type, form.value, options.value)
+    error.value = validateValue(form.type, form.value, validOptions.value)
     if (error.value) return
   }
   const { key, ...fields } = form

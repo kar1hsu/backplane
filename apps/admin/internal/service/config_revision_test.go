@@ -158,3 +158,49 @@ func TestConfigDefinitionsAndLegacyMetadataEdits(t *testing.T) {
 		t.Fatal("disabled a built-in setting")
 	}
 }
+
+func TestLegacyNumericOptionRetainsStoredValue(t *testing.T) {
+	f := setupServiceFixture(t)
+	svc, ctx := f.configs, t.Context()
+	const original = `[{"label":"Ten","value":1e1},{"label":"Twenty","value":20}]`
+	old := model.SysConfig{Key: "legacy.selection", Name: "Select", Value: "10", Type: "select", Options: original}
+	f.mustCreate(t, &old)
+
+	renamed := `[{"label":"Ten (renamed)","value":1e1},{"label":"Twenty","value":20}]`
+	edit := UpdateConfigRequest{Name: old.Name, Value: old.Value, Options: &renamed}
+	if err := svc.Update(ctx, old.ID, &edit); err != nil {
+		t.Fatalf("label-only edit rejected a legacy numeric value: %v", err)
+	}
+	record, err := svc.repo.GetByID(ctx, old.ID)
+	if err != nil || record.Value != old.Value || record.Options != renamed {
+		t.Fatalf("stored setting = %+v, error %v", record, err)
+	}
+	if cached, ok := svc.cache.Get(old.Key); !ok || cached != old.Value {
+		t.Fatalf("cached value = %q, present %v", cached, ok)
+	}
+
+	edit.Options = ptr(`[{"value":1e1},{"value":10.0}]`)
+	if err := svc.Update(ctx, old.ID, &edit); err == nil {
+		t.Fatal("retained an ambiguous legacy numeric value")
+	}
+	edit.Options = ptr(`[{"value":1e1},{"value":10.0},"10"]`)
+	if err := svc.Update(ctx, old.ID, &edit); err != nil {
+		t.Fatalf("an exact string match should win over legacy numeric matches: %v", err)
+	}
+	edit.Options = &renamed
+	if err := svc.Update(ctx, old.ID, &edit); err == nil {
+		t.Fatal("replaced the exact string selection with a numeric alias")
+	}
+
+	create := CreateConfigRequest{Name: old.Name, Key: "new.selection", Value: "10", Type: "select", Options: original}
+	if err := svc.Create(ctx, &create); err == nil {
+		t.Fatal("accepted a legacy numeric alias for a new selection")
+	}
+	create.Value = "1e1"
+	if err := svc.Create(ctx, &create); err != nil {
+		t.Fatalf("rejected the exact numeric selection: %v", err)
+	}
+	if err := svc.BatchUpdate(ctx, []ConfigItem{{Key: create.Key, Value: "10"}}); err == nil {
+		t.Fatal("accepted replacing an exact selection with a legacy alias")
+	}
+}
