@@ -108,6 +108,9 @@ func TestCatalogFreshInstallGrantsDictionaryToAdmin(t *testing.T) {
 	}
 	catalogExec(t, db, "INSERT INTO sys_role (name,code,status) VALUES ('Ordinary','ordinary',1)")
 	applyCatalogData(t, db)
+	catalogCount(t, db, `SELECT COUNT(*) FROM sys_menu d JOIN sys_menu l ON l.parent_id = d.parent_id
+		WHERE d.permission = 'system:dictionary:list' AND d.sort = 5
+		AND l.permission = 'system:operlog:list' AND l.sort = 6`, 1)
 	catalogCount(t, db, singleEditLinks, 1)
 	catalogCount(t, db, "SELECT COUNT(*) FROM sys_api WHERE path LIKE '/admin/dictionaries%' AND deleted_at IS NULL", 5)
 	catalogCount(t, db, `SELECT COUNT(*) FROM sys_role_menu rm JOIN sys_menu m ON m.id=rm.sys_menu_id JOIN sys_role r ON r.id=rm.sys_role_id

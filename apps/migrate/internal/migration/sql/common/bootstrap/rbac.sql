@@ -58,9 +58,17 @@ VALUES
     (50, 5, '保存配置', '', '', '', 1, 2, 'system:config:edit', 1, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
     (51, 5, '新增配置', '', '', '', 2, 2, 'system:config:add', 1, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
     (52, 5, '删除配置', '', '', '', 3, 2, 'system:config:delete', 1, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-    (6, 1, '操作日志', '/system/operlog', 'system/operlog/index', 'Document', 5, 1, 'system:operlog:list', 1, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+    (6, 1, '操作日志', '/system/operlog', 'system/operlog/index', 'Document', 6, 1, 'system:operlog:list', 1, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
     (60, 6, '删除日志', '', '', '', 1, 2, 'system:operlog:delete', 1, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
     (61, 6, '清空日志', '', '', '', 2, 2, 'system:operlog:clear', 1, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+
+-- +statement
+-- Place the page before operation logs on fresh installs. The dictionary
+-- resource SQL adds its buttons and grants by permission, independently of ID.
+INSERT INTO sys_menu (id, parent_id, name, path, component, icon, sort, type, permission, visible, status, created_at, updated_at)
+SELECT available.next_id, 1, '数据字典', '/system/dictionary', 'system/dictionary/index', 'Collection', 5, 1, 'system:dictionary:list', 1, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+FROM (SELECT MAX(id) + 1 AS next_id FROM sys_menu) AS available
+WHERE NOT EXISTS (SELECT 1 FROM sys_menu WHERE permission = 'system:dictionary:list' AND deleted_at IS NULL);
 
 -- +statement
 INSERT INTO sys_menu_api (sys_menu_id, sys_api_id)
