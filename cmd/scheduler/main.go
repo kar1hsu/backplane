@@ -15,7 +15,7 @@ func main() {
 	cfgFile := flag.String("config", "", "config file path")
 	flag.Parse()
 
-	if err := app.Init(*cfgFile); err != nil {
+	if err := app.Init(*cfgFile, app.ServiceScheduler); err != nil {
 		panic(fmt.Sprintf("init app failed: %v", err))
 	}
 

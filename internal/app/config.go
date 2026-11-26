@@ -39,6 +39,7 @@ type TaskConfig struct {
 
 type ServerConfig struct {
 	Port         int      `mapstructure:"port"`
+	AdminPort    int      `mapstructure:"admin_port"`
 	Mode         string   `mapstructure:"mode"`
 	AllowOrigins []string `mapstructure:"allow_origins"`
 	// TrustedProxies lists the reverse proxies (IP or CIDR) whose
@@ -121,57 +122,65 @@ var Cfg Config
 // It must never be used in production.
 const defaultJWTSecret = "backplane-jwt-secret-key-change-in-production"
 
-func InitConfig(cfgFile string) error {
+func InitConfig(cfgFile string, service Service) error {
+	v := viper.New()
 	if cfgFile != "" {
-		viper.SetConfigFile(cfgFile)
+		v.SetConfigFile(cfgFile)
 	} else {
-		viper.SetConfigName("config")
-		viper.SetConfigType("yaml")
-		viper.AddConfigPath("./config")
-		viper.AddConfigPath(".")
+		v.SetConfigName("config")
+		v.SetConfigType("yaml")
+		v.AddConfigPath("./config")
+		v.AddConfigPath(".")
 	}
 
-	setConfigDefaults()
+	setConfigDefaults(v)
 
 	// Allow nested config keys to be overridden via env vars, e.g. the env var
 	// DATABASE_HOST overrides database.host (used by deploy/docker-compose.yaml).
-	viper.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
-	viper.AutomaticEnv()
+	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
+	v.AutomaticEnv()
 
-	if err := viper.ReadInConfig(); err != nil {
+	if err := v.ReadInConfig(); err != nil {
 		return fmt.Errorf("read config failed: %w", err)
 	}
-	if err := viper.Unmarshal(&Cfg); err != nil {
+	var cfg Config
+	if err := v.Unmarshal(&cfg); err != nil {
 		return fmt.Errorf("unmarshal config failed: %w", err)
 	}
-	if err := validateConfig(); err != nil {
+	if err := validateConfig(cfg, service); err != nil {
 		return err
 	}
+	Cfg = cfg
 	return nil
 }
 
-func setConfigDefaults() {
-	viper.SetDefault("timezone", "Asia/Shanghai")
-	viper.SetDefault("server.port", 8080)
-	viper.SetDefault("server.mode", "debug")
+func setConfigDefaults(v *viper.Viper) {
+	v.SetDefault("timezone", "Asia/Shanghai")
+	v.SetDefault("server.port", 8080)
+	v.SetDefault("server.admin_port", 8081)
+	v.SetDefault("server.mode", "debug")
 	// Registered so SERVER_TRUSTED_PROXIES (comma-separated) can override it.
-	viper.SetDefault("server.trusted_proxies", []string{})
-	viper.SetDefault("database.max_idle_conns", 10)
-	viper.SetDefault("database.max_open_conns", 100)
-	viper.SetDefault("jwt.expire", 7200)
-	viper.SetDefault("storage.directory", "storage/uploads")
-	viper.SetDefault("storage.public_url", "/uploads")
-	viper.SetDefault("storage.max_size", 10)
-	viper.SetDefault("storage.allowed_types", map[string]string{
+	v.SetDefault("server.trusted_proxies", []string{})
+	v.SetDefault("database.max_idle_conns", 10)
+	v.SetDefault("database.max_open_conns", 100)
+	v.SetDefault("jwt.secret", "")
+	v.SetDefault("jwt.expire", 7200)
+	v.SetDefault("jwt.issuer", "")
+	v.SetDefault("casbin.model_path", "config/rbac_model.conf")
+	v.SetDefault("log.directory", "logs")
+	v.SetDefault("storage.directory", "storage/uploads")
+	v.SetDefault("storage.public_url", "/uploads")
+	v.SetDefault("storage.max_size", 10)
+	v.SetDefault("storage.allowed_types", map[string]string{
 		"jpg":  "image/jpeg",
 		"jpeg": "image/jpeg",
 		"png":  "image/png",
 		"gif":  "image/gif",
 		"webp": "image/webp",
 	})
-	viper.SetDefault("task.concurrency", 10)
+	v.SetDefault("task.concurrency", 10)
 	// Registered so SEED_ADMIN_PASSWORD can be supplied by env alone.
-	viper.SetDefault("seed.admin_password", "")
+	v.SetDefault("seed.admin_password", "")
 }
 
 // InitTimezone sets the process-wide time.Local from config so that every
@@ -189,36 +198,53 @@ func InitTimezone() error {
 // minJWTSecretLen is the minimum HS256 secret length accepted at startup.
 const minJWTSecretLen = 32
 
-// validateConfig fails fast on missing required fields, weak or default JWT
-// secrets, and malformed trusted proxies. The secret checks apply in every
-// mode: the example config runs in debug mode, so gating them on release
-// would let a public placeholder secret sign tokens in real deployments.
-func validateConfig() error {
-	if Cfg.Database.Driver == "" {
-		return fmt.Errorf("database.driver is required")
+func validateConfig(cfg Config, service Service) error {
+	switch service {
+	case ServiceAPI, ServiceAdmin, ServiceWorker, ServiceMigrate:
+		if cfg.Database.Driver == "" {
+			return fmt.Errorf("database.driver is required")
+		}
+		if cfg.Database.DBName == "" {
+			return fmt.Errorf("database.dbname is required")
+		}
+	case ServiceScheduler:
+	default:
+		return fmt.Errorf("unknown service %q", service)
 	}
-	if Cfg.Database.DBName == "" {
-		return fmt.Errorf("database.dbname is required")
+	if service == ServiceAdmin {
+		if err := cfg.JWT.ValidateSecret(); err != nil {
+			return err
+		}
 	}
-	if Cfg.JWT.Secret == "" {
+	if service == ServiceMigrate {
+		if p := cfg.Seed.AdminPassword; p != "" && len(p) < minSeedAdminPasswordLen {
+			return fmt.Errorf("seed.admin_password must be at least %d characters", minSeedAdminPasswordLen)
+		}
+	}
+	if service == ServiceAPI || service == ServiceAdmin {
+		for _, proxy := range cfg.Server.TrustedProxies {
+			if net.ParseIP(proxy) != nil {
+				continue
+			}
+			if _, _, err := net.ParseCIDR(proxy); err != nil {
+				return fmt.Errorf("server.trusted_proxies: %q is not a valid IP or CIDR", proxy)
+			}
+		}
+	}
+	return nil
+}
+
+// ValidateSecret checks the HS256 secret before signing or accepting tokens.
+func (cfg JWTConfig) ValidateSecret() error {
+	secret := strings.TrimSpace(cfg.Secret)
+	if secret == "" {
 		return fmt.Errorf("jwt.secret is required; generate one with `openssl rand -hex 32` (or set JWT_SECRET)")
 	}
-	if Cfg.JWT.Secret == defaultJWTSecret {
+	if secret == defaultJWTSecret {
 		return fmt.Errorf("jwt.secret must not be the default placeholder; generate one with `openssl rand -hex 32`")
 	}
-	if len(Cfg.JWT.Secret) < minJWTSecretLen {
+	if len(secret) < minJWTSecretLen {
 		return fmt.Errorf("jwt.secret must be at least %d bytes", minJWTSecretLen)
-	}
-	if p := Cfg.Seed.AdminPassword; p != "" && len(p) < minSeedAdminPasswordLen {
-		return fmt.Errorf("seed.admin_password must be at least %d characters", minSeedAdminPasswordLen)
-	}
-	for _, proxy := range Cfg.Server.TrustedProxies {
-		if net.ParseIP(proxy) != nil {
-			continue
-		}
-		if _, _, err := net.ParseCIDR(proxy); err != nil {
-			return fmt.Errorf("server.trusted_proxies: %q is not a valid IP or CIDR", proxy)
-		}
 	}
 	return nil
 }

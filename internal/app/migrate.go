@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 
+	gormadapter "github.com/casbin/gorm-adapter/v3"
 	"github.com/kar1hsu/backplane/internal/model"
 	"github.com/kar1hsu/backplane/internal/pkg/utils"
 	"gorm.io/gorm"
@@ -17,14 +18,21 @@ var seedPasswordOutput io.Writer = os.Stdout
 
 // AutoMigrate creates or updates the schema for every model.
 func AutoMigrate() error {
-	return DB.AutoMigrate(
+	if err := DB.AutoMigrate(
 		&model.SysUser{},
 		&model.SysRole{},
 		&model.SysMenu{},
 		&model.SysAPI{},
 		&model.SysConfig{},
 		&model.SysOperationLog{},
-	)
+	); err != nil {
+		return err
+	}
+	// Use the adapter's migration to retain the policy table and unique index.
+	if _, err := gormadapter.NewAdapterByDB(DB); err != nil {
+		return fmt.Errorf("migrate casbin rules: %w", err)
+	}
+	return nil
 }
 
 // SeedData populates the default super-admin plus the full RBAC tree — every
@@ -32,12 +40,14 @@ func AutoMigrate() error {
 // system config) — and grants it all to the admin role.
 //
 // It is a one-shot, fresh-install seed: if the admin role already exists it
-// returns immediately, so it's safe to call on every startup. The runtime
+// returns immediately, so it's safe to retry the migration. The runtime
 // config VALUES (site.name, …) are seeded separately by setting.Init from the
 // defaults registry, which also provides their fallback values.
 func SeedData() error {
 	var count int64
-	DB.Model(&model.SysRole{}).Where("code = ?", "admin").Count(&count)
+	if err := DB.Model(&model.SysRole{}).Where("code = ?", model.SuperAdminRoleCode).Count(&count).Error; err != nil {
+		return fmt.Errorf("check existing admin role: %w", err)
+	}
 	if count > 0 {
 		return nil
 	}
@@ -63,7 +73,7 @@ func SeedData() error {
 
 		adminRole := &model.SysRole{
 			Name:   "超级管理员",
-			Code:   "admin",
+			Code:   model.SuperAdminRoleCode,
 			Sort:   0,
 			Status: 1,
 			Remark: "超级管理员，拥有所有权限",

@@ -30,6 +30,14 @@ jobs:
           go-version-file: go.mod
           cache-dependency-path: go.sum
 
+      - name: Build standalone API without frontend assets
+        run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/backplane-api" ./cmd/api
+
+      - name: Validate Compose configuration
+        env:
+          REDIS_PASSWORD: ci-redis
+        run: docker compose --env-file deploy/.env.example -f deploy/docker-compose.yaml config --quiet
+
       - name: Prepare embedded frontend placeholder
         run: |
           mkdir -p web/admin/dist
@@ -94,6 +102,8 @@ jobs:
       - name: Build
         run: npm run build
 
-      - name: Verify embedded frontend
+      - name: Build Admin with embedded frontend
         working-directory: .
-        run: go test .
+        run: |
+          CGO_ENABLED=0 go build -o "$RUNNER_TEMP/backplane-admin" ./cmd/admin
+          go test .

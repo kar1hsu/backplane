@@ -4,7 +4,7 @@
 
 简体中文 | [English](README.en-US.md)
 
-Backplane 是一个可以直接用于业务开发的 Go 模块化后台管理框架。后端基于 Gin、GORM、Casbin 和 JWT，管理端使用 Vue 3，并通过 Go `embed` 打包进同一个二进制文件。
+Backplane 是一个可以直接用于业务开发的 Go 模块化后台管理框架。API 和 Admin 在同一个 Go 模块中独立构建和部署。后端使用 Gin、GORM、Casbin 和 JWT，Vue 3 管理页面通过 Go `embed` 打包进 Admin 二进制。
 
 它已经准备好后台项目最常见、也最容易重复造轮子的部分：用户与角色、按钮级 RBAC、权限策略自动同步、运行时系统配置、操作审计、任务队列、文件上传和 Docker 部署。你可以保留这些基础能力，把精力放在自己的业务模块上。
 
@@ -95,34 +95,46 @@ cp ../config/config.yaml.example config.yaml
 docker compose up -d --build
 ```
 
-`.env` 是数据库、Redis 密码和 JWT 密钥的唯一来源，compose 会把它们注入应用，覆盖 `config.yaml` 中的同名配置。MySQL / PostgreSQL / Redis 端口只绑定在本机 `127.0.0.1`。
+API 默认监听 `8080`，可以访问 [API 健康检查](http://localhost:8080/api/health)。Admin 同时提供 Vue 页面和 `/admin/*` 管理接口，默认发布到 [127.0.0.1:8081](http://127.0.0.1:8081)。宿主机端口由 `.env` 中的 `API_PORT` 和 `ADMIN_PORT` 控制，`ADMIN_BIND_ADDRESS` 控制管理端的监听地址。MySQL、PostgreSQL 和 Redis 的宿主机端口只绑定在本机。
 
-启动后访问 [http://localhost:8080](http://localhost:8080)。
+首次安装或更新单个服务时，在 `deploy` 目录按需执行其中一条命令。两者共用数据库和 Redis，各自等待 `migrate` 成功后启动。
 
-首次启动会自动创建数据表、基础权限数据和超级管理员 `admin`。初始密码取自 `.env` 的 `ADMIN_PASSWORD`；留空则随机生成，只在首次启动时打印一次，可用 `docker compose logs server` 查看。登录后请立即修改。
+```bash
+docker compose up -d --build api
+docker compose up -d --build admin
+```
+
+如果数据库已经完成当前版本的迁移，只更新后台页面时可用 `docker compose up -d --build --no-deps admin` 直接替换后台容器。
+
+只构建镜像时，可在仓库根目录按目标运行 `docker build -f deploy/Dockerfile --target api -t backplane-api .` 或 `docker build -f deploy/Dockerfile --target admin -t backplane-admin .`。分机运行这些镜像时，将指向同一数据库和 Redis 的配置挂载到各自的 `/app/config/config.yaml`，在发布流程中先运行一次 `migrate` 目标构建的镜像。
+
+`migrate` 创建或更新数据表，初始化基础权限、默认配置和超级管理员 `admin`。初始密码取自 `ADMIN_PASSWORD`，留空时可在首次初始化后通过 `docker compose logs migrate` 查看随机密码。登录后请修改密码。单独部署 API 只需填写数据库和 Redis 凭据，Admin 另外需要 `JWT_SECRET`。
+
+从旧版 Compose 升级时，使用原项目名和数据卷，切换前用旧 Compose 文件执行 `docker compose stop server` 释放 `8080`。已有反向代理应将 `/api/*` 发往 API，将 `/admin/*` 和后台页面、静态资源发往 Admin。
 
 ### 本地开发
 
-需要 Go 1.21+、Node.js 20+、MySQL 8+ 或 PostgreSQL 14+，以及 Redis 6+。
+需要 Go 1.25+、MySQL 8+ 或 PostgreSQL 14+，以及 Redis 6+。构建 Admin 的前端另需 Node.js 20+。
 
 ```bash
 git clone git@github.com:kar1hsu/backplane.git
 cd backplane
 
 cp config/config.yaml.example config/config.yaml
-# 修改 config/config.yaml 中的数据库、Redis 配置，并把 openssl rand -hex 32 的输出填入 jwt.secret
-# 超级管理员 admin 的初始密码取自 seed.admin_password；留空则随机生成并在首次启动时打印到终端
-# jwt.secret 为空、为旧的默认占位值或短于 32 字节时，任何模式下都会拒绝启动
-
-cd web/admin
-npm ci
-npm run build
-cd ../..
-
-go run ./cmd/server
+# 填写数据库与 Redis 配置，首次运行或升级时先执行迁移
+go run ./cmd/migrate
+LOG_DIRECTORY=logs/api go run ./cmd/api
 ```
 
-前端联调可在 `web/admin` 下运行 `npm run dev`，默认访问 [http://localhost:5173](http://localhost:5173)。
+启动 Admin 时，在 `config/config.yaml` 中将 `jwt.secret` 设为 `openssl rand -hex 32` 生成的值，在另一个终端从仓库根目录执行以下命令。
+
+```bash
+npm ci --prefix web/admin
+npm run build --prefix web/admin
+LOG_DIRECTORY=logs/admin go run ./cmd/admin
+```
+
+两个 Go 进程分别读取 `server.port` 和 `server.admin_port`。在 `web/admin` 运行 `npm run dev` 时，Vite 将 `/api` 代理到 `8080`，`/admin` 代理到 `8081`。[前端开发入口](http://localhost:5173)
 
 任务消费者和定时调度器按需独立启动：
 
@@ -136,7 +148,7 @@ go run ./cmd/scheduler
 Backplane 按模块注册路由。建议参考 `internal/module/api` 创建自己的业务模块，并保持 Handler、Service、Repository 的职责边界。
 
 > [!WARNING]
-> `internal/module/api` 中的 `POST /api/upload` 是演示接口，**没有鉴权**，任何人都能向服务器写入文件。正式部署前请按业务加上鉴权（例如 `middleware.AdminAuth()`）和限流，或直接移除该路由。
+> `internal/module/api` 中的 `POST /api/upload` 是演示接口，**没有鉴权**，任何人都能向服务器写入文件。正式部署前请按业务加上鉴权和限流，或直接移除该路由。
 
 一个模块只需要实现 `server.Module`：
 
@@ -147,15 +159,11 @@ type Module interface {
 }
 ```
 
-然后在 `cmd/server/main.go` 注册：
+在对应服务的入口注册模块。例如，业务 API 可以在 `cmd/api/main.go` 中注册。
 
 ```go
-router := server.NewRouter(
-	backplane.AdminDist,
-	admin.New(),
-	api.New(),
-	yourmodule.New(),
-)
+router := server.NewRouter(api.New(), yourmodule.New())
+return server.Serve(app.Cfg.Server.Port, router)
 ```
 
 推荐的开发顺序：
@@ -170,7 +178,7 @@ router := server.NewRouter(
 
 ```text
 backplane/
-├── cmd/                    # server、worker、scheduler 入口
+├── cmd/                    # api、admin、migrate、worker、scheduler 入口
 ├── config/                 # 配置示例与 Casbin 模型
 ├── internal/
 │   ├── app/                # 数据库、Redis、Casbin、任务等初始化

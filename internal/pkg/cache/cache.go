@@ -137,8 +137,7 @@ func DelConfigCache(key string) error {
 	return store.HDel(configHashKey, key)
 }
 
-// RebuildConfigCache atomically-ish replaces the whole config hash with kv
-// (used by the "refresh all" maintenance action and startup warm-up).
+// RebuildConfigCache replaces the config hash during migration or an admin refresh.
 func RebuildConfigCache(kv map[string]string) error {
 	if err := store.Del(configHashKey); err != nil {
 		return err

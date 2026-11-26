@@ -22,8 +22,8 @@ export default defineConfig({
   },
   server: {
     proxy: {
-      '/admin': 'http://localhost:8080',
-      '/api': 'http://localhost:8080',
+      '/admin': 'http://127.0.0.1:8081',
+      '/api': 'http://127.0.0.1:8080',
     },
   },
   build: {

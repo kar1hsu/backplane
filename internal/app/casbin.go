@@ -5,6 +5,7 @@ import (
 
 	"github.com/casbin/casbin/v2"
 	gormadapter "github.com/casbin/gorm-adapter/v3"
+	"gorm.io/gorm"
 )
 
 // Enforcer is shared by every request (Enforce) and the role admin APIs
@@ -13,7 +14,10 @@ import (
 var Enforcer *casbin.SyncedEnforcer
 
 func InitCasbin() error {
-	adapter, err := gormadapter.NewAdapterByDB(DB)
+	// TurnOffAutoMigrate modifies its argument, so keep the shared DB unchanged.
+	db := DB.Session(&gorm.Session{})
+	gormadapter.TurnOffAutoMigrate(db)
+	adapter, err := gormadapter.NewAdapterByDB(db)
 	if err != nil {
 		return fmt.Errorf("create casbin adapter failed: %w", err)
 	}
@@ -21,10 +25,6 @@ func InitCasbin() error {
 	enforcer, err := casbin.NewSyncedEnforcer(Cfg.Casbin.ModelPath, adapter)
 	if err != nil {
 		return fmt.Errorf("create casbin enforcer failed: %w", err)
-	}
-
-	if err := enforcer.LoadPolicy(); err != nil {
-		return fmt.Errorf("load casbin policy failed: %w", err)
 	}
 
 	Enforcer = enforcer

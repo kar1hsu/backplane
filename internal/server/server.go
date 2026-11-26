@@ -1,7 +1,6 @@
 package server
 
 import (
-	"embed"
 	"io/fs"
 	"net/http"
 	"path"
@@ -18,7 +17,7 @@ type Module interface {
 	RegisterRoutes(rg *gin.RouterGroup)
 }
 
-func NewRouter(adminDist embed.FS, modules ...Module) *gin.Engine {
+func NewRouter(modules ...Module) *gin.Engine {
 	gin.SetMode(app.Cfg.Server.Mode)
 
 	r := gin.New()
@@ -32,35 +31,43 @@ func NewRouter(adminDist embed.FS, modules ...Module) *gin.Engine {
 	r.Use(middleware.Cors())
 	r.Use(middleware.Logger())
 
-	apiPrefixes := make([]string, 0, len(modules))
 	for _, m := range modules {
 		group := r.Group("/" + m.Name())
 		m.RegisterRoutes(group)
-		apiPrefixes = append(apiPrefixes, "/"+m.Name()+"/")
 		app.Log.Infof("module [%s] registered at /%s", m.Name(), m.Name())
 	}
-
-	setupStaticFiles(r, adminDist, apiPrefixes)
-
+	r.NoRoute(notFound)
 	return r
 }
 
-func setupStaticFiles(r *gin.Engine, adminDist embed.FS, apiPrefixes []string) {
+func notFound(c *gin.Context) {
+	response.NotFound(c, "接口不存在")
+}
+
+func NewAdminRouter(adminDist fs.FS, modules ...Module) *gin.Engine {
+	r := NewRouter(modules...)
 	subFS, err := fs.Sub(adminDist, "web/admin/dist")
 	if err != nil {
 		app.Log.Warnf("embed admin dist not found: %v", err)
-		return
+		return r
 	}
-
 	staticHandler := http.FileServer(http.FS(subFS))
+	// Reserve the public API namespace on the admin host as well, so an
+	// incorrectly routed API request gets a JSON 404 instead of the SPA.
+	apiPrefixes := []string{"/api"}
+	for _, m := range modules {
+		apiPrefixes = append(apiPrefixes, "/"+m.Name())
+	}
 
 	r.NoRoute(func(c *gin.Context) {
 		reqPath := c.Request.URL.Path
-
-		// Unmatched API routes must return JSON 404, not the SPA index.html.
+		if c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead {
+			notFound(c)
+			return
+		}
 		for _, prefix := range apiPrefixes {
-			if strings.HasPrefix(reqPath, prefix) {
-				response.NotFound(c, "接口不存在")
+			if reqPath == prefix || strings.HasPrefix(reqPath, prefix+"/") {
+				notFound(c)
 				return
 			}
 		}
@@ -82,4 +89,5 @@ func setupStaticFiles(r *gin.Engine, adminDist embed.FS, apiPrefixes []string) {
 	})
 
 	app.Log.Info("admin panel static files registered")
+	return r
 }

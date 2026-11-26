@@ -22,6 +22,9 @@ type Claims struct {
 
 func GenerateToken(userID uint, username string, tokenVersion int) (string, error) {
 	cfg := app.Cfg.JWT
+	if err := cfg.ValidateSecret(); err != nil {
+		return "", err
+	}
 	claims := Claims{
 		UserID:       userID,
 		Username:     username,
@@ -38,6 +41,9 @@ func GenerateToken(userID uint, username string, tokenVersion int) (string, erro
 }
 
 func ParseToken(tokenString string) (*Claims, error) {
+	if err := app.Cfg.JWT.ValidateSecret(); err != nil {
+		return nil, err
+	}
 	opts := []jwt.ParserOption{
 		jwt.WithValidMethods([]string{"HS256"}),
 		jwt.WithExpirationRequired(),

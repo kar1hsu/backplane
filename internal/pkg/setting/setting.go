@@ -73,7 +73,7 @@ func RefreshKey(ctx context.Context, key string) error {
 }
 
 // RefreshAll rebuilds the whole cache hash from DB. (Powers "一键刷新全部缓存"
-// and the startup warm-up.)
+// and the cache warm-up after migration.)
 func RefreshAll(ctx context.Context) error {
 	list, err := repo.ListAll(ctx)
 	if err != nil {
@@ -86,8 +86,7 @@ func RefreshAll(ctx context.Context) error {
 	return cache.RebuildConfigCache(kv)
 }
 
-// Init seeds any missing default configs into DB and warms the cache. Call from
-// main after AutoMigrate (the sys_config table must exist).
+// Init seeds missing default configs and warms the cache after schema migration.
 func Init(ctx context.Context) error {
 	if err := seedDefaults(ctx); err != nil {
 		return err

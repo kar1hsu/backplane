@@ -4,7 +4,7 @@
 
 English | [简体中文](README.md)
 
-Backplane is a modular Go admin framework designed as a practical foundation for real business applications. The backend uses Gin, GORM, Casbin, and JWT. The Vue 3 admin panel is bundled into the same binary with Go `embed`.
+Backplane is a modular Go admin framework. The API and Admin services share a Go module and can be built and deployed independently. The backend uses Gin, GORM, Casbin, and JWT. The Admin binary embeds the Vue 3 panel.
 
 It provides the infrastructure most admin projects repeatedly rebuild: users and roles, button-level RBAC, automatic policy synchronization, runtime settings, operation auditing, task queues, file uploads, and Docker deployment. Keep the foundation and focus on your business modules.
 
@@ -95,34 +95,46 @@ cp ../config/config.yaml.example config.yaml
 docker compose up -d --build
 ```
 
-`.env` is the single source of the database and Redis passwords and the JWT secret: compose injects them into the app, overriding the same keys in `config.yaml`. MySQL / PostgreSQL / Redis ports are published on `127.0.0.1` only.
+The API listens on port `8080` by default. Use the [API health endpoint](http://localhost:8080/api/health) to check it. Admin serves the Vue panel and `/admin/*` on [127.0.0.1:8081](http://127.0.0.1:8081). Set `API_PORT` and `ADMIN_PORT` in `.env` to change the published ports. `ADMIN_BIND_ADDRESS` controls the host address for Admin. MySQL, PostgreSQL, and Redis publish their ports on loopback.
 
-Open [http://localhost:8080](http://localhost:8080) after startup.
+To install or update one service, run the corresponding command from `deploy`. Both services use the same database and Redis instance. Each starts after `migrate` exits successfully.
 
-The first startup creates the schema, base permission data, and the super admin `admin`. Its initial password comes from `ADMIN_PASSWORD` in `.env`; if empty, a random one is generated and printed once on first startup (see `docker compose logs server`). Change it right after signing in.
+```bash
+docker compose up -d --build api
+docker compose up -d --build admin
+```
+
+For a frontend-only release with the current schema already applied, `docker compose up -d --build --no-deps admin` updates the Admin container directly.
+
+To build just the images from the repository root, use `docker build -f deploy/Dockerfile --target api -t backplane-api .` or `docker build -f deploy/Dockerfile --target admin -t backplane-admin .`. When running these images on separate hosts, mount a configuration pointing to the shared database and Redis at `/app/config/config.yaml` in each container. Run the image built from the `migrate` target once before releasing the applications.
+
+The `migrate` job applies schema updates and seeds permissions, default settings, and the `admin` account. Its initial password comes from `ADMIN_PASSWORD`. If the value is empty, retrieve the generated password with `docker compose logs migrate` after the first migration. Change it after signing in. An API-only deployment needs the database and Redis credentials. Admin also requires `JWT_SECRET`.
+
+To upgrade an existing Compose installation, use the same project name and volumes. Free port `8080` by running `docker compose stop server` with the old Compose file before the cutover. Route `/api/*` to the API and `/admin/*`, admin pages, and frontend assets to Admin in any existing reverse proxy.
 
 ### Local Development
 
-Requirements: Go 1.21+, Node.js 20+, MySQL 8+ or PostgreSQL 14+, and Redis 6+.
+Local development requires Go 1.25+, MySQL 8+ or PostgreSQL 14+, and Redis 6+. Building the Admin frontend also requires Node.js 20+.
 
 ```bash
 git clone git@github.com:kar1hsu/backplane.git
 cd backplane
 
 cp config/config.yaml.example config/config.yaml
-# Update the database and Redis settings in config/config.yaml, and set jwt.secret to the output of openssl rand -hex 32
-# The super admin's initial password comes from seed.admin_password; if empty, a random one is printed on first startup
-# The server refuses to start in any mode if jwt.secret is empty, the old default placeholder, or shorter than 32 bytes
-
-cd web/admin
-npm ci
-npm run build
-cd ../..
-
-go run ./cmd/server
+# Configure the database and Redis. Run the migration on first install and upgrades.
+go run ./cmd/migrate
+LOG_DIRECTORY=logs/api go run ./cmd/api
 ```
 
-For frontend development, run `npm run dev` in `web/admin` and open [http://localhost:5173](http://localhost:5173).
+To start Admin, set `jwt.secret` in `config/config.yaml` to the output of `openssl rand -hex 32`. In a second terminal, run the following commands from the repository root.
+
+```bash
+npm ci --prefix web/admin
+npm run build --prefix web/admin
+LOG_DIRECTORY=logs/admin go run ./cmd/admin
+```
+
+The API reads `server.port` and Admin reads `server.admin_port`. Running `npm run dev` in `web/admin` proxies `/api` to port `8080` and `/admin` to port `8081`. [Frontend development server](http://localhost:5173)
 
 Start the task worker and scheduler as separate processes when needed:
 
@@ -136,7 +148,7 @@ go run ./cmd/scheduler
 Backplane registers routes by module. Use `internal/module/api` as the starting point for a business module, keeping Handler, Service, and Repository responsibilities separate.
 
 > [!WARNING]
-> `POST /api/upload` in `internal/module/api` is a demo endpoint with **no authentication**: anyone can write files to the server. Before deploying for real, add authentication (for example `middleware.AdminAuth()`) and rate limiting for your use case, or remove the route.
+> `POST /api/upload` in `internal/module/api` is a demo endpoint with **no authentication**. Anyone can write files to the server. Before deploying for real, add authentication and rate limiting for your use case, or remove the route.
 
 A module only needs to implement `server.Module`:
 
@@ -147,15 +159,11 @@ type Module interface {
 }
 ```
 
-Register it in `cmd/server/main.go`:
+Register a module in the entry point for its service. For example, register a business API in `cmd/api/main.go`.
 
 ```go
-router := server.NewRouter(
-	backplane.AdminDist,
-	admin.New(),
-	api.New(),
-	yourmodule.New(),
-)
+router := server.NewRouter(api.New(), yourmodule.New())
+return server.Serve(app.Cfg.Server.Port, router)
 ```
 
 Recommended workflow:
@@ -170,7 +178,7 @@ Recommended workflow:
 
 ```text
 backplane/
-├── cmd/                    # server, worker, and scheduler entry points
+├── cmd/                    # api, admin, migrate, worker, and scheduler entry points
 ├── config/                 # config example and Casbin model
 ├── internal/
 │   ├── app/                # database, Redis, Casbin, and task initialization

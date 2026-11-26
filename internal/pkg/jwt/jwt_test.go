@@ -1,6 +1,7 @@
 package jwt
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -89,13 +90,24 @@ func TestParseTokenRejectsWrongIssuer(t *testing.T) {
 	}
 }
 
+func TestJWTRequiresConfiguredSecret(t *testing.T) {
+	setTestJWTConfig(t, 60)
+	app.Cfg.JWT.Secret = ""
+	if _, err := GenerateToken(1, "admin", 1); err == nil {
+		t.Fatal("signed a token without a configured key")
+	}
+	if _, err := ParseToken(""); err == nil || !strings.Contains(err.Error(), "jwt.secret") {
+		t.Fatalf("expected missing signing key error, got %v", err)
+	}
+}
+
 func setTestJWTConfig(t *testing.T, expire int64) {
 	t.Helper()
 
 	original := app.Cfg.JWT
 	t.Cleanup(func() { app.Cfg.JWT = original })
 	app.Cfg.JWT = app.JWTConfig{
-		Secret: "unit-test-secret",
+		Secret: strings.Repeat("s", 32),
 		Expire: expire,
 		Issuer: "backplane-test",
 	}

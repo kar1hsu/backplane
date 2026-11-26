@@ -1,13 +1,9 @@
 # Group Name
 name: ${GROUP_NAME:-backplane}
 
-# Shared by server / worker / scheduler. deploy/.env is the single source of
-# credentials: these override the matching keys in deploy/config.yaml, so the
-# DB / Redis passwords cannot drift from what the containers were started with.
+# Keep the application credentials in sync with the bundled MySQL and Redis containers.
 x-app-environment: &app-environment
   SERVER_MODE: ${SERVER_MODE:-release}
-  JWT_SECRET: ${JWT_SECRET:?set in deploy/.env (openssl rand -hex 32)}
-  SEED_ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
   DATABASE_HOST: mysql
   DATABASE_USERNAME: root
   DATABASE_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set in deploy/.env}
@@ -15,6 +11,24 @@ x-app-environment: &app-environment
   REDIS_HOST: redis
   REDIS_PASSWORD: ${REDIS_PASSWORD:?set in deploy/.env}
   TIMEZONE: ${TZ:-Asia/Shanghai}
+
+x-app-build: &app-build
+  context: ..
+  dockerfile: deploy/Dockerfile
+
+x-app: &app
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+  volumes:
+    - &app-config
+      type: bind
+      source: ${BACKPLANE_CONFIG_FILE:-./config.yaml}
+      target: /app/config/config.yaml
+      read_only: true
+      bind:
+        create_host_path: false
+    - app_logs:/app/logs
 
 services:
   mysql:
@@ -28,17 +42,16 @@ services:
       - mysql_data:/var/lib/mysql
     command: --default-authentication-plugin=mysql_native_password --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"]
       interval: 10s
       timeout: 5s
       retries: 5
-
 
   pgsql:
     image: postgres:18-alpine
     environment:
       POSTGRES_USER: "${POSTGRES_USER:-backplane}"
-      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?set in deploy/.env}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-}"
       POSTGRES_DB: "${POSTGRES_DB:-backplane}"
       POSTGRES_INITDB_ARGS: "--encoding=UTF8"
     ports:
@@ -73,59 +86,71 @@ services:
       timeout: 5s
       retries: 5
 
-  server:
+  migrate:
+    <<: *app
     build:
-      context: ..
-      dockerfile: deploy/Dockerfile
-    ports:
-      - "8080:8080"
+      <<: *app-build
+      target: migrate
+    restart: "no"
     depends_on:
       mysql:
         condition: service_healthy
-      pgsql:
-        condition: service_healthy
       redis:
         condition: service_healthy
-    environment: *app-environment
+    environment:
+      <<: *app-environment
+      SEED_ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      LOG_DIRECTORY: /app/logs/migrate
+
+  api:
+    <<: *app
+    build:
+      <<: *app-build
+      target: api
+    ports:
+      - "${API_PORT:-8080}:8080"
+    environment:
+      <<: *app-environment
+      SERVER_PORT: "8080"
+      LOG_DIRECTORY: /app/logs/api
     volumes:
-      - ./config.yaml:/app/config/config.yaml
+      - *app-config
       - app_logs:/app/logs
       - ${UPLOAD_DIR:-../storage/uploads}:/app/storage/uploads
 
-  worker:
+  admin:
+    <<: *app
     build:
-      context: ..
-      dockerfile: deploy/Dockerfile
-    command: ["./worker"]
-    depends_on:
-      mysql:
-        condition: service_healthy
-      pgsql:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    environment: *app-environment
-    volumes:
-      - ./config.yaml:/app/config/config.yaml
-      - app_logs:/app/logs
+      <<: *app-build
+      target: admin
+    ports:
+      - target: 8081
+        published: "${ADMIN_PORT:-8081}"
+        host_ip: ${ADMIN_BIND_ADDRESS:-127.0.0.1}
+    environment:
+      <<: *app-environment
+      SERVER_ADMIN_PORT: "8081"
+      JWT_SECRET: ${JWT_SECRET:-}
+      LOG_DIRECTORY: /app/logs/admin
+
+  worker:
+    <<: *app
+    build:
+      <<: *app-build
+      target: worker
+    environment:
+      <<: *app-environment
+      LOG_DIRECTORY: /app/logs/worker
 
   # 定时任务调度器：必须单实例，切勿 scale > 1（asynq.Scheduler 无选主）
   scheduler:
+    <<: *app
     build:
-      context: ..
-      dockerfile: deploy/Dockerfile
-    command: ["./scheduler"]
-    depends_on:
-      mysql:
-        condition: service_healthy
-      pgsql:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    environment: *app-environment
-    volumes:
-      - ./config.yaml:/app/config/config.yaml
-      - app_logs:/app/logs
+      <<: *app-build
+      target: scheduler
+    environment:
+      <<: *app-environment
+      LOG_DIRECTORY: /app/logs/scheduler
 
 volumes:
   mysql_data:
