@@ -2,6 +2,7 @@ package migration
 
 import (
 	"io"
+	"strings"
 	"testing"
 
 	"go.uber.org/zap"
@@ -99,6 +100,47 @@ func TestCatalogPreservesCustomizedModernConfigEdit(t *testing.T) {
 			catalogCount(t, db, singleEditRules+" AND v0='already'", 1)
 		})
 	}
+}
+
+func TestCatalogMatchesLegacyResourceIdentifiersExactly(t *testing.T) {
+	db := setupMigrationTestDB(t)
+	baseline, err := migrationSQL.ReadFile("sql/sqlite/schema/0001_baseline.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Legacy MySQL commonly uses case-insensitive comparisons and ignores
+	// trailing spaces. Exercise those column comparisons in the SQLite test.
+	legacy := strings.NewReplacer(
+		"path VARCHAR(255) NOT NULL,", "path VARCHAR(255) COLLATE NOCASE NOT NULL,",
+		"permission VARCHAR(128),", "permission VARCHAR(128) COLLATE NOCASE,",
+		"v1 VARCHAR(100),", "v1 VARCHAR(100) COLLATE RTRIM,",
+	).Replace(string(baseline))
+	if err := executeSQLFile(db, legacy); err != nil {
+		t.Fatal(err)
+	}
+	if err := applySQLMigrations(db, "schema"); err != nil {
+		t.Fatal(err)
+	}
+	setupCatalogGrants(t, db)
+	catalogExec(t, db, "INSERT INTO sys_api (id,method,path) VALUES (102,'GET','/ADMIN/DICTIONARIES'), (103,'PUT','/ADMIN/CONFIGS/:id')")
+	catalogExec(t, db, "INSERT INTO sys_menu (id,name,permission,type,status) VALUES (104,'Custom','SYSTEM:DICTIONARY:LIST',1,1)")
+	catalogExec(t, db, "INSERT INTO sys_role (id,name,code,status) VALUES (110,'Padded path','padded_path',1)")
+	catalogExec(t, db, "INSERT INTO sys_role_menu (sys_role_id,sys_menu_id) VALUES (110,101)")
+	catalogExec(t, db, "INSERT INTO casbin_rule (ptype,v0,v1,v2,v3,v4,v5) VALUES ('p','padded_path','/admin/configs ','PUT','','','')")
+	catalogCount(t, db, "SELECT COUNT(*) FROM sys_api WHERE path='/admin/dictionaries'", 1)
+	catalogCount(t, db, "SELECT COUNT(*) FROM sys_menu WHERE permission='system:dictionary:list'", 1)
+	catalogCount(t, db, "SELECT COUNT(*) FROM casbin_rule WHERE v0='padded_path' AND v1='/admin/configs'", 1)
+
+	for range 2 {
+		applyCatalogData(t, db)
+	}
+	catalogCount(t, db, "SELECT COUNT(*) FROM sys_api WHERE path COLLATE BINARY='/admin/dictionaries' AND method='GET'", 1)
+	catalogCount(t, db, "SELECT COUNT(*) FROM sys_api WHERE path COLLATE BINARY='/admin/configs/:id' AND method='PUT'", 1)
+	catalogCount(t, db, "SELECT COUNT(*) FROM sys_menu_api WHERE sys_api_id IN (102,103) OR sys_menu_id=104", 0)
+	catalogCount(t, db, "SELECT COUNT(*) FROM sys_role_menu WHERE sys_menu_id=104", 0)
+	catalogCount(t, db, singleEditRules+" AND v0='editor'", 1)
+	catalogCount(t, db, singleEditRules+" AND v0='padded_path'", 0)
+	catalogCount(t, db, "SELECT COUNT(*) FROM casbin_rule WHERE v0='padded_path' AND v1 COLLATE BINARY='/admin/configs '", 1)
 }
 
 func TestCatalogFreshInstallGrantsDictionaryToAdmin(t *testing.T) {

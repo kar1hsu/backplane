@@ -84,6 +84,27 @@ type appliedMigration struct {
 	Checksum string
 }
 
+func (m appliedMigration) matches(version int, filename, checksum string) bool {
+	if m.Version != version || m.Name != path.Base(filename) {
+		return false
+	}
+	if m.Checksum == checksum {
+		return true
+	}
+	// Pre-release installations may already have run these catalog scripts.
+	// Only accept their exact original and corrected digests. Replaying the
+	// scripts could overwrite menu and role assignments made since installation.
+	switch filename {
+	case "sql/common/data/0001_dictionary_apis.sql":
+		return m.Checksum == "3d4423eb2b030340a86e50f9987406f06568f22daf8b308e0359d67053afd246" &&
+			checksum == "88f6b37664eb2f87295959e0e411984611a27fd047335f590171f2a79db11888"
+	case "sql/common/data/0002_dictionary_resources.sql":
+		return m.Checksum == "73a9d2e1e3ee46015e9137fa49bcbf3beafd88d8151a42db9f2a1ebc6cd75421" &&
+			checksum == "ffcbe66106b18a04fb2458fad6756d0b33854ef61f809e71ef4348aa98c1d64c"
+	}
+	return false
+}
+
 func applySQLMigrations(db *gorm.DB, stage string) error {
 	return applyMigrationFiles(db, migrationSQL, stage)
 }
@@ -140,7 +161,7 @@ func applyMigrationFiles(db *gorm.DB, files fs.FS, stage string) error {
 		checksum := fmt.Sprintf("%x", sha256.Sum256([]byte(script)))
 		if i < len(applied) {
 			old := applied[i]
-			if old.Version != version || old.Name != name || old.Checksum != checksum {
+			if !old.matches(version, filename, checksum) {
 				return fmt.Errorf("applied %s migration %d differs from %s", stage, old.Version, filename)
 			}
 			continue

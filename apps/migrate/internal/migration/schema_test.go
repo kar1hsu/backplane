@@ -87,6 +87,29 @@ func TestSQLDictionaryConstraints(t *testing.T) {
 	}
 }
 
+func TestPreReleaseCatalogHistoryPreservesExistingAssignments(t *testing.T) {
+	db := setupSeedTest(t)
+	history := []appliedMigration{
+		{1, "0001_dictionary_apis.sql", "3d4423eb2b030340a86e50f9987406f06568f22daf8b308e0359d67053afd246"},
+		{2, "0002_dictionary_resources.sql", "73a9d2e1e3ee46015e9137fa49bcbf3beafd88d8151a42db9f2a1ebc6cd75421"},
+	}
+	for _, old := range history {
+		if err := db.Exec("INSERT INTO backplane_schema_migrations (stage, version, name, checksum) VALUES ('data', ?, ?, ?)",
+			old.Version, old.Name, old.Checksum).Error; err != nil {
+			t.Fatal(err)
+		}
+		if old.matches(old.Version, "sql/common/data/"+old.Name, strings.Repeat("f", 64)) {
+			t.Fatalf("accepted an unrecognized revision of %s", old.Name)
+		}
+	}
+	if err := applySQLMigrations(db, "data"); err != nil {
+		t.Fatal(err)
+	}
+	// A removed catalog entry must stay removed. Later migrations still run.
+	catalogCount(t, db, "SELECT COUNT(*) FROM sys_api WHERE path = '/admin/dictionaries'", 0)
+	catalogCount(t, db, "SELECT COUNT(*) FROM backplane_schema_migrations WHERE stage = 'data' AND version = 3", 1)
+}
+
 func TestMigrationHistoryAndFailedDataRetry(t *testing.T) {
 	db := setupMigrationTestDB(t)
 	history, err := migrationSQL.ReadFile("sql/history.sql")
