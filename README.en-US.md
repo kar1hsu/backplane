@@ -172,14 +172,14 @@ go run ./apps/api
 To start Admin, set `jwt.secret` in `config/config.yaml` to the output of `openssl rand -hex 32`. In a second terminal, run the following commands from the repository root.
 
 ```bash
-npm ci --prefix apps/admin/web
-npm run build --prefix apps/admin/web
+npm ci --prefix web/admin
+npm run build --prefix web/admin
 go run ./apps/admin
 ```
 
-The Vue build writes to `apps/admin/web/dist`, which Admin embeds at compile time. Go code that previously used `backplane.AdminDist` can import `github.com/kar1hsu/backplane/apps/admin/web` and use `web.Dist()` to read `index.html` at the filesystem root.
+The Vue build writes to `web/admin/dist`, which Admin embeds at compile time. Go code that previously used `backplane.AdminDist` can import `github.com/kar1hsu/backplane/web/admin` and use `admin.Dist()` to read `index.html` at the filesystem root.
 
-The API reads `server.port` and Admin reads `server.admin_port`. Running `npm run dev` in `apps/admin/web` proxies `/api` to port `8080` and `/admin` to port `8081`. [Frontend development server](http://localhost:5173)
+The API reads `server.port` and Admin reads `server.admin_port`. Running `npm run dev` in `web/admin` proxies `/api` to port `8080` and `/admin` to port `8081`. [Frontend development server](http://localhost:5173)
 
 Start the task worker and scheduler as separate processes when needed:
 
@@ -249,12 +249,13 @@ backplane/
 │   ├── server/             # HTTP server and module registration
 │   ├── setting/            # runtime settings
 │   └── task/               # task client and task types
+├── web/                    # frontend projects by application
+│   └── admin/              # Vue 3 admin panel and embedded dist
 └── apps/
     ├── admin/
     │   ├── main.go
     │   ├── config/         # Casbin model
-    │   ├── internal/       # admin routes, auth middleware, responses, business logic and repositories
-    │   └── web/            # Vue 3 admin panel and embedded dist
+    │   └── internal/       # admin routes, auth middleware, responses, business logic and repositories
     ├── api/
     │   ├── main.go
     │   └── internal/       # public routes, settings queries, upload middleware, responses and storage
@@ -269,12 +270,12 @@ backplane/
 
 ## Quality Checks
 
-GitHub Actions builds and tests each application with only the common packages and that application's sources. CI also checks Compose configuration and the frontend embedded in Admin. Run the frontend and Go checks from the repository root.
+GitHub Actions builds and tests each application independently and checks the Compose configuration. Only Admin requires the frontend built from `web/admin`. Run the frontend and Go checks from the repository root.
 
 ```bash
-npm ci --prefix apps/admin/web
-npm run build --prefix apps/admin/web
-go test ./apps/admin/web
+npm ci --prefix web/admin
+npm run build --prefix web/admin
+go test ./web/admin
 go test ./...
 go vet ./...
 golangci-lint run

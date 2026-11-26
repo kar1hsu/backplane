@@ -172,14 +172,14 @@ go run ./apps/api
 启动 Admin 时，在 `config/config.yaml` 中将 `jwt.secret` 设为 `openssl rand -hex 32` 生成的值，在另一个终端从仓库根目录执行以下命令。
 
 ```bash
-npm ci --prefix apps/admin/web
-npm run build --prefix apps/admin/web
+npm ci --prefix web/admin
+npm run build --prefix web/admin
 go run ./apps/admin
 ```
 
-Vue 构建产物位于 `apps/admin/web/dist`，Admin 在编译时将其嵌入。此前直接使用 `backplane.AdminDist` 的 Go 代码可以改用 `github.com/kar1hsu/backplane/apps/admin/web` 包的 `web.Dist()`，从根目录直接读取 `index.html`。
+Vue 构建产物位于 `web/admin/dist`，Admin 在编译时将其嵌入。此前直接使用 `backplane.AdminDist` 的 Go 代码可以改用 `github.com/kar1hsu/backplane/web/admin` 包的 `admin.Dist()`，从根目录直接读取 `index.html`。
 
-两个 Go 进程分别读取 `server.port` 和 `server.admin_port`。在 `apps/admin/web` 运行 `npm run dev` 时，Vite 将 `/api` 代理到 `8080`，`/admin` 代理到 `8081`。[前端开发入口](http://localhost:5173)
+两个 Go 进程分别读取 `server.port` 和 `server.admin_port`。在 `web/admin` 运行 `npm run dev` 时，Vite 将 `/api` 代理到 `8080`，`/admin` 代理到 `8081`。[前端开发入口](http://localhost:5173)
 
 任务消费者和定时调度器按需独立启动：
 
@@ -249,12 +249,13 @@ backplane/
 │   ├── server/             # HTTP 服务和模块注册
 │   ├── setting/            # 运行时配置
 │   └── task/               # 任务客户端和任务类型
+├── web/                    # 按应用组织的前端项目
+│   └── admin/              # Vue 3 管理端与 dist 嵌入代码
 └── apps/
     ├── admin/
     │   ├── main.go
     │   ├── config/         # Casbin 模型
-    │   ├── internal/       # 管理路由、鉴权中间件、响应、业务和仓储
-    │   └── web/            # Vue 3 管理端与 dist 嵌入代码
+    │   └── internal/       # 管理路由、鉴权中间件、响应、业务和仓储
     ├── api/
     │   ├── main.go
     │   └── internal/       # 公开路由、配置查询、上传中间件、响应和存储
@@ -269,12 +270,12 @@ backplane/
 
 ## 质量检查
 
-GitHub Actions 分别在仅含公共包和目标服务源码的目录中构建并测试五个服务，同时检查 Compose 配置和 Admin 的前端嵌入。可在仓库根目录运行以下命令检查前端和 Go 代码。
+GitHub Actions 独立构建并测试五个服务，检查 Compose 配置。只有 Admin 构建需要 `web/admin` 的前端产物。可在仓库根目录运行以下命令检查前端和 Go 代码。
 
 ```bash
-npm ci --prefix apps/admin/web
-npm run build --prefix apps/admin/web
-go test ./apps/admin/web
+npm ci --prefix web/admin
+npm run build --prefix web/admin
+go test ./web/admin
 go test ./...
 go vet ./...
 golangci-lint run

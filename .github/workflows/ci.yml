@@ -66,8 +66,8 @@ jobs:
 
       - name: Prepare embedded frontend placeholder
         run: |
-          mkdir -p apps/admin/web/dist
-          printf '<!doctype html><title>CI placeholder</title>\n' > apps/admin/web/dist/index.html
+          mkdir -p web/admin/dist
+          printf '<!doctype html><title>CI placeholder</title>\n' > web/admin/dist/index.html
 
       - name: Test
         run: go test ./...
@@ -90,8 +90,8 @@ jobs:
 
       - name: Prepare embedded frontend placeholder
         run: |
-          mkdir -p apps/admin/web/dist
-          printf '<!doctype html><title>CI placeholder</title>\n' > apps/admin/web/dist/index.html
+          mkdir -p web/admin/dist
+          printf '<!doctype html><title>CI placeholder</title>\n' > web/admin/dist/index.html
 
       - name: Lint
         uses: golangci/golangci-lint-action@v9
@@ -104,7 +104,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: apps/admin/web
+        working-directory: web/admin
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -114,7 +114,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: apps/admin/web/package-lock.json
+          cache-dependency-path: web/admin/package-lock.json
 
       - name: Set up Go
         uses: actions/setup-go@v7
@@ -133,8 +133,8 @@ jobs:
         run: |
           src="$RUNNER_TEMP/backplane-admin-src"
           mkdir -p "$src"
-          git archive HEAD go.mod go.sum internal apps/admin | tar -x -C "$src"
-          cp -R apps/admin/web/dist "$src/apps/admin/web/dist"
+          git archive HEAD go.mod go.sum internal apps/admin web/admin | tar -x -C "$src"
+          cp -R web/admin/dist "$src/web/admin/dist"
           cd "$src"
           CGO_ENABLED=0 go build -o "$RUNNER_TEMP/backplane-admin" ./apps/admin
-          go test ./apps/admin/...
+          go test ./apps/admin/... ./web/admin

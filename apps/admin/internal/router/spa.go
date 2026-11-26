@@ -9,16 +9,16 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/kar1hsu/backplane/apps/admin/internal/middleware"
 	"github.com/kar1hsu/backplane/apps/admin/internal/response"
-	"github.com/kar1hsu/backplane/apps/admin/web"
 	"github.com/kar1hsu/backplane/internal/config"
 	sharedmiddleware "github.com/kar1hsu/backplane/internal/middleware"
 	"github.com/kar1hsu/backplane/internal/server"
+	adminweb "github.com/kar1hsu/backplane/web/admin"
 	"go.uber.org/zap"
 )
 
 // New serves the admin routes and the embedded frontend.
 func New(cfg config.ServerConfig, corsOrigins []string, log *zap.SugaredLogger, routes Routes) (*gin.Engine, error) {
-	return newRouter(web.Dist(), cfg, corsOrigins, log, routes)
+	return newRouter(adminweb.Dist(), cfg, corsOrigins, log, routes)
 }
 
 func newRouter(dist fs.FS, cfg config.ServerConfig, corsOrigins []string, log *zap.SugaredLogger, modules ...server.Module) (*gin.Engine, error) {

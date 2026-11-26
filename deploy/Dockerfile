@@ -13,17 +13,16 @@ COPY apps/api ./apps/api
 RUN --mount=type=cache,target=/root/.cache/go-build go build -ldflags="-s -w" -o /out/api ./apps/api
 
 FROM node:20-alpine AS frontend
-WORKDIR /app/apps/admin/web
-COPY apps/admin/web/package*.json ./
+WORKDIR /app/web/admin
+COPY web/admin/package*.json ./
 RUN npm ci
-COPY apps/admin/web/ ./
+COPY web/admin/ ./
 RUN npm run build
 
 FROM go-build AS admin-build
-COPY apps/admin/*.go ./apps/admin/
-COPY apps/admin/internal ./apps/admin/internal
-COPY apps/admin/web/*.go ./apps/admin/web/
-COPY --from=frontend /app/apps/admin/web/dist ./apps/admin/web/dist
+COPY apps/admin ./apps/admin
+COPY web/admin/*.go ./web/admin/
+COPY --from=frontend /app/web/admin/dist ./web/admin/dist
 RUN --mount=type=cache,target=/root/.cache/go-build go build -ldflags="-s -w" -o /out/admin ./apps/admin
 
 FROM go-build AS migrate-build
