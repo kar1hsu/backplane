@@ -4,7 +4,7 @@
 
 简体中文 | [English](README.en-US.md)
 
-Backplane 是一个可以直接用于业务开发的 Go 模块化后台管理框架。API 和 Admin 在同一个 Go 模块中独立构建和部署。后端使用 Gin、GORM、Casbin 和 JWT，Vue 3 管理页面通过 Go `embed` 打包进 Admin 二进制。
+Backplane 是一个可以直接用于业务开发的 Go 模块化后台管理框架。所有应用共用一个 Go 模块，在同一台服务器上使用一套 Docker Compose 部署。API 和 Admin 可分别构建和更新。后端使用 Gin、GORM、Casbin 和 JWT，Vue 3 管理页面通过 Go `embed` 打包进 Admin 二进制。
 
 它已经准备好后台项目最常见、也最容易重复造轮子的部分：用户与角色、按钮级 RBAC、权限策略自动同步、运行时系统配置、操作审计、任务队列、文件上传和 Docker 部署。你可以保留这些基础能力，把精力放在自己的业务模块上。
 
@@ -68,7 +68,7 @@ git switch naive-ui
 - **权限自动同步**：角色分配菜单后，根据菜单关联的 API 自动维护 Casbin Policy。
 - **系统管理**：用户、角色、菜单、API 和运行时配置统一管理。
 - **操作审计**：记录操作人、模块、请求与响应、执行结果、来源 IP 和耗时，支持检索与清理。
-- **配置与缓存**：系统配置持久化到数据库，并通过 Redis 缓存实现多实例即时生效。
+- **配置与缓存**：系统配置持久化到数据库，通过 Redis 缓存供 API、Admin 和 Worker 读取。
 - **任务系统**：基于 Asynq 的即时、延迟、唯一任务与 Cron 定时任务。
 - **文件上传**：本地文件存储、日期目录、随机文件名、大小与 MIME 双重校验（`/api/upload` 为未鉴权的演示接口，见[开始写业务](#开始写业务)）。
 - **交付与部署**：前端嵌入 Go 二进制，支持 MySQL / PostgreSQL 和 Docker Compose。
@@ -83,7 +83,9 @@ git switch naive-ui
 
 ### Docker Compose
 
-需要提前安装 Git 和 Docker：
+API、Admin 和 Scheduler 各运行一个容器。只有消费队列的 Worker 支持在同一台服务器上扩容，默认一个容器。首次安装或升级时，应用等待一次性任务 `migrate` 成功后启动。
+
+安装 Git 和 Docker 后，执行以下命令完成首次安装。升级时切换到新版本，在 `deploy` 目录执行最后一条命令。
 
 ```bash
 git clone git@github.com:kar1hsu/backplane.git
@@ -92,29 +94,27 @@ cd backplane/deploy
 cp .env.example .env
 cp ../config/config.yaml.example config.yaml
 # 编辑 .env：填写 REDIS_PASSWORD，并把 openssl rand -hex 32 的输出填入 JWT_SECRET
-docker compose up -d --build
+docker compose up -d --build api admin worker scheduler
 ```
 
 API 默认监听 `8080`，可以访问 [API 健康检查](http://localhost:8080/api/health)。Admin 同时提供 Vue 页面和 `/admin/*` 管理接口，默认发布到 [127.0.0.1:8081](http://127.0.0.1:8081)。宿主机端口由 `.env` 中的 `API_PORT` 和 `ADMIN_PORT` 控制，`ADMIN_BIND_ADDRESS` 控制管理端的监听地址。MySQL、PostgreSQL 和 Redis 的宿主机端口只绑定在本机。
 
-首次安装或更新单个服务时，在 `deploy` 目录按需执行其中一条命令。两者共用数据库和 Redis，各自等待 `migrate` 成功后启动。
+API 和 Admin 共用数据库和 Redis。当前版本已完成迁移且依赖正在运行时，可在 `deploy` 目录选择对应命令更新 API 或 Admin。
 
 ```bash
-docker compose up -d --build api
-docker compose up -d --build admin
+docker compose up -d --build --no-deps api
+docker compose up -d --build --no-deps admin
 ```
 
-如果数据库已经完成当前版本的迁移，只更新后台页面时可用 `docker compose up -d --build --no-deps admin` 直接替换后台容器。
+如需只构建镜像，可在 `deploy` 目录执行 `docker compose build api` 或 `docker compose build admin`。
 
-只构建镜像时，可在仓库根目录按目标运行 `docker build -f deploy/Dockerfile --target api -t backplane-api .` 或 `docker build -f deploy/Dockerfile --target admin -t backplane-admin .`。分机运行这些镜像时，将指向同一数据库和 Redis 的配置挂载到各自的 `/app/config/config.yaml`，在发布流程中先运行一次 `migrate` 目标构建的镜像。
-
-`migrate` 创建或更新数据表，初始化基础权限、默认配置和超级管理员 `admin`。初始密码取自 `ADMIN_PASSWORD`，留空时可在首次初始化后通过 `docker compose logs migrate` 查看随机密码。登录后请修改密码。单独部署 API 只需填写数据库和 Redis 凭据，Admin 另外需要 `JWT_SECRET`。
+`migrate` 创建或更新数据表，初始化基础权限、默认配置和超级管理员 `admin`。初始密码取自 `ADMIN_PASSWORD`，留空时可在首次初始化后通过 `docker compose logs migrate` 查看随机密码。登录后请修改密码。
 
 从旧版 Compose 升级时，使用原项目名和数据卷，切换前用旧 Compose 文件执行 `docker compose stop server` 释放 `8080`。已有反向代理应将 `/api/*` 发往 API，将 `/admin/*` 和后台页面、静态资源发往 Admin。
 
-### 多机部署
+### 数据库、Redis 和 CORS 配置
 
-每台应用主机使用同一份 `deploy/docker-compose.yaml` 和配置模板。在 `deploy` 目录创建 `.env` 和 `config.yaml`（见上面的复制命令），然后将以下连接参数填入每台主机的 `.env`，指向同一个数据库和 Redis。若使用 PostgreSQL，将 `DATABASE_DRIVER` 改为 `postgres` 并将端口改为实际监听端口，例如 `5432`。
+使用已有的数据库或 Redis 时，在 `deploy/.env` 中按需设置以下连接参数。若使用 PostgreSQL，将 `DATABASE_DRIVER` 改为 `postgres`，并将端口改为实际监听端口，例如 `5432`。
 
 ```dotenv
 DATABASE_DRIVER=mysql
@@ -128,24 +128,32 @@ REDIS_PORT=6379
 REDIS_PASSWORD=replace-with-redis-password
 ```
 
-各主机的 `config.yaml` 使用相同的 `redis.db` 和 `redis.key_prefix`。Admin 主机需要设置 `JWT_SECRET`，多实例使用同一个密钥。`ADMIN_BIND_ADDRESS` 默认只绑定本机，有跨主机访问需求时可将它设为反向代理可达的宿主机地址。
+如果数据库和 Redis 都已单独运行，在同一台应用服务器的 `deploy` 目录执行以下命令。第一条执行迁移，成功后才启动应用。
+
+```bash
+docker compose run --rm --build --no-deps migrate && \
+  docker compose up -d --build --no-deps api admin worker scheduler
+```
 
 API 和 Admin 在各自的 `internal/middleware/cors.go` 中定义跨域策略。用 `api.cors.allow_origins`、`admin.cors.allow_origins` 分别设置允许的来源，也可在 `.env` 中用 `API_CORS_ALLOW_ORIGINS`、`ADMIN_CORS_ALLOW_ORIGINS` 覆盖，多项用逗号分隔。省略某一端的配置时，该端沿用旧的 `server.allow_origins`。显式空列表或所有来源配置均缺省时允许 `*`。
 
-部署或升级时，从一台指定主机运行一次迁移，成功后再到各自的主机启动对应服务。以下命令都在 `deploy` 目录执行。
+### Worker 扩容
 
-```bash
-docker compose run --rm --build --no-deps migrate
+在 `deploy/.env` 中设置 `WORKER_REPLICAS`，默认值为 `1`。以下示例运行三个 Worker 容器。
+
+```dotenv
+WORKER_REPLICAS=3
 ```
 
+在已经运行的部署中修改副本数后，从 `deploy` 目录执行以下命令，只调整 Worker。
+
 ```bash
-docker compose up -d --build --no-deps api
-docker compose up -d --build --no-deps admin
-docker compose up -d --build --no-deps worker
-docker compose up -d --build --no-deps scheduler
+docker compose up -d --no-deps worker
 ```
 
-`--no-deps` 跳过本机数据库、Redis 和迁移依赖。Worker 按需启动，整个部署只运行一个 Scheduler。
+`config.yaml` 中的 `task.concurrency` 控制单个 Worker 容器的并发数。
+
+Compose 将共享的 `app_logs` 卷挂载到 `/app/logs/`。每个 Worker 在 `worker/<容器主机名>/worker.log` 中独立写入和轮转日志。容器重建后，旧目录保留在卷中。原先采集 `/app/logs/worker.log` 的规则应改为匹配 `/app/logs/worker/*/worker.log`。其他应用在 `/app/logs/` 下分别写入 `api.log`、`admin.log`、`scheduler.log` 和 `migrate.log`。
 
 ### 本地开发
 
@@ -180,7 +188,7 @@ go run ./apps/worker
 go run ./apps/scheduler
 ```
 
-五个服务分别写入 `api.log`、`admin.log`、`worker.log`、`scheduler.log` 和 `migrate.log`，各文件独立轮转。本地日志目录由 `log.directory` 或 `LOG_DIRECTORY` 指定，默认是 `logs/`。Compose 将 `app_logs` 卷挂载到 `/app/logs/`。升级时，原先跟踪 `app.log` 或 `<服务名>/app.log` 的采集器需要改为跟踪日志目录下的 `<服务名>.log`。
+本地运行时，各应用分别写入和轮转 `<服务名>.log`，例如 `go run ./apps/worker` 默认写入 `logs/worker.log`。可通过 `log.directory` 或 `LOG_DIRECTORY` 修改本地日志目录。
 
 ## 开始写业务
 

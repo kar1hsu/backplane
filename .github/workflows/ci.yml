@@ -40,10 +40,13 @@ jobs:
             go -C "$src" test "./apps/$service/..."
           done
 
-      - name: Validate Compose configuration
+      - name: Validate single-host Compose configuration and Worker scaling
         env:
           REDIS_PASSWORD: ci-redis
-        run: docker compose --env-file deploy/.env.example -f deploy/docker-compose.yaml config --quiet
+        run: |
+          docker compose --env-file deploy/.env.example -f deploy/docker-compose.yaml config --quiet
+          WORKER_REPLICAS=3 docker compose --env-file deploy/.env.example -f deploy/docker-compose.yaml config --format json |
+            jq -e '.services | (.worker.scale == 3) and ([.api, .admin, .scheduler, .migrate] | all((.scale // .deploy.replicas // 1) == 1))'
 
       - name: Validate Compose with external database and Redis
         env:

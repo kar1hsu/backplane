@@ -1,4 +1,4 @@
-# Group Name
+# Single-host deployment. Only the queue worker runs multiple replicas.
 name: ${GROUP_NAME:-backplane}
 
 # Default to the bundled MySQL and Redis. Set connection overrides for external services.
@@ -140,10 +140,13 @@ services:
 
   worker:
     <<: *app
+    scale: ${WORKER_REPLICAS:-1}
     build:
       <<: *app-build
       target: worker
     environment: *app-environment
+    # Each container rotates its own worker.log on the shared volume.
+    command: ["/bin/sh", "-c", 'LOG_DIRECTORY="$${LOG_DIRECTORY}/worker/$${HOSTNAME}" exec ./worker']
 
   # 定时任务调度器：必须单实例，切勿 scale > 1（asynq.Scheduler 无选主）
   scheduler:

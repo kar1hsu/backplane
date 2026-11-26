@@ -56,7 +56,7 @@ seed:
   admin_password: ""
 
 task:
-  concurrency: 10                  # Worker 并发数
+  concurrency: 10                  # 每个 Worker 的消费并发数
   queues:                          # 队列列表（按优先级从高到低）
     - critical
     - default

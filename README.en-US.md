@@ -4,7 +4,7 @@
 
 English | [简体中文](README.md)
 
-Backplane is a modular Go admin framework. The API and Admin services share a Go module and can be built and deployed independently. The backend uses Gin, GORM, Casbin, and JWT. The Admin binary embeds the Vue 3 panel.
+Backplane is a modular Go admin framework. All applications share one Go module and run on a single server under one Docker Compose project. You can build and update API and Admin separately. The backend uses Gin, GORM, Casbin, and JWT. The Admin binary embeds the Vue 3 panel.
 
 It provides the infrastructure most admin projects repeatedly rebuild: users and roles, button-level RBAC, automatic policy synchronization, runtime settings, operation auditing, task queues, file uploads, and Docker deployment. Keep the foundation and focus on your business modules.
 
@@ -68,7 +68,7 @@ git switch naive-ui
 - **Automatic policy sync:** assigning menus to a role maintains the matching Casbin policies from linked APIs.
 - **System management:** users, roles, menus, APIs, and runtime settings in one admin panel.
 - **Operation auditing:** operator, module, request, response, result, source IP, and latency with search and cleanup.
-- **Settings and cache:** database-backed settings with Redis caching for immediate multi-instance updates.
+- **Settings and cache:** API, Admin, and Worker read database-backed settings through a Redis cache.
 - **Task system:** immediate, delayed, unique, and cron tasks powered by Asynq.
 - **File uploads:** local storage, date folders, randomized filenames, size limits, and MIME validation (`/api/upload` is an unauthenticated demo endpoint; see [Build Your Business Module](#build-your-business-module)).
 - **Delivery and deployment:** embedded frontend, MySQL / PostgreSQL support, and Docker Compose.
@@ -83,7 +83,9 @@ git switch naive-ui
 
 ### Docker Compose
 
-Install Git and Docker first:
+API, Admin, and Scheduler each run in one container. The queue worker is the only application that supports multiple replicas on the same server. It defaults to one container. On first installation or upgrade, the applications start after the one-off `migrate` job succeeds.
+
+Install Git and Docker, then run the following commands for the first installation. To upgrade, switch to the new version and run the last command from `deploy`.
 
 ```bash
 git clone git@github.com:kar1hsu/backplane.git
@@ -92,29 +94,27 @@ cd backplane/deploy
 cp .env.example .env
 cp ../config/config.yaml.example config.yaml
 # Edit .env: set REDIS_PASSWORD, and set JWT_SECRET to the output of openssl rand -hex 32
-docker compose up -d --build
+docker compose up -d --build api admin worker scheduler
 ```
 
 The API listens on port `8080` by default. Use the [API health endpoint](http://localhost:8080/api/health) to check it. Admin serves the Vue panel and `/admin/*` on [127.0.0.1:8081](http://127.0.0.1:8081). Set `API_PORT` and `ADMIN_PORT` in `.env` to change the published ports. `ADMIN_BIND_ADDRESS` controls the host address for Admin. MySQL, PostgreSQL, and Redis publish their ports on loopback.
 
-To install or update one service, run the corresponding command from `deploy`. Both services use the same database and Redis instance. Each starts after `migrate` exits successfully.
+API and Admin share a database and Redis instance. Once the current version's migration has completed and its dependencies are running, use the corresponding command from `deploy` to update either service.
 
 ```bash
-docker compose up -d --build api
-docker compose up -d --build admin
+docker compose up -d --build --no-deps api
+docker compose up -d --build --no-deps admin
 ```
 
-For a frontend-only release with the current schema already applied, `docker compose up -d --build --no-deps admin` updates the Admin container directly.
+To build an image separately, run `docker compose build api` or `docker compose build admin` from `deploy`.
 
-To build just the images from the repository root, use `docker build -f deploy/Dockerfile --target api -t backplane-api .` or `docker build -f deploy/Dockerfile --target admin -t backplane-admin .`. When running these images on separate hosts, mount a configuration pointing to the shared database and Redis at `/app/config/config.yaml` in each container. Run the image built from the `migrate` target once before releasing the applications.
-
-The `migrate` job applies schema updates and seeds permissions, default settings, and the `admin` account. Its initial password comes from `ADMIN_PASSWORD`. If the value is empty, retrieve the generated password with `docker compose logs migrate` after the first migration. Change it after signing in. An API-only deployment needs the database and Redis credentials. Admin also requires `JWT_SECRET`.
+The `migrate` job applies schema updates and seeds permissions, default settings, and the `admin` account. Its initial password comes from `ADMIN_PASSWORD`. If the value is empty, retrieve the generated password with `docker compose logs migrate` after the first migration. Change it after signing in.
 
 To upgrade an existing Compose installation, use the same project name and volumes. Free port `8080` by running `docker compose stop server` with the old Compose file before the cutover. Route `/api/*` to the API and `/admin/*`, admin pages, and frontend assets to Admin in any existing reverse proxy.
 
-### Multi-Host Deployment
+### Database, Redis, and CORS Settings
 
-Use the same `deploy/docker-compose.yaml` and configuration template on each application host. Create `.env` and `config.yaml` in `deploy` with the copy commands above, then set the following variables in each host's `.env` to connect to the same database and Redis. For PostgreSQL, use `DATABASE_DRIVER=postgres` and set the database port, such as `5432`.
+To connect to an existing database or Redis instance, set the applicable connection variables in `deploy/.env`. For PostgreSQL, use `DATABASE_DRIVER=postgres` and set the database port, such as `5432`.
 
 ```dotenv
 DATABASE_DRIVER=mysql
@@ -128,24 +128,32 @@ REDIS_PORT=6379
 REDIS_PASSWORD=replace-with-redis-password
 ```
 
-Set the same `redis.db` and `redis.key_prefix` in `config.yaml` on each host. Set `JWT_SECRET` on Admin hosts and use the same secret across replicas. `ADMIN_BIND_ADDRESS` defaults to loopback. For a reverse proxy on another host, set it to a host address the proxy can reach.
+If both the database and Redis are already running separately, run these commands from `deploy` on the application server. The applications start after the migration succeeds.
+
+```bash
+docker compose run --rm --build --no-deps migrate && \
+  docker compose up -d --build --no-deps api admin worker scheduler
+```
 
 API and Admin define their CORS policies in their respective `internal/middleware/cors.go` files. Set allowed origins with `api.cors.allow_origins` and `admin.cors.allow_origins`, or override each list in `.env` with `API_CORS_ALLOW_ORIGINS` and `ADMIN_CORS_ALLOW_ORIGINS`. Separate multiple origins with commas. A service without its own setting inherits the legacy `server.allow_origins`. An explicit empty list or no origin settings allows `*`.
 
-For each installation or upgrade, run the migration once from a designated host. After it succeeds, start each service on its assigned host. Run these commands from `deploy`.
+### Scaling Worker
 
-```bash
-docker compose run --rm --build --no-deps migrate
+Set `WORKER_REPLICAS` in `deploy/.env`. It defaults to `1`. For example, the following setting runs three Worker containers.
+
+```dotenv
+WORKER_REPLICAS=3
 ```
 
+After changing the replica count in a running deployment, run this command from `deploy` to scale Worker independently.
+
 ```bash
-docker compose up -d --build --no-deps api
-docker compose up -d --build --no-deps admin
-docker compose up -d --build --no-deps worker
-docker compose up -d --build --no-deps scheduler
+docker compose up -d --no-deps worker
 ```
 
-`--no-deps` skips the local database, Redis, and migration dependencies. Run Worker as needed and keep one Scheduler instance across the deployment.
+`task.concurrency` in `config.yaml` controls concurrency per Worker container.
+
+Compose mounts the shared `app_logs` volume at `/app/logs/`. Each Worker writes and rotates its own `worker/<container-hostname>/worker.log`. Its old directory stays in the volume when the container is recreated. Update collectors that follow `/app/logs/worker.log` to match `/app/logs/worker/*/worker.log`. The other applications write `api.log`, `admin.log`, `scheduler.log`, and `migrate.log` directly under `/app/logs/`.
 
 ### Local Development
 
@@ -180,7 +188,7 @@ go run ./apps/worker
 go run ./apps/scheduler
 ```
 
-The services write separate rotating files named `api.log`, `admin.log`, `worker.log`, `scheduler.log`, and `migrate.log`. Local runs use `log.directory` or `LOG_DIRECTORY`, defaulting to `logs/`. Compose mounts the `app_logs` volume at `/app/logs/`. When upgrading, point collectors that follow `app.log` or `<service>/app.log` at `<service>.log` in the log directory.
+On local runs, each application writes and rotates its own `<service>.log` file. For example, `go run ./apps/worker` writes to `logs/worker.log` by default. Use `log.directory` or `LOG_DIRECTORY` to change the local log directory.
 
 ## Build Your Business Module
 
