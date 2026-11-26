@@ -35,9 +35,9 @@ jobs:
           for service in api worker scheduler migrate; do
             src="$RUNNER_TEMP/backplane-$service-src"
             mkdir -p "$src"
-            git archive HEAD go.mod go.sum internal "services/$service" | tar -x -C "$src"
-            CGO_ENABLED=0 go -C "$src" build -o "$RUNNER_TEMP/backplane-$service" "./services/$service"
-            go -C "$src" test "./services/$service/..."
+            git archive HEAD go.mod go.sum internal "apps/$service" | tar -x -C "$src"
+            CGO_ENABLED=0 go -C "$src" build -o "$RUNNER_TEMP/backplane-$service" "./apps/$service"
+            go -C "$src" test "./apps/$service/..."
           done
 
       - name: Validate Compose configuration
@@ -63,8 +63,8 @@ jobs:
 
       - name: Prepare embedded frontend placeholder
         run: |
-          mkdir -p services/admin/web/dist
-          printf '<!doctype html><title>CI placeholder</title>\n' > services/admin/web/dist/index.html
+          mkdir -p apps/admin/web/dist
+          printf '<!doctype html><title>CI placeholder</title>\n' > apps/admin/web/dist/index.html
 
       - name: Test
         run: go test ./...
@@ -87,8 +87,8 @@ jobs:
 
       - name: Prepare embedded frontend placeholder
         run: |
-          mkdir -p services/admin/web/dist
-          printf '<!doctype html><title>CI placeholder</title>\n' > services/admin/web/dist/index.html
+          mkdir -p apps/admin/web/dist
+          printf '<!doctype html><title>CI placeholder</title>\n' > apps/admin/web/dist/index.html
 
       - name: Lint
         uses: golangci/golangci-lint-action@v9
@@ -101,7 +101,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: services/admin/web
+        working-directory: apps/admin/web
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -111,7 +111,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: services/admin/web/package-lock.json
+          cache-dependency-path: apps/admin/web/package-lock.json
 
       - name: Set up Go
         uses: actions/setup-go@v7
@@ -130,8 +130,8 @@ jobs:
         run: |
           src="$RUNNER_TEMP/backplane-admin-src"
           mkdir -p "$src"
-          git archive HEAD go.mod go.sum internal services/admin | tar -x -C "$src"
-          cp -R services/admin/web/dist "$src/services/admin/web/dist"
+          git archive HEAD go.mod go.sum internal apps/admin | tar -x -C "$src"
+          cp -R apps/admin/web/dist "$src/apps/admin/web/dist"
           cd "$src"
-          CGO_ENABLED=0 go build -o "$RUNNER_TEMP/backplane-admin" ./services/admin
-          go test ./services/admin/...
+          CGO_ENABLED=0 go build -o "$RUNNER_TEMP/backplane-admin" ./apps/admin
+          go test ./apps/admin/...

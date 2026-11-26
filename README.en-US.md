@@ -157,27 +157,27 @@ cd backplane
 
 cp config/config.yaml.example config/config.yaml
 # Configure the database and Redis. Run the migration on first install and upgrades.
-go run ./services/migrate
-go run ./services/api
+go run ./apps/migrate
+go run ./apps/api
 ```
 
 To start Admin, set `jwt.secret` in `config/config.yaml` to the output of `openssl rand -hex 32`. In a second terminal, run the following commands from the repository root.
 
 ```bash
-npm ci --prefix services/admin/web
-npm run build --prefix services/admin/web
-go run ./services/admin
+npm ci --prefix apps/admin/web
+npm run build --prefix apps/admin/web
+go run ./apps/admin
 ```
 
-The Vue build writes to `services/admin/web/dist`, which Admin embeds at compile time. Go code that previously used `backplane.AdminDist` can import `github.com/kar1hsu/backplane/services/admin/web` and use `web.Dist()` to read `index.html` at the filesystem root.
+The Vue build writes to `apps/admin/web/dist`, which Admin embeds at compile time. Go code that previously used `backplane.AdminDist` can import `github.com/kar1hsu/backplane/apps/admin/web` and use `web.Dist()` to read `index.html` at the filesystem root.
 
-The API reads `server.port` and Admin reads `server.admin_port`. Running `npm run dev` in `services/admin/web` proxies `/api` to port `8080` and `/admin` to port `8081`. [Frontend development server](http://localhost:5173)
+The API reads `server.port` and Admin reads `server.admin_port`. Running `npm run dev` in `apps/admin/web` proxies `/api` to port `8080` and `/admin` to port `8081`. [Frontend development server](http://localhost:5173)
 
 Start the task worker and scheduler as separate processes when needed:
 
 ```bash
-go run ./services/worker
-go run ./services/scheduler
+go run ./apps/worker
+go run ./apps/scheduler
 ```
 
 The services write separate rotating files named `api.log`, `admin.log`, `worker.log`, `scheduler.log`, and `migrate.log`. Local runs use `log.directory` or `LOG_DIRECTORY`, defaulting to `logs/`. Compose mounts the `app_logs` volume at `/app/logs/`. When upgrading, point collectors that follow `app.log` or `<service>/app.log` at `<service>.log` in the log directory.
@@ -189,7 +189,7 @@ API and Admin each enter their own `internal/app.Run` from `main.go`. Each reads
 API and Admin use the same `sys_config` table. API's private settings repository exposes a read-only public projection. Admin's private repository handles configuration writes. Shared table models live in `internal/model`, and runtime settings reads and the Redis cache format live in `internal/setting`.
 
 > [!WARNING]
-> `POST /api/upload` in `services/api/internal/router/router.go` is a demo endpoint with **no authentication**. Anyone can write files to the server. Before deploying for real, add authentication and rate limiting for your use case, or remove the route.
+> `POST /api/upload` in `apps/api/internal/router/router.go` is a demo endpoint with **no authentication**. Anyone can write files to the server. Before deploying for real, add authentication and rate limiting for your use case, or remove the route.
 
 A module only needs to implement `server.Module`:
 
@@ -200,7 +200,7 @@ type Module interface {
 }
 ```
 
-Routes added in `RegisterRoutes` in `services/api/internal/router` belong to the `/api` group. Register modules with their own route prefixes in `services/api/main.go`.
+Routes added in `RegisterRoutes` in `apps/api/internal/router` belong to the `/api` group. Register modules with their own route prefixes in `apps/api/main.go`.
 
 ```go
 if err := app.Run(ctx, *cfgFile, yourmodule.New()); err != nil {
@@ -208,11 +208,11 @@ if err := app.Run(ctx, *cfgFile, yourmodule.New()); err != nil {
 }
 ```
 
-If a module needs the database or Redis, pass the service's connections to its constructor in `services/api/internal/app` and register the module with `router.New`.
+If a module needs the database or Redis, pass the service's connections to its constructor in `apps/api/internal/app` and register the module with `router.New`.
 
 Recommended workflow:
 
-1. Register routes in `services/api` or `services/admin`. Add handlers and business logic under that service's `internal/handler` and `internal/service`.
+1. Register routes in `apps/api` or `apps/admin`. Add handlers and business logic under that service's `internal/handler` and `internal/service`.
 2. Place service-specific queries in its `internal/repository`. Keep shared table models and queries in the repository-level `internal/model` and `internal/repository`.
 3. Include new models in migration and add seed data where needed.
 4. Add the admin page, route, menu, and permission identifiers.
@@ -220,7 +220,7 @@ Recommended workflow:
 
 ## Project Layout
 
-Multiple services can import the repository-level `internal/` packages. Go limits imports of each service’s own `internal/` packages to that service’s directory tree. For example, only code under `services/api` can import a package from `services/api/internal`. [Go module layout](https://go.dev/doc/modules/layout)
+Multiple services can import the repository-level `internal/` packages. Go limits imports of each service’s own `internal/` packages to that service’s directory tree. For example, only code under `apps/api` can import a package from `apps/api/internal`. [Go module layout](https://go.dev/doc/modules/layout)
 
 ```text
 backplane/
@@ -241,7 +241,7 @@ backplane/
 │   ├── server/             # HTTP server and module registration
 │   ├── setting/            # runtime settings
 │   └── task/               # task client and task types
-└── services/
+└── apps/
     ├── admin/
     │   ├── main.go
     │   ├── config/         # Casbin model
@@ -264,9 +264,9 @@ backplane/
 GitHub Actions builds and tests each application with only the common packages and that application's sources. CI also checks Compose configuration and the frontend embedded in Admin. Run the frontend and Go checks from the repository root.
 
 ```bash
-npm ci --prefix services/admin/web
-npm run build --prefix services/admin/web
-go test ./services/admin/web
+npm ci --prefix apps/admin/web
+npm run build --prefix apps/admin/web
+go test ./apps/admin/web
 go test ./...
 go vet ./...
 golangci-lint run

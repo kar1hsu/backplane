@@ -157,27 +157,27 @@ cd backplane
 
 cp config/config.yaml.example config/config.yaml
 # 填写数据库与 Redis 配置，首次运行或升级时先执行迁移
-go run ./services/migrate
-go run ./services/api
+go run ./apps/migrate
+go run ./apps/api
 ```
 
 启动 Admin 时，在 `config/config.yaml` 中将 `jwt.secret` 设为 `openssl rand -hex 32` 生成的值，在另一个终端从仓库根目录执行以下命令。
 
 ```bash
-npm ci --prefix services/admin/web
-npm run build --prefix services/admin/web
-go run ./services/admin
+npm ci --prefix apps/admin/web
+npm run build --prefix apps/admin/web
+go run ./apps/admin
 ```
 
-Vue 构建产物位于 `services/admin/web/dist`，Admin 在编译时将其嵌入。此前直接使用 `backplane.AdminDist` 的 Go 代码可以改用 `github.com/kar1hsu/backplane/services/admin/web` 包的 `web.Dist()`，从根目录直接读取 `index.html`。
+Vue 构建产物位于 `apps/admin/web/dist`，Admin 在编译时将其嵌入。此前直接使用 `backplane.AdminDist` 的 Go 代码可以改用 `github.com/kar1hsu/backplane/apps/admin/web` 包的 `web.Dist()`，从根目录直接读取 `index.html`。
 
-两个 Go 进程分别读取 `server.port` 和 `server.admin_port`。在 `services/admin/web` 运行 `npm run dev` 时，Vite 将 `/api` 代理到 `8080`，`/admin` 代理到 `8081`。[前端开发入口](http://localhost:5173)
+两个 Go 进程分别读取 `server.port` 和 `server.admin_port`。在 `apps/admin/web` 运行 `npm run dev` 时，Vite 将 `/api` 代理到 `8080`，`/admin` 代理到 `8081`。[前端开发入口](http://localhost:5173)
 
 任务消费者和定时调度器按需独立启动：
 
 ```bash
-go run ./services/worker
-go run ./services/scheduler
+go run ./apps/worker
+go run ./apps/scheduler
 ```
 
 五个服务分别写入 `api.log`、`admin.log`、`worker.log`、`scheduler.log` 和 `migrate.log`，各文件独立轮转。本地日志目录由 `log.directory` 或 `LOG_DIRECTORY` 指定，默认是 `logs/`。Compose 将 `app_logs` 卷挂载到 `/app/logs/`。升级时，原先跟踪 `app.log` 或 `<服务名>/app.log` 的采集器需要改为跟踪日志目录下的 `<服务名>.log`。
@@ -189,7 +189,7 @@ API 和 Admin 从各自的 `main.go` 进入本服务的 `internal/app.Run`。启
 两个服务使用同一张 `sys_config` 表。API 的私有配置仓储只提供公开键值查询，Admin 的私有仓储处理配置写入。共用的表模型放在 `internal/model`，运行时配置读取和 Redis 缓存格式放在 `internal/setting`。
 
 > [!WARNING]
-> `services/api/internal/router/router.go` 中的 `POST /api/upload` 是演示接口，**没有鉴权**，任何人都能向服务器写入文件。正式部署前请按业务加上鉴权和限流，或直接移除该路由。
+> `apps/api/internal/router/router.go` 中的 `POST /api/upload` 是演示接口，**没有鉴权**，任何人都能向服务器写入文件。正式部署前请按业务加上鉴权和限流，或直接移除该路由。
 
 一个模块只需要实现 `server.Module`：
 
@@ -200,7 +200,7 @@ type Module interface {
 }
 ```
 
-在 `services/api/internal/router` 的 `RegisterRoutes` 中添加的接口属于 `/api` 路由组。需要独立路由前缀的模块可以在 `services/api/main.go` 中一同注册。
+在 `apps/api/internal/router` 的 `RegisterRoutes` 中添加的接口属于 `/api` 路由组。需要独立路由前缀的模块可以在 `apps/api/main.go` 中一同注册。
 
 ```go
 if err := app.Run(ctx, *cfgFile, yourmodule.New()); err != nil {
@@ -208,11 +208,11 @@ if err := app.Run(ctx, *cfgFile, yourmodule.New()); err != nil {
 }
 ```
 
-如果新模块需要数据库或 Redis，在 `services/api/internal/app` 中将本服务已有的连接传给模块构造函数，再将模块传给 `router.New`。
+如果新模块需要数据库或 Redis，在 `apps/api/internal/app` 中将本服务已有的连接传给模块构造函数，再将模块传给 `router.New`。
 
 推荐的开发顺序：
 
-1. 在 `services/api` 或 `services/admin` 中注册路由，在对应服务的 `internal/handler` 和 `internal/service` 中实现处理器及业务逻辑。
+1. 在 `apps/api` 或 `apps/admin` 中注册路由，在对应服务的 `internal/handler` 和 `internal/service` 中实现处理器及业务逻辑。
 2. 服务专用的查询放在该服务的 `internal/repository`，共用的表模型和查询放在仓库的 `internal/model` 和 `internal/repository`。
 3. 将新模型加入迁移，并在需要时补充初始化数据。
 4. 在管理端添加页面、路由、菜单和权限标识。
@@ -220,7 +220,7 @@ if err := app.Run(ctx, *cfgFile, yourmodule.New()); err != nil {
 
 ## 项目结构
 
-仓库级 `internal/` 供多个服务共用。服务自己的 `internal/` 由 Go 限制导入范围，例如只有 `services/api` 目录及其子目录里的代码能导入 `services/api/internal` 下的包。[Go 模块目录布局](https://go.dev/doc/modules/layout)
+仓库级 `internal/` 供多个服务共用。服务自己的 `internal/` 由 Go 限制导入范围，例如只有 `apps/api` 目录及其子目录里的代码能导入 `apps/api/internal` 下的包。[Go 模块目录布局](https://go.dev/doc/modules/layout)
 
 ```text
 backplane/
@@ -241,7 +241,7 @@ backplane/
 │   ├── server/             # HTTP 服务和模块注册
 │   ├── setting/            # 运行时配置
 │   └── task/               # 任务客户端和任务类型
-└── services/
+└── apps/
     ├── admin/
     │   ├── main.go
     │   ├── config/         # Casbin 模型
@@ -264,9 +264,9 @@ backplane/
 GitHub Actions 分别在仅含公共包和目标服务源码的目录中构建并测试五个服务，同时检查 Compose 配置和 Admin 的前端嵌入。可在仓库根目录运行以下命令检查前端和 Go 代码。
 
 ```bash
-npm ci --prefix services/admin/web
-npm run build --prefix services/admin/web
-go test ./services/admin/web
+npm ci --prefix apps/admin/web
+npm run build --prefix apps/admin/web
+go test ./apps/admin/web
 go test ./...
 go vet ./...
 golangci-lint run
