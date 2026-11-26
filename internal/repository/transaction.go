@@ -25,9 +25,9 @@ func Transaction(ctx context.Context, fn func(ctx context.Context) error) error 
 	})
 }
 
-// dbFrom returns the active *gorm.DB: the transaction stored in ctx if present,
+// DB returns the active *gorm.DB: the transaction stored in ctx if present,
 // otherwise the global app.DB. The ctx is always attached for cancellation.
-func dbFrom(ctx context.Context) *gorm.DB {
+func DB(ctx context.Context) *gorm.DB {
 	if tx, ok := ctx.Value(txKey{}).(*gorm.DB); ok && tx != nil {
 		return tx.WithContext(ctx)
 	}

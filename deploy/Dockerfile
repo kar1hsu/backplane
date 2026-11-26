@@ -9,33 +9,34 @@ RUN go mod download
 COPY internal ./internal
 
 FROM go-build AS api-build
-COPY cmd/api ./cmd/api
-RUN --mount=type=cache,target=/root/.cache/go-build go build -ldflags="-s -w" -o /out/api ./cmd/api
+COPY services/api ./services/api
+RUN --mount=type=cache,target=/root/.cache/go-build go build -ldflags="-s -w" -o /out/api ./services/api
 
 FROM node:20-alpine AS frontend
-WORKDIR /app/web/admin
-COPY web/admin/package*.json ./
+WORKDIR /app/services/admin/web
+COPY services/admin/web/package*.json ./
 RUN npm ci
-COPY web/admin/ ./
+COPY services/admin/web/ ./
 RUN npm run build
 
 FROM go-build AS admin-build
-COPY cmd/admin ./cmd/admin
-COPY embed.go ./
-COPY --from=frontend /app/web/admin/dist ./web/admin/dist
-RUN --mount=type=cache,target=/root/.cache/go-build go build -ldflags="-s -w" -o /out/admin ./cmd/admin
+COPY services/admin/*.go ./services/admin/
+COPY services/admin/internal ./services/admin/internal
+COPY services/admin/web/*.go ./services/admin/web/
+COPY --from=frontend /app/services/admin/web/dist ./services/admin/web/dist
+RUN --mount=type=cache,target=/root/.cache/go-build go build -ldflags="-s -w" -o /out/admin ./services/admin
 
 FROM go-build AS migrate-build
-COPY cmd/migrate ./cmd/migrate
-RUN --mount=type=cache,target=/root/.cache/go-build go build -ldflags="-s -w" -o /out/migrate ./cmd/migrate
+COPY services/migrate ./services/migrate
+RUN --mount=type=cache,target=/root/.cache/go-build go build -ldflags="-s -w" -o /out/migrate ./services/migrate
 
 FROM go-build AS worker-build
-COPY cmd/worker ./cmd/worker
-RUN --mount=type=cache,target=/root/.cache/go-build go build -ldflags="-s -w" -o /out/worker ./cmd/worker
+COPY services/worker ./services/worker
+RUN --mount=type=cache,target=/root/.cache/go-build go build -ldflags="-s -w" -o /out/worker ./services/worker
 
 FROM go-build AS scheduler-build
-COPY cmd/scheduler ./cmd/scheduler
-RUN --mount=type=cache,target=/root/.cache/go-build go build -ldflags="-s -w" -o /out/scheduler ./cmd/scheduler
+COPY services/scheduler ./services/scheduler
+RUN --mount=type=cache,target=/root/.cache/go-build go build -ldflags="-s -w" -o /out/scheduler ./services/scheduler
 
 FROM alpine:3.19 AS runtime
 RUN apk add --no-cache ca-certificates tzdata
@@ -45,7 +46,7 @@ COPY config/config.yaml.example ./config/config.yaml
 
 FROM runtime AS admin
 COPY --from=admin-build /out/admin ./admin
-COPY config/rbac_model.conf ./config/
+COPY services/admin/config/rbac_model.conf ./config/
 EXPOSE 8081
 CMD ["./admin"]
 

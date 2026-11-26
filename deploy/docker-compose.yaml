@@ -1,14 +1,17 @@
 # Group Name
 name: ${GROUP_NAME:-backplane}
 
-# Keep the application credentials in sync with the bundled MySQL and Redis containers.
+# Default to the bundled MySQL and Redis. Set connection overrides for external services.
 x-app-environment: &app-environment
   SERVER_MODE: ${SERVER_MODE:-release}
-  DATABASE_HOST: mysql
-  DATABASE_USERNAME: root
-  DATABASE_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set in deploy/.env}
-  DATABASE_DBNAME: ${MYSQL_DATABASE:-backplane}
-  REDIS_HOST: redis
+  DATABASE_DRIVER: ${DATABASE_DRIVER:-}
+  DATABASE_HOST: ${DATABASE_HOST:-mysql}
+  DATABASE_PORT: ${DATABASE_PORT:-}
+  DATABASE_USERNAME: ${DATABASE_USERNAME:-root}
+  DATABASE_PASSWORD: ${DATABASE_PASSWORD:-${MYSQL_ROOT_PASSWORD:?set DATABASE_PASSWORD or MYSQL_ROOT_PASSWORD in deploy/.env}}
+  DATABASE_DBNAME: ${DATABASE_DBNAME:-${MYSQL_DATABASE:-backplane}}
+  REDIS_HOST: ${REDIS_HOST:-redis}
+  REDIS_PORT: ${REDIS_PORT:-}
   REDIS_PASSWORD: ${REDIS_PASSWORD:?set in deploy/.env}
   TIMEZONE: ${TZ:-Asia/Shanghai}
 
@@ -34,7 +37,7 @@ services:
   mysql:
     image: mysql:8.0
     environment:
-      MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:?set in deploy/.env}"
+      MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:-}"
       MYSQL_DATABASE: "${MYSQL_DATABASE:-backplane}"
     ports:
       - "127.0.0.1:13306:3306" # 仅本机调试用；Docker 发布的端口会绕过 ufw 等防火墙

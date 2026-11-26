@@ -29,8 +29,8 @@ deploy/config.yaml
 deploy/.env
 
 # Frontend
-web/admin/node_modules/
-web/admin/dist/
+services/admin/web/node_modules/
+services/admin/web/dist/
 
 # Temp
 tmp/

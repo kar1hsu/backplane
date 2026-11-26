@@ -1,73 +1,43 @@
+// Package app initializes the configuration, logging and connections used by
+// Backplane processes. Each service configures its own runtime dependencies.
 package app
 
 import "fmt"
 
-type Service string
-
-const (
-	ServiceAPI       Service = "api"
-	ServiceAdmin     Service = "admin"
-	ServiceWorker    Service = "worker"
-	ServiceScheduler Service = "scheduler"
-	ServiceMigrate   Service = "migrate"
-)
-
-func Init(cfgFile string, service Service) (err error) {
-	if err := InitConfig(cfgFile, service); err != nil {
-		return fmt.Errorf("init config: %w", err)
-	}
-
+// InitBase starts logging in the configured time zone.
+func InitBase(cfg Config) error {
+	Cfg = cfg
 	if err := InitTimezone(); err != nil {
-		return fmt.Errorf("init timezone: %w", err)
+		return err
 	}
-
 	InitLogger()
-	defer func() {
-		if err != nil {
-			Close()
-		}
-	}()
-	Log.Info("config loaded successfully")
 	Log.Infof("timezone set to %s", Cfg.Timezone)
-
-	if service != ServiceScheduler {
-		if err := InitDatabase(); err != nil {
-			return fmt.Errorf("init database: %w", err)
-		}
-		Log.Info("database connected")
-	}
-
-	if err := InitRedis(); err != nil {
-		return fmt.Errorf("init redis: %w", err)
-	}
-	Log.Info("redis connected")
-
-	switch service {
-	case ServiceAPI:
-		if err := InitStorage(); err != nil {
-			return fmt.Errorf("init storage: %w", err)
-		}
-		Log.Infof("storage initialized at %s", Cfg.Storage.Directory)
-	case ServiceAdmin:
-		if err := InitCasbin(); err != nil {
-			return fmt.Errorf("init casbin: %w", err)
-		}
-		Log.Info("casbin initialized")
-	}
-
-	if service != ServiceMigrate {
-		InitTask(service)
-	}
-
 	return nil
 }
 
-// Close releases all global resources in reverse order of initialization.
-// Safe to call on partially-initialized state (each handle is nil-checked).
-func Close() {
-	if TaskMgr != nil {
-		TaskMgr.Close()
+// Init connects to the database and Redis. A failed startup releases any
+// connections opened before the error.
+func Init(cfg Config) error {
+	if err := cfg.Database.Validate(); err != nil {
+		return err
 	}
+	if err := InitBase(cfg); err != nil {
+		return err
+	}
+	if err := InitDatabase(); err != nil {
+		Close()
+		return fmt.Errorf("init database: %w", err)
+	}
+	Log.Info("database connected")
+	if err := InitRedis(); err != nil {
+		Close()
+		return fmt.Errorf("init redis: %w", err)
+	}
+	Log.Info("redis connected")
+	return nil
+}
+
+func Close() {
 	if Redis != nil {
 		_ = Redis.Close()
 	}

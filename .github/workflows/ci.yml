@@ -31,17 +31,33 @@ jobs:
           cache-dependency-path: go.sum
 
       - name: Build standalone API without frontend assets
-        run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/backplane-api" ./cmd/api
+        run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/backplane-api" ./services/api
 
       - name: Validate Compose configuration
         env:
           REDIS_PASSWORD: ci-redis
         run: docker compose --env-file deploy/.env.example -f deploy/docker-compose.yaml config --quiet
 
+      - name: Validate Compose with external database and Redis
+        env:
+          DATABASE_DRIVER: postgres
+          DATABASE_HOST: postgres.example.internal
+          DATABASE_PORT: "5432"
+          DATABASE_USERNAME: backplane
+          DATABASE_PASSWORD: ci-db
+          DATABASE_DBNAME: backplane
+          REDIS_HOST: redis.example.internal
+          REDIS_PORT: "6379"
+          REDIS_PASSWORD: ci-redis
+        run: docker compose --env-file /dev/null -f deploy/docker-compose.yaml config --quiet
+
+      - name: Inspect Docker build targets
+        run: docker buildx build --call=targets -f deploy/Dockerfile .
+
       - name: Prepare embedded frontend placeholder
         run: |
-          mkdir -p web/admin/dist
-          printf '<!doctype html><title>CI placeholder</title>\n' > web/admin/dist/index.html
+          mkdir -p services/admin/web/dist
+          printf '<!doctype html><title>CI placeholder</title>\n' > services/admin/web/dist/index.html
 
       - name: Test
         run: go test ./...
@@ -64,8 +80,8 @@ jobs:
 
       - name: Prepare embedded frontend placeholder
         run: |
-          mkdir -p web/admin/dist
-          printf '<!doctype html><title>CI placeholder</title>\n' > web/admin/dist/index.html
+          mkdir -p services/admin/web/dist
+          printf '<!doctype html><title>CI placeholder</title>\n' > services/admin/web/dist/index.html
 
       - name: Lint
         uses: golangci/golangci-lint-action@v9
@@ -78,7 +94,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: web/admin
+        working-directory: services/admin/web
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -88,7 +104,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: web/admin/package-lock.json
+          cache-dependency-path: services/admin/web/package-lock.json
 
       - name: Set up Go
         uses: actions/setup-go@v7
@@ -105,5 +121,5 @@ jobs:
       - name: Build Admin with embedded frontend
         working-directory: .
         run: |
-          CGO_ENABLED=0 go build -o "$RUNNER_TEMP/backplane-admin" ./cmd/admin
-          go test .
+          CGO_ENABLED=0 go build -o "$RUNNER_TEMP/backplane-admin" ./services/admin
+          go test ./services/admin/web

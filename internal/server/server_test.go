@@ -3,13 +3,10 @@ package server
 import (
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
-	"testing/fstest"
 
 	"github.com/gin-gonic/gin"
 	"github.com/kar1hsu/backplane/internal/app"
-	"github.com/kar1hsu/backplane/internal/module/api"
 	"go.uber.org/zap"
 )
 
@@ -48,43 +45,6 @@ func TestNewRouterClientIPTrustedProxies(t *testing.T) {
 				t.Fatalf("ClientIP() = %q, want %q", got, tt.want)
 			}
 		})
-	}
-}
-
-func TestServiceRoutesAndStaticFallback(t *testing.T) {
-	setRouterTestConfig(t, nil)
-	dist := fstest.MapFS{
-		"web/admin/dist/index.html":    {Data: []byte("<html>Admin</html>")},
-		"web/admin/dist/assets/app.js": {Data: []byte("function app() {}")},
-	}
-	apiRouter := NewRouter(api.New())
-	adminRouter := NewAdminRouter(dist, clientIPModule("admin"))
-
-	tests := []struct {
-		router *gin.Engine
-		method string
-		path   string
-		status int
-		body   string
-	}{
-		{apiRouter, "GET", "/api/health", 200, `"status":"ok"`},
-		{apiRouter, "POST", "/admin/login", 404, `"code":404`},
-		{apiRouter, "GET", "/", 404, `"code":404`},
-		{apiRouter, "GET", "/assets/app.js", 404, `"code":404`},
-		{adminRouter, "GET", "/", 200, "<html>Admin</html>"},
-		{adminRouter, "GET", "/assets/app.js", 200, "function app() {}"},
-		{adminRouter, "GET", "/dashboard", 200, "<html>Admin</html>"},
-		{adminRouter, "GET", "/api/health", 404, `"code":404`},
-		{adminRouter, "GET", "/api", 404, `"code":404`},
-		{adminRouter, "GET", "/admin/missing", 404, `"code":404`},
-		{adminRouter, "POST", "/missing", 404, `"code":404`},
-	}
-	for _, tt := range tests {
-		recorder := httptest.NewRecorder()
-		tt.router.ServeHTTP(recorder, httptest.NewRequest(tt.method, tt.path, nil))
-		if recorder.Code != tt.status || !strings.Contains(recorder.Body.String(), tt.body) {
-			t.Errorf("%s %s: got %d %q, want %d containing %q", tt.method, tt.path, recorder.Code, recorder.Body, tt.status, tt.body)
-		}
 	}
 }
 

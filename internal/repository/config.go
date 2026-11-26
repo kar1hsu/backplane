@@ -39,7 +39,7 @@ func (d *ConfigRepo) ListPublic(ctx context.Context) ([]model.SysConfig, error) 
 // so the condition is a map that GORM quotes per dialect. Returns
 // gorm.ErrRecordNotFound when no row has that key.
 func (d *ConfigRepo) UpdateValue(ctx context.Context, key, value string) error {
-	res := dbFrom(ctx).Model(&model.SysConfig{}).
+	res := DB(ctx).Model(&model.SysConfig{}).
 		Where(map[string]interface{}{"key": key}).Update("value", value)
 	if res.Error != nil {
 		return res.Error

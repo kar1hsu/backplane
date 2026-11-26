@@ -112,6 +112,39 @@ docker compose up -d --build admin
 
 从旧版 Compose 升级时，使用原项目名和数据卷，切换前用旧 Compose 文件执行 `docker compose stop server` 释放 `8080`。已有反向代理应将 `/api/*` 发往 API，将 `/admin/*` 和后台页面、静态资源发往 Admin。
 
+### 多机部署
+
+每台应用主机使用同一份 `deploy/docker-compose.yaml` 和配置模板。在 `deploy` 目录创建 `.env` 和 `config.yaml`（见上面的复制命令），然后将以下连接参数填入每台主机的 `.env`，指向同一个数据库和 Redis。若使用 PostgreSQL，将 `DATABASE_DRIVER` 改为 `postgres` 并将端口改为实际监听端口，例如 `5432`。
+
+```dotenv
+DATABASE_DRIVER=mysql
+DATABASE_HOST=db.example.internal
+DATABASE_PORT=3306
+DATABASE_USERNAME=backplane
+DATABASE_PASSWORD=replace-with-database-password
+DATABASE_DBNAME=backplane
+REDIS_HOST=redis.example.internal
+REDIS_PORT=6379
+REDIS_PASSWORD=replace-with-redis-password
+```
+
+各主机的 `config.yaml` 使用相同的 `redis.db` 和 `redis.key_prefix`。Admin 主机需要设置 `JWT_SECRET`，多实例使用同一个密钥。`ADMIN_BIND_ADDRESS` 默认只绑定本机，有跨主机访问需求时可将它设为反向代理可达的宿主机地址。
+
+部署或升级时，从一台指定主机运行一次迁移，成功后再到各自的主机启动对应服务。以下命令都在 `deploy` 目录执行。
+
+```bash
+docker compose run --rm --build --no-deps migrate
+```
+
+```bash
+docker compose up -d --build --no-deps api
+docker compose up -d --build --no-deps admin
+docker compose up -d --build --no-deps worker
+docker compose up -d --build --no-deps scheduler
+```
+
+`--no-deps` 跳过本机数据库、Redis 和迁移依赖。Worker 按需启动，整个部署只运行一个 Scheduler。
+
 ### 本地开发
 
 需要 Go 1.25+、MySQL 8+ 或 PostgreSQL 14+，以及 Redis 6+。构建 Admin 的前端另需 Node.js 20+。
@@ -122,33 +155,35 @@ cd backplane
 
 cp config/config.yaml.example config/config.yaml
 # 填写数据库与 Redis 配置，首次运行或升级时先执行迁移
-go run ./cmd/migrate
-LOG_DIRECTORY=logs/api go run ./cmd/api
+go run ./services/migrate
+LOG_DIRECTORY=logs/api go run ./services/api
 ```
 
 启动 Admin 时，在 `config/config.yaml` 中将 `jwt.secret` 设为 `openssl rand -hex 32` 生成的值，在另一个终端从仓库根目录执行以下命令。
 
 ```bash
-npm ci --prefix web/admin
-npm run build --prefix web/admin
-LOG_DIRECTORY=logs/admin go run ./cmd/admin
+npm ci --prefix services/admin/web
+npm run build --prefix services/admin/web
+LOG_DIRECTORY=logs/admin go run ./services/admin
 ```
 
-两个 Go 进程分别读取 `server.port` 和 `server.admin_port`。在 `web/admin` 运行 `npm run dev` 时，Vite 将 `/api` 代理到 `8080`，`/admin` 代理到 `8081`。[前端开发入口](http://localhost:5173)
+Vue 构建产物位于 `services/admin/web/dist`，Admin 在编译时将其嵌入。此前直接使用 `backplane.AdminDist` 的 Go 代码可以改用 `github.com/kar1hsu/backplane/services/admin/web` 包的 `web.Dist()`，从根目录直接读取 `index.html`。
+
+两个 Go 进程分别读取 `server.port` 和 `server.admin_port`。在 `services/admin/web` 运行 `npm run dev` 时，Vite 将 `/api` 代理到 `8080`，`/admin` 代理到 `8081`。[前端开发入口](http://localhost:5173)
 
 任务消费者和定时调度器按需独立启动：
 
 ```bash
-go run ./cmd/worker
-go run ./cmd/scheduler
+go run ./services/worker
+go run ./services/scheduler
 ```
 
 ## 开始写业务
 
-Backplane 按模块注册路由。建议参考 `internal/module/api` 创建自己的业务模块，并保持 Handler、Service、Repository 的职责边界。
+Backplane 按模块注册路由。API 与 Admin 分别在 `services/api/internal/router/router.go` 和 `services/admin/internal/router/router.go` 注册各自的路由。服务私有的 Handler 和 Service 放在各自的 `internal` 下，共享模型与数据访问代码放在仓库根目录的 `internal` 下。
 
 > [!WARNING]
-> `internal/module/api` 中的 `POST /api/upload` 是演示接口，**没有鉴权**，任何人都能向服务器写入文件。正式部署前请按业务加上鉴权和限流，或直接移除该路由。
+> `services/api/internal/router/router.go` 中的 `POST /api/upload` 是演示接口，**没有鉴权**，任何人都能向服务器写入文件。正式部署前请按业务加上鉴权和限流，或直接移除该路由。
 
 一个模块只需要实现 `server.Module`：
 
@@ -159,49 +194,66 @@ type Module interface {
 }
 ```
 
-在对应服务的入口注册模块。例如，业务 API 可以在 `cmd/api/main.go` 中注册。
+在 `services/api/internal/router` 的 `RegisterRoutes` 中添加的接口属于 `/api` 路由组。需要独立路由前缀的模块可以在 `services/api/main.go` 中一同注册。
 
 ```go
-router := server.NewRouter(api.New(), yourmodule.New())
-return server.Serve(app.Cfg.Server.Port, router)
+engine := router.New(uploader, uploadConfig.MaxBytes, yourmodule.New())
+return server.Serve(cfg.Port, engine)
 ```
 
 推荐的开发顺序：
 
-1. 在 `internal/module/<name>` 中编写路由、Handler 和 Service。
-2. 在 `internal/model` 与 `internal/repository` 中补充模型和数据访问逻辑。
+1. 在 `services/api` 或 `services/admin` 中注册路由，在对应服务的 `internal/handler` 和 `internal/service` 中实现处理器及业务逻辑。
+2. 服务专用的查询放在该服务的 `internal/repository`，共用的表模型和查询放在仓库的 `internal/model` 和 `internal/repository`。
 3. 将新模型加入迁移，并在需要时补充初始化数据。
 4. 在管理端添加页面、路由、菜单和权限标识。
 5. 为菜单关联 API，角色授权时会自动同步对应的 Casbin Policy。
 
 ## 项目结构
 
+仓库级 `internal/` 供多个服务共用。服务自己的 `internal/` 由 Go 限制导入范围，例如只有 `services/api` 目录及其子目录里的代码能导入 `services/api/internal` 下的包。[Go 模块目录布局](https://go.dev/doc/modules/layout)
+
 ```text
 backplane/
-├── cmd/                    # api、admin、migrate、worker、scheduler 入口
-├── config/                 # 配置示例与 Casbin 模型
+├── config/                 # 通用运行配置示例
+├── deploy/                 # 共用的 Dockerfile 与 Docker Compose
+├── go.mod                  # 全仓共用的 Go 模块
+├── go.sum
 ├── internal/
-│   ├── app/                # 数据库、Redis、Casbin、任务等初始化
-│   ├── middleware/         # JWT、RBAC、日志、审计、CORS
+│   ├── app/                # 数据库、Redis、日志与配置初始化
+│   ├── cache/              # 共用缓存
 │   ├── model/              # 数据模型
-│   ├── module/             # admin、api 与业务模块
-│   ├── pkg/                # cache、setting、task、storage 等公共能力
-│   ├── repository/         # 数据访问层
-│   └── server/             # 模块注册与静态资源服务
-├── web/admin/              # Vue 3 管理端
-├── deploy/                 # Dockerfile 与 Docker Compose
-└── embed.go                # 嵌入管理端构建产物
+│   ├── password/           # 登录与迁移共用的密码处理
+│   ├── repository/         # 共用数据访问
+│   ├── response/           # HTTP 响应格式
+│   ├── server/             # HTTP 服务和模块注册
+│   ├── setting/            # 运行时配置
+│   └── task/               # 任务客户端和任务类型
+└── services/
+    ├── admin/
+    │   ├── main.go
+    │   ├── config/         # Casbin 模型
+    │   ├── internal/       # 管理路由、鉴权中间件、响应、业务和仓储
+    │   └── web/            # Vue 3 管理端与 dist 嵌入代码
+    ├── api/
+    │   ├── main.go
+    │   └── internal/       # 公开路由、上传中间件、响应和存储
+    ├── migrate/main.go
+    ├── scheduler/main.go
+    └── worker/main.go
 ```
 
 ## 质量检查
 
-GitHub Actions 会执行以下检查：
+GitHub Actions 检查 API 的独立构建和 Compose 配置，运行 Go 测试与静态检查，并验证 Admin 嵌入构建产物。可在仓库根目录运行以下命令检查前端和 Go 代码。
 
 ```bash
+npm ci --prefix services/admin/web
+npm run build --prefix services/admin/web
+go test ./services/admin/web
 go test ./...
 go vet ./...
 golangci-lint run
-npm run build --prefix web/admin
 ```
 
 ## 致谢
