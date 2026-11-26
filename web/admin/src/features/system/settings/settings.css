@@ -1,0 +1,20 @@
+.heading, .toolbar, .filters, .actions, .inline-error {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.heading { justify-content: space-between; }
+.heading h2 { margin: 0; font-size: 16px; font-weight: 600; }
+.toolbar .el-button + .el-button, .actions .el-button + .el-button { margin-left: 0; }
+.filters { margin-bottom: 16px; }
+.filters .el-input { width: min(260px, 100%); }
+.filters .el-select { width: 130px; }
+.pager { display: flex; justify-content: flex-end; margin-top: 16px; overflow-x: auto; }
+.secondary { color: var(--el-text-color-secondary); font-size: 12px; }
+.code { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+.inline-error { color: var(--el-color-danger); padding: 8px 0; }
+@media (max-width: 640px) {
+  .pager { justify-content: flex-start; }
+  .heading { align-items: flex-start; }
+}

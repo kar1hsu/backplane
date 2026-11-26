@@ -82,6 +82,7 @@ func Run(ctx context.Context, configFile string) error {
 		APIs:          handler.NewAPIHandler(service.NewAPIService(apis, menus, policies), log),
 		OperationLogs: handler.NewOperationLogHandler(service.NewOperationLogService(operationLogs), log),
 		Configs:       handler.NewConfigHandler(service.NewConfigService(configs, settingCache)),
+		Dictionaries:  handler.NewDictionaryHandler(service.NewDictionaryService(repository.NewDictionaryRepo(db))),
 		Authenticate:  middleware.AdminAuth(users, tokens, sessions),
 		Audit:         audit.OperationLog(apis),
 		Authorize:     middleware.CasbinRBAC(enforcer, log),

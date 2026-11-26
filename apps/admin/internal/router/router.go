@@ -18,6 +18,7 @@ type Routes struct {
 	APIs          *handler.APIHandler
 	OperationLogs *handler.OperationLogHandler
 	Configs       *handler.ConfigHandler
+	Dictionaries  *handler.DictionaryHandler
 	Authenticate  gin.HandlerFunc
 	Audit         gin.HandlerFunc
 	Authorize     gin.HandlerFunc
@@ -95,5 +96,11 @@ func (routes Routes) RegisterRoutes(rg *gin.RouterGroup) {
 		auth.PUT("/configs/:id", routes.Configs.Update)
 		auth.DELETE("/configs/:id", routes.Configs.Delete)
 		auth.POST("/configs/refresh", routes.Configs.Refresh)
+
+		auth.GET("/dictionaries", routes.Dictionaries.List)
+		auth.GET("/dictionaries/:id", routes.Dictionaries.GetByID)
+		auth.POST("/dictionaries", routes.Dictionaries.Create)
+		auth.PUT("/dictionaries/:id", routes.Dictionaries.Update)
+		auth.DELETE("/dictionaries/:id", routes.Dictionaries.Delete)
 	}
 }

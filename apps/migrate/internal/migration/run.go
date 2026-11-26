@@ -11,6 +11,7 @@ import (
 	"github.com/kar1hsu/backplane/internal/logging"
 	"github.com/kar1hsu/backplane/internal/setting"
 	"github.com/spf13/viper"
+	"gorm.io/gorm"
 )
 
 // Run migrates the database and initializes built-in data.
@@ -53,14 +54,19 @@ func Run(cfgFile string) error {
 	log.Info("redis connected")
 	settingsCache := setting.NewCache(cache.NewRedisStore(redisClient, cfg.Redis.KeyPrefix))
 
-	if err := autoMigrate(db); err != nil {
-		return fmt.Errorf("migrate database schema: %w", err)
-	}
-	if err := seedData(db, log, os.Stdout, adminPassword); err != nil {
-		return fmt.Errorf("seed admin and RBAC data: %w", err)
-	}
-	if err := seedSettings(ctx, db, settingsCache); err != nil {
-		return fmt.Errorf("init settings: %w", err)
+	if err := withMigrationLock(db, func(db *gorm.DB) error {
+		if err := applySQLMigrations(db, "schema"); err != nil {
+			return fmt.Errorf("migrate database schema: %w", err)
+		}
+		if err := seedData(db, log, os.Stdout, adminPassword); err != nil {
+			return fmt.Errorf("seed admin and RBAC data: %w", err)
+		}
+		if err := applySQLMigrations(db, "data"); err != nil {
+			return fmt.Errorf("migrate built-in data: %w", err)
+		}
+		return settingsCache.RefreshAll(ctx, db)
+	}); err != nil {
+		return err
 	}
 	log.Info("migration completed")
 	return nil

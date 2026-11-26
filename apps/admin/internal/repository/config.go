@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 
 	"github.com/kar1hsu/backplane/internal/model"
 	sharedrepo "github.com/kar1hsu/backplane/internal/repository"
@@ -22,17 +23,40 @@ func (d *ConfigRepo) GetByKey(ctx context.Context, key string) (*model.SysConfig
 	return d.GetOne(ctx, &sharedrepo.QueryOptions{Where: map[string]interface{}{"key": key}})
 }
 
-// UpdateValue updates just the value column for key. "key" is a reserved word,
-// so the condition is a map that GORM quotes per dialect. Returns
-// gorm.ErrRecordNotFound when no row has that key.
-func (d *ConfigRepo) UpdateValue(ctx context.Context, key, value string) error {
-	res := d.DB(ctx).Model(&model.SysConfig{}).
-		Where(map[string]interface{}{"key": key}).Update("value", value)
+var ErrConfigChanged = errors.New("配置已被其他操作修改，请重新加载")
+
+func (d *ConfigRepo) CreateConfig(ctx context.Context, cfg *model.SysConfig) error {
+	if cfg.Enabled {
+		return d.Create(ctx, cfg)
+	}
+	// The legacy-compatible database default is true. GORM uses that default
+	// when inserting a false bool, so publish a disabled record atomically.
+	return d.Transaction(ctx, func(ctx context.Context) error {
+		if err := d.Create(ctx, cfg); err != nil {
+			return err
+		}
+		return d.DB(ctx).Model(cfg).UpdateColumn("enabled", false).Error
+	})
+}
+
+func (d *ConfigRepo) UpdateAtRevision(ctx context.Context, cfg *model.SysConfig, fields map[string]any) error {
+	fields["revision"] = gorm.Expr("revision + 1")
+	res := d.DB(ctx).Model(cfg).Where("revision = ?", cfg.Revision).Updates(fields)
+	return configWriteResult(res)
+}
+
+func (d *ConfigRepo) DeleteAtRevision(ctx context.Context, cfg *model.SysConfig) error {
+	// A hard delete releases the unique key for reuse.
+	res := d.DB(ctx).Unscoped().Where("revision = ? AND enabled = ?", cfg.Revision, false).Delete(cfg)
+	return configWriteResult(res)
+}
+
+func configWriteResult(res *gorm.DB) error {
 	if res.Error != nil {
 		return res.Error
 	}
 	if res.RowsAffected == 0 {
-		return gorm.ErrRecordNotFound
+		return ErrConfigChanged
 	}
 	return nil
 }

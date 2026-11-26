@@ -11,7 +11,8 @@ type SysConfig struct {
 	Value    string `json:"value" gorm:"type:text;comment:值(统一字符串存储)"`
 	Type     string `json:"type" gorm:"size:16;default:string;comment:string/int/bool/float/json/text/select"`
 	Options  string `json:"options" gorm:"type:text;comment:select 选项或校验规则(JSON)"`
-	IsPublic bool   `json:"is_public" gorm:"default:false;comment:是否免鉴权可读"`
+	Enabled  bool   `json:"enabled" gorm:"not null;default:true"`
+	Revision uint64 `json:"revision" gorm:"not null;default:1"`
 	Editable bool   `json:"editable" gorm:"default:true;comment:是否允许后台编辑"`
 	Builtin  bool   `json:"builtin" gorm:"default:false;comment:内置(不可删除)"`
 	Sort     int    `json:"sort" gorm:"default:0"`

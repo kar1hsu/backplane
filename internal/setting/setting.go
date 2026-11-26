@@ -18,17 +18,18 @@ func NewReader(db *gorm.DB, cache *Cache) *Reader {
 	return &Reader{db: db, cache: cache}
 }
 
-// Get resolves a value from Redis, then the database, then the compiled
-// defaults. An unknown key with no persisted value resolves to "".
+// Get reads from Redis, then from active settings in the database. It returns
+// an empty string when neither source can supply the setting.
 func (r *Reader) Get(ctx context.Context, key string) string {
 	if value, ok := r.cache.Get(key); ok {
 		return value
 	}
 	var row model.SysConfig
-	if err := r.db.WithContext(ctx).Select("value").Where(map[string]any{"key": key}).Take(&row).Error; err != nil {
-		return defaultValue(key)
+	if err := r.db.WithContext(ctx).Select("value").Where(map[string]any{"key": key, "enabled": true}).Take(&row).Error; err != nil {
+		return ""
 	}
-	_ = r.cache.Set(key, row.Value)
+	// Only the migration and Admin publish cache entries. A slow reader must
+	// not put a stale value back after Admin has changed or disabled it.
 	return row.Value
 }
 

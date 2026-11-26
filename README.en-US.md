@@ -66,9 +66,9 @@ git switch naive-ui
 - **RBAC:** Casbin route authorization with directory, menu, and button permissions plus path-parameter matching.
 - **Privilege guards:** every request is authorized against the user's enabled roles in the database, so changes apply immediately. Only a super admin can grant the super-admin role or bind APIs to menus; other admins can only grant menus they hold and cannot change their own roles or status.
 - **Automatic policy sync:** assigning menus to a role maintains the matching Casbin policies from linked APIs.
-- **System management:** users, roles, menus, APIs, and runtime settings in one admin panel.
+- **System management** covers users, roles, menus, APIs, and data dictionaries. Each dictionary groups options with a stored value, display label, sort order, and enabled status.
 - **Operation auditing:** operator, module, request, response, result, source IP, and latency with search and cleanup.
-- **Settings and cache:** API, Admin, and Worker read database-backed settings through a Redis cache.
+- **Runtime settings** support group, keyword, and status filters, plus individual and bulk edits. Each setting keeps its original key and value type. Admin publishes enabled settings to Redis for services to read by key.
 - **Task system:** immediate, delayed, unique, and cron tasks powered by Asynq.
 - **File uploads:** local storage, date folders, randomized filenames, size limits, and MIME validation (`/api/upload` is an unauthenticated demo endpoint; see [Build Your Business Module](#build-your-business-module)).
 - **Delivery and deployment:** embedded frontend, MySQL / PostgreSQL support, and Docker Compose.
@@ -108,7 +108,11 @@ docker compose up -d --build --no-deps admin
 
 To build an image separately, run `docker compose build api` or `docker compose build admin` from `deploy`.
 
-The `migrate` job applies schema updates and seeds permissions, default settings, and the `admin` account. Its initial password comes from `ADMIN_PASSWORD`. If the value is empty, retrieve the generated password with `docker compose logs migrate` after the first migration. Change it after signing in.
+The `migrate` job runs versioned SQL for MySQL or PostgreSQL and seeds permissions, default settings, and the `admin` account. Its initial password comes from `ADMIN_PASSWORD`. If the value is empty, retrieve the generated password with `docker compose logs migrate` after the first migration. Change it after signing in.
+
+Run the same migration on an existing database. Existing settings start enabled and retain their stored values. The migration appends Data Dictionaries to the settings menu group and grants it to `admin`. Other roles can be granted access in Role Management. Existing menus and role grants are preserved. The former `GET /api/configs/public` endpoint has been removed.
+
+One SQL file supplies the 12 built-in site, user, security, and log settings. It inserts missing keys and preserves existing names, values, and deletion status. First-install SQL also initializes menus, APIs, and role bindings. The installer hashes the generated or configured administrator password with bcrypt before inserting it. [Initial settings](apps/migrate/internal/migration/sql/common/data/0003_runtime_settings.sql) · [First-install SQL](apps/migrate/internal/migration/sql/common/bootstrap)
 
 To upgrade an existing Compose installation, use the same project name and volumes. Free port `8080` by running `docker compose stop server` with the old Compose file before the cutover. Route `/api/*` to the API and `/admin/*`, admin pages, and frontend assets to Admin in any existing reverse proxy.
 
@@ -192,9 +196,9 @@ On local runs, each application writes and rotates its own `<service>.log` file.
 
 ## Build Your Business Module
 
-API and Admin each enter their own `internal/app.Run` from `main.go`. Each reads its configuration, opens its logger, database pool and Redis client, and passes those dependencies to its routes and handlers. API wires upload storage and public settings queries. Admin wires JWT, Casbin, auditing and settings management. Each application drains its HTTP requests before closing its resources.
+API and Admin each enter their own `internal/app.Run` from `main.go`. Each reads its configuration, opens its logger, database pool and Redis client, and passes those dependencies to its routes and handlers. API serves health checks and uploads. Admin wires JWT, Casbin, auditing, runtime settings, and data dictionaries. Each application drains its HTTP requests before closing its resources.
 
-API and Admin use the same `sys_config` table. API's private settings repository exposes a read-only public projection. Admin's private repository handles configuration writes. Shared table models live in `internal/model`, and runtime settings reads and the Redis cache format live in `internal/setting`.
+Services read settings through `internal/setting`. For example, the upload handler uses `site.resource_domain` to build resource URLs. Admin exposes `/admin/configs` and `/admin/dictionaries` for management. The panel sends the record revision with edits and reports concurrent changes. A dictionary and its items are saved in one transaction. Item values are unique and case-sensitive within each dictionary.
 
 > [!WARNING]
 > `POST /api/upload` in `apps/api/internal/router/router.go` is a demo endpoint with **no authentication**. Anyone can write files to the server. Before deploying for real, add authentication and rate limiting for your use case, or remove the route.
@@ -222,7 +226,7 @@ Recommended workflow:
 
 1. Register routes in `apps/api` or `apps/admin`. Add handlers and business logic under that service's `internal/handler` and `internal/service`.
 2. Place service-specific queries in its `internal/repository`. Keep shared table models and queries in the repository-level `internal/model` and `internal/repository`.
-3. Include new models in migration and add seed data where needed.
+3. Add a versioned SQL file under `apps/migrate/internal/migration/sql`. Put schema changes in `<dialect>/schema` and data upgrades in `<dialect>/data` or `common/data`. Number each stage consecutively from `0001`, with common and dialect-specific files sharing that sequence. Separate statements with a line containing `-- +statement`. The `backplane_schema_migrations` table records applied filenames and checksums. Use a new version for subsequent changes.
 4. Add the admin page, route, menu, and permission identifiers.
 5. Link APIs to menus so role assignment can synchronize Casbin policies automatically.
 
@@ -258,8 +262,8 @@ backplane/
     │   └── internal/       # admin routes, auth middleware, responses, business logic and repositories
     ├── api/
     │   ├── main.go
-    │   └── internal/       # public routes, settings queries, upload middleware, responses and storage
-    ├── migrate/            # main.go and internal/migration for schema and seed data
+    │   └── internal/       # health checks, upload middleware, responses and storage
+    ├── migrate/            # versioned SQL migrations and initial bootstrap
     ├── scheduler/
     │   ├── main.go
     │   └── internal/       # app starts the scheduler, handler defines schedules, queues and deduplication
@@ -270,7 +274,7 @@ backplane/
 
 ## Quality Checks
 
-GitHub Actions builds and tests each application independently and checks the Compose configuration. Only Admin requires the frontend built from `web/admin`. Run the frontend and Go checks from the repository root.
+GitHub Actions builds and tests each application independently, checks the Compose configuration, and runs migrations twice on both MySQL and PostgreSQL. Only Admin requires the frontend built from `web/admin`. Run the frontend and Go checks from the repository root.
 
 ```bash
 npm ci --prefix web/admin

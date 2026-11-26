@@ -1,10 +1,13 @@
 package handler
 
 import (
+	"errors"
+	"net/http"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
 	"github.com/kar1hsu/backplane/apps/admin/internal/errcode"
+	"github.com/kar1hsu/backplane/apps/admin/internal/repository"
 	"github.com/kar1hsu/backplane/apps/admin/internal/response"
 	"github.com/kar1hsu/backplane/apps/admin/internal/service"
 )
@@ -15,6 +18,14 @@ type ConfigHandler struct {
 
 func NewConfigHandler(svc *service.ConfigService) *ConfigHandler {
 	return &ConfigHandler{svc: svc}
+}
+
+func configFailure(c *gin.Context, err error) {
+	if errors.Is(err, repository.ErrConfigChanged) {
+		response.Fail(c, http.StatusConflict, err.Error())
+		return
+	}
+	response.Fail(c, errcode.ErrServer, err.Error())
 }
 
 func (h *ConfigHandler) List(c *gin.Context) {
@@ -50,7 +61,7 @@ func (h *ConfigHandler) BatchUpdate(c *gin.Context) {
 		return
 	}
 	if err := h.svc.BatchUpdate(c.Request.Context(), req.Items); err != nil {
-		response.Fail(c, errcode.ErrServer, err.Error())
+		configFailure(c, err)
 		return
 	}
 	response.OK(c, nil)
@@ -68,7 +79,7 @@ func (h *ConfigHandler) Update(c *gin.Context) {
 		return
 	}
 	if err := h.svc.Update(c.Request.Context(), uint(id), &req); err != nil {
-		response.Fail(c, errcode.ErrServer, err.Error())
+		configFailure(c, err)
 		return
 	}
 	response.OK(c, nil)
@@ -80,8 +91,17 @@ func (h *ConfigHandler) Delete(c *gin.Context) {
 		response.Fail(c, errcode.ErrParam, "参数错误")
 		return
 	}
-	if err := h.svc.Delete(c.Request.Context(), uint(id)); err != nil {
-		response.Fail(c, errcode.ErrServer, err.Error())
+	var revision *uint64
+	if raw, ok := c.GetQuery("revision"); ok {
+		n, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil || n == 0 {
+			response.Fail(c, errcode.ErrParam, "配置版本无效")
+			return
+		}
+		revision = &n
+	}
+	if err := h.svc.Delete(c.Request.Context(), uint(id), revision); err != nil {
+		configFailure(c, err)
 		return
 	}
 	response.OK(c, nil)

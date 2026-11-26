@@ -40,8 +40,14 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'system/config',
         name: 'SystemConfig',
-        component: () => import('@/views/system/ConfigList.vue'),
+        component: () => import('@/features/system/settings/SettingsPage.vue'),
         meta: { title: '系统配置' },
+      },
+      {
+        path: 'system/dictionary',
+        name: 'SystemDictionary',
+        component: () => import('@/features/system/settings/DictionariesPage.vue'),
+        meta: { title: '数据字典' },
       },
       {
         path: 'system/operlog',

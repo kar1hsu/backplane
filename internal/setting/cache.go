@@ -35,7 +35,7 @@ func (c *Cache) Delete(key string) error {
 // RefreshAll warms the cache after migration and on an explicit admin refresh.
 func (c *Cache) RefreshAll(ctx context.Context, db *gorm.DB) error {
 	var rows []struct{ Key, Value string }
-	if err := db.WithContext(ctx).Model(&model.SysConfig{}).Select("key", "value").Find(&rows).Error; err != nil {
+	if err := db.WithContext(ctx).Model(&model.SysConfig{}).Select("key", "value").Where("enabled = ?", true).Find(&rows).Error; err != nil {
 		return err
 	}
 	values := make(map[string]string, len(rows))

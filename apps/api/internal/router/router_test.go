@@ -3,7 +3,6 @@ package router
 import (
 	"bytes"
 	"encoding/json"
-	"maps"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -15,7 +14,6 @@ import (
 	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
-	"github.com/kar1hsu/backplane/apps/api/internal/repository"
 	"github.com/kar1hsu/backplane/apps/api/internal/response"
 	"github.com/kar1hsu/backplane/apps/api/internal/storage"
 	"github.com/kar1hsu/backplane/internal/cache"
@@ -40,6 +38,7 @@ func TestAPIRoutes(t *testing.T) {
 	}{
 		{"GET", "/api/health", 200, `"status":"ok"`},
 		{"GET", "/extra/ping", 204, ""},
+		{"GET", "/api/configs/public", 404, `"code":404`},
 		{"POST", "/admin/login", 404, `"code":404`},
 		{"GET", "/", 404, `"code":404`},
 		{"GET", "/assets/app.js", 404, `"code":404`},
@@ -108,37 +107,6 @@ func TestAPIRouterRejectsInvalidCORSOriginPattern(t *testing.T) {
 	_, err := New(config.ServerConfig{Mode: gin.TestMode}, []string{`/^https://[invalid/`}, Dependencies{Log: zap.NewNop().Sugar()})
 	if err == nil || !strings.Contains(err.Error(), "invalid origin pattern") {
 		t.Fatalf("New() error = %v, want invalid origin pattern error", err)
-	}
-}
-
-func TestPublicConfigsExcludePrivateAndDeleted(t *testing.T) {
-	db := newSettingsDB(t)
-	configs := []model.SysConfig{
-		{Key: "site.name", Value: "Public test site", IsPublic: true},
-		{Key: "site.logo", Value: "", IsPublic: true},
-		{Key: "test.private", Value: "Private test value"},
-		{Key: "test.deleted", Value: "Deleted test value", IsPublic: true},
-	}
-	if err := db.Create(&configs).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Delete(&configs[3]).Error; err != nil {
-		t.Fatal(err)
-	}
-	router := newTestRouter(t, Dependencies{Configs: repository.NewConfigRepo(db)})
-	recorder := httptest.NewRecorder()
-	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/configs/public", nil))
-	var result struct {
-		Code    int               `json:"code"`
-		Message string            `json:"message"`
-		Data    map[string]string `json:"data"`
-	}
-	if err := json.Unmarshal(recorder.Body.Bytes(), &result); err != nil {
-		t.Fatal(err)
-	}
-	want := map[string]string{"site.name": "Public test site", "site.logo": ""}
-	if recorder.Code != http.StatusOK || result.Code != 0 || result.Message != "success" || !maps.Equal(result.Data, want) {
-		t.Fatalf("public configs returned %d %s, want only %v", recorder.Code, recorder.Body.String(), want)
 	}
 }
 

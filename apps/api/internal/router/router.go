@@ -6,7 +6,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/kar1hsu/backplane/apps/api/internal/handler"
 	"github.com/kar1hsu/backplane/apps/api/internal/middleware"
-	"github.com/kar1hsu/backplane/apps/api/internal/repository"
 	"github.com/kar1hsu/backplane/apps/api/internal/response"
 	"github.com/kar1hsu/backplane/apps/api/internal/storage"
 	"github.com/kar1hsu/backplane/internal/config"
@@ -18,7 +17,6 @@ import (
 
 type Dependencies struct {
 	Log          *zap.SugaredLogger
-	Configs      *repository.ConfigRepo
 	Settings     *setting.Reader
 	Uploader     *storage.Local
 	MaxFileBytes int64
@@ -49,14 +47,12 @@ func (m *module) Name() string {
 
 func (m *module) RegisterRoutes(rg *gin.RouterGroup) {
 	healthHandler := handler.NewHealthHandler()
-	configHandler := handler.NewConfigHandler(m.deps.Configs, m.deps.Log)
 	resourceDomain := func(ctx context.Context) string {
 		return m.deps.Settings.Get(ctx, setting.ResourceDomainKey)
 	}
 	uploadHandler := handler.NewUploadHandler(m.deps.Uploader, resourceDomain, m.deps.Log)
 
 	rg.GET("/health", healthHandler.Health)
-	rg.GET("/configs/public", configHandler.Public)
 	// Demo endpoint, intentionally unauthenticated (see README). Apply the
 	// business API's authentication before exposing it in a real deployment.
 	rg.POST("/upload", middleware.UploadBodyLimit(m.deps.MaxFileBytes), uploadHandler.Upload)

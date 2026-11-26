@@ -61,6 +61,26 @@ jobs:
           REDIS_PASSWORD: ci-redis
         run: docker compose --env-file /dev/null -f deploy/docker-compose.yaml config --quiet
 
+      - name: Run SQL migrations twice on MySQL and PostgreSQL
+        env:
+          MYSQL_ROOT_PASSWORD: ci-mysql
+          POSTGRES_PASSWORD: ci-postgres
+          REDIS_PASSWORD: ci-redis
+          REDIS_PORT: "16379"
+          SEED_ADMIN_PASSWORD: ci-migration-password
+          DATABASE_LOG_LEVEL: error
+        run: |
+          compose=(docker compose -p backplane-ci-migrations --env-file deploy/.env.example -f deploy/docker-compose.yaml)
+          trap '"${compose[@]}" down --volumes' EXIT
+          "${compose[@]}" up -d --wait mysql pgsql redis
+          cp config/config.yaml.example "$RUNNER_TEMP/migration.yaml"
+          for pass in 1 2; do
+            DATABASE_DRIVER=mysql DATABASE_PORT=13306 DATABASE_USERNAME=root DATABASE_PASSWORD="$MYSQL_ROOT_PASSWORD" \
+              "$RUNNER_TEMP/backplane-migrate" -config "$RUNNER_TEMP/migration.yaml"
+            DATABASE_DRIVER=postgres DATABASE_PORT=15432 DATABASE_USERNAME=backplane DATABASE_PASSWORD="$POSTGRES_PASSWORD" \
+              "$RUNNER_TEMP/backplane-migrate" -config "$RUNNER_TEMP/migration.yaml"
+          done
+
       - name: Inspect Docker build targets
         run: docker buildx build --call=targets -f deploy/Dockerfile .
 

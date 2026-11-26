@@ -66,9 +66,9 @@ git switch naive-ui
 - **RBAC 权限**：Casbin 路由鉴权，支持目录、菜单、按钮三级权限和路径参数匹配。
 - **防越权**：每次请求按数据库中启用的角色鉴权，改动即时生效；只有超级管理员能授予超级管理员角色、配置菜单关联的 API；其他管理员只能分配自己拥有的菜单，也不能修改自己的角色与状态。
 - **权限自动同步**：角色分配菜单后，根据菜单关联的 API 自动维护 Casbin Policy。
-- **系统管理**：用户、角色、菜单、API 和运行时配置统一管理。
+- **系统管理**支持用户、角色、菜单、API 和数据字典管理。字典按分类维护选项的存储值、显示标签、排序和启停状态。
 - **操作审计**：记录操作人、模块、请求与响应、执行结果、来源 IP 和耗时，支持检索与清理。
-- **配置与缓存**：系统配置持久化到数据库，通过 Redis 缓存供 API、Admin 和 Worker 读取。
+- **系统配置**支持按分组、关键词和启停状态筛选，支持单项和批量编辑。配置键和值类型在创建时确定。Admin 刷新 Redis 中已启用的配置，业务服务按键读取。
 - **任务系统**：基于 Asynq 的即时、延迟、唯一任务与 Cron 定时任务。
 - **文件上传**：本地文件存储、日期目录、随机文件名、大小与 MIME 双重校验（`/api/upload` 为未鉴权的演示接口，见[开始写业务](#开始写业务)）。
 - **交付与部署**：前端嵌入 Go 二进制，支持 MySQL / PostgreSQL 和 Docker Compose。
@@ -108,7 +108,11 @@ docker compose up -d --build --no-deps admin
 
 如需只构建镜像，可在 `deploy` 目录执行 `docker compose build api` 或 `docker compose build admin`。
 
-`migrate` 创建或更新数据表，初始化基础权限、默认配置和超级管理员 `admin`。初始密码取自 `ADMIN_PASSWORD`，留空时可在首次初始化后通过 `docker compose logs migrate` 查看随机密码。登录后请修改密码。
+`migrate` 按版本执行 MySQL 或 PostgreSQL 的 SQL 脚本，并初始化基础权限、默认配置和超级管理员 `admin`。初始密码取自 `ADMIN_PASSWORD`，留空时可在首次初始化后通过 `docker compose logs migrate` 查看随机密码。登录后请修改密码。
+
+已有数据库可直接运行同一项迁移。原有配置默认启用，迁移保留已有配置值、菜单和角色授权。数据字典入口追加到系统配置所在的菜单分组，初始授予 `admin`，其他角色可在「角色管理」中分配。旧的 `GET /api/configs/public` 已移除。
+
+站点、用户、安全和日志的 12 条内置配置由同一份 SQL 提供。它只补充缺失的键，包括自定义名称、值和历史删除状态在内的已有记录都予以保留。首次安装的菜单、API 和角色绑定也由 SQL 初始化，初始管理员密码在安装时生成或从环境读取，再以 bcrypt 哈希写入。[配置初始数据](apps/migrate/internal/migration/sql/common/data/0003_runtime_settings.sql) · [首次安装 SQL](apps/migrate/internal/migration/sql/common/bootstrap)
 
 从旧版 Compose 升级时，使用原项目名和数据卷，切换前用旧 Compose 文件执行 `docker compose stop server` 释放 `8080`。已有反向代理应将 `/api/*` 发往 API，将 `/admin/*` 和后台页面、静态资源发往 Admin。
 
@@ -192,9 +196,9 @@ go run ./apps/scheduler
 
 ## 开始写业务
 
-API 和 Admin 从各自的 `main.go` 进入本服务的 `internal/app.Run`。启动代码读取配置，创建日志、数据库连接池和 Redis 客户端，并将依赖交给本服务的路由和处理器。API 组装上传存储和公开配置查询，Admin 组装 JWT、Casbin、审计和后台配置管理。服务收到退出信号后会停止接收新请求，等待进行中的请求结束，再关闭自己的连接。
+API 和 Admin 从各自的 `main.go` 进入本服务的 `internal/app.Run`。启动代码读取配置，创建日志、数据库连接池和 Redis 客户端，并将依赖交给本服务的路由和处理器。API 提供健康检查和文件上传，Admin 提供 JWT、Casbin、审计、系统配置和数据字典管理。服务收到退出信号后会停止接收新请求，等待进行中的请求结束，再关闭自己的连接。
 
-两个服务使用同一张 `sys_config` 表。API 的私有配置仓储只提供公开键值查询，Admin 的私有仓储处理配置写入。共用的表模型放在 `internal/model`，运行时配置读取和 Redis 缓存格式放在 `internal/setting`。
+运行时配置通过 `internal/setting` 读取。例如，上传处理器读取 `site.resource_domain` 生成资源地址。配置和字典的管理接口位于 Admin 的 `/admin/configs` 和 `/admin/dictionaries`。后台编辑时提交记录版本，遇到并发修改会提示重新加载。字典分类与全部子项在同一事务内保存，子项的存储值在分类内唯一并区分大小写。
 
 > [!WARNING]
 > `apps/api/internal/router/router.go` 中的 `POST /api/upload` 是演示接口，**没有鉴权**，任何人都能向服务器写入文件。正式部署前请按业务加上鉴权和限流，或直接移除该路由。
@@ -222,7 +226,7 @@ if err := app.Run(ctx, *cfgFile, yourmodule.New()); err != nil {
 
 1. 在 `apps/api` 或 `apps/admin` 中注册路由，在对应服务的 `internal/handler` 和 `internal/service` 中实现处理器及业务逻辑。
 2. 服务专用的查询放在该服务的 `internal/repository`，共用的表模型和查询放在仓库的 `internal/model` 和 `internal/repository`。
-3. 将新模型加入迁移，并在需要时补充初始化数据。
+3. 在 `apps/migrate/internal/migration/sql` 下追加版本化 SQL。表结构放入 `<数据库>/schema`，升级数据放入 `<数据库>/data` 或 `common/data`。每个阶段从 `0001` 连续编号，共用脚本和方言脚本共用该阶段的序号。用单独一行 `-- +statement` 分隔语句。`backplane_schema_migrations` 记录已执行的文件和校验和，后续变更新增版本。
 4. 在管理端添加页面、路由、菜单和权限标识。
 5. 为菜单关联 API，角色授权时会自动同步对应的 Casbin Policy。
 
@@ -258,8 +262,8 @@ backplane/
     │   └── internal/       # 管理路由、鉴权中间件、响应、业务和仓储
     ├── api/
     │   ├── main.go
-    │   └── internal/       # 公开路由、配置查询、上传中间件、响应和存储
-    ├── migrate/            # main.go 与 internal/migration 下的建表、种子数据
+    │   └── internal/       # 健康检查、上传中间件、响应和存储
+    ├── migrate/            # 版本化 SQL 迁移与首次初始化
     ├── scheduler/
     │   ├── main.go
     │   └── internal/       # app 启停调度器，handler 定义定时任务、队列与去重时间
@@ -270,7 +274,7 @@ backplane/
 
 ## 质量检查
 
-GitHub Actions 独立构建并测试五个服务，检查 Compose 配置。只有 Admin 构建需要 `web/admin` 的前端产物。可在仓库根目录运行以下命令检查前端和 Go 代码。
+GitHub Actions 独立构建并测试五个服务，检查 Compose 配置，并在 MySQL 和 PostgreSQL 上分别执行两次迁移。只有 Admin 构建需要 `web/admin` 的前端产物。可在仓库根目录运行以下命令检查前端和 Go 代码。
 
 ```bash
 npm ci --prefix web/admin

@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	"github.com/kar1hsu/backplane/apps/api/internal/config"
-	"github.com/kar1hsu/backplane/apps/api/internal/repository"
 	"github.com/kar1hsu/backplane/apps/api/internal/router"
 	"github.com/kar1hsu/backplane/apps/api/internal/storage"
 	"github.com/kar1hsu/backplane/internal/cache"
@@ -53,7 +52,6 @@ func Run(ctx context.Context, cfgFile string, modules ...server.Module) error {
 	settings := setting.NewReader(db, setting.NewCache(cache.NewRedisStore(redis, cfg.Redis.KeyPrefix)))
 	engine, err := router.New(cfg.Server, cfg.CORSOrigins, router.Dependencies{
 		Log:          log,
-		Configs:      repository.NewConfigRepo(db),
 		Settings:     settings,
 		Uploader:     uploader,
 		MaxFileBytes: uploadConfig.MaxBytes,

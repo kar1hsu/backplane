@@ -55,8 +55,8 @@ func TestSeedDataGeneratesAdminPassword(t *testing.T) {
 	}
 
 	output.Reset()
-	if err := autoMigrate(db); err != nil {
-		t.Fatalf("retry autoMigrate() error = %v", err)
+	if err := applySQLMigrations(db, "schema"); err != nil {
+		t.Fatalf("retry schema migration error = %v", err)
 	}
 	if err := seedData(db, log, &output, "different-password"); err != nil {
 		t.Fatalf("retry seedData() error = %v", err)
@@ -83,7 +83,7 @@ func TestSeedDataUsesConfiguredAdminPassword(t *testing.T) {
 
 func TestMigrationRetainsCasbinPolicy(t *testing.T) {
 	db := setupMigrationTestDB(t)
-	if err := autoMigrate(db); err != nil {
+	if err := applySQLMigrations(db, "schema"); err != nil {
 		t.Fatal(err)
 	}
 	if !db.Migrator().HasIndex(&gormadapter.CasbinRule{}, "idx_casbin_rule") {
@@ -93,7 +93,7 @@ func TestMigrationRetainsCasbinPolicy(t *testing.T) {
 	if err := db.Create(&rule).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := autoMigrate(db); err != nil {
+	if err := applySQLMigrations(db, "schema"); err != nil {
 		t.Fatal(err)
 	}
 	var stored gormadapter.CasbinRule
@@ -102,11 +102,8 @@ func TestMigrationRetainsCasbinPolicy(t *testing.T) {
 	}
 }
 
-func TestSeedSettingsRetainsExistingValuesAndRefreshesCache(t *testing.T) {
-	db := setupMigrationTestDB(t)
-	if err := db.AutoMigrate(&model.SysConfig{}); err != nil {
-		t.Fatal(err)
-	}
+func TestSQLSettingsRetainExistingValuesAndRefreshCache(t *testing.T) {
+	db := setupSeedTest(t)
 	custom := model.SysConfig{Key: "site.name", Value: "custom name", Type: "string"}
 	deleted := model.SysConfig{Key: "site.logo", Value: "old logo", Type: "string"}
 	if err := db.Create(&[]model.SysConfig{custom, deleted}).Error; err != nil {
@@ -125,8 +122,11 @@ func TestSeedSettingsRetainsExistingValuesAndRefreshesCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		if err := seedSettings(ctx, db, settingsCache); err != nil {
-			t.Fatalf("seedSettings() error = %v", err)
+		if err := applySQLMigrations(db, "data"); err != nil {
+			t.Fatalf("settings migration: %v", err)
+		}
+		if err := settingsCache.RefreshAll(ctx, db); err != nil {
+			t.Fatalf("refresh migrated settings: %v", err)
 		}
 	}
 	if value, found := settingsCache.Get(custom.Key); !found || value != custom.Value {
@@ -143,7 +143,7 @@ func TestSeedSettingsRetainsExistingValuesAndRefreshesCache(t *testing.T) {
 	if err := db.Where(map[string]any{"key": setting.ResourceDomainKey}).First(&resourceDomain).Error; err != nil {
 		t.Fatal(err)
 	}
-	if !resourceDomain.Builtin || !resourceDomain.Editable || !resourceDomain.IsPublic {
+	if !resourceDomain.Builtin || !resourceDomain.Editable || !resourceDomain.Enabled || resourceDomain.Revision != 1 {
 		t.Fatalf("resource domain default was not seeded with its metadata: %+v", resourceDomain)
 	}
 }
@@ -152,8 +152,8 @@ func setupSeedTest(t *testing.T) *gorm.DB {
 	t.Helper()
 
 	db := setupMigrationTestDB(t)
-	if err := autoMigrate(db); err != nil {
-		t.Fatalf("autoMigrate() error = %v", err)
+	if err := applySQLMigrations(db, "schema"); err != nil {
+		t.Fatalf("schema migration error = %v", err)
 	}
 	return db
 }
@@ -161,7 +161,7 @@ func setupSeedTest(t *testing.T) *gorm.DB {
 func setupMigrationTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
 
-	dsn := "file:" + strings.ReplaceAll(t.Name(), "/", "_") + "?mode=memory&cache=shared"
+	dsn := "file:" + strings.ReplaceAll(t.Name(), "/", "_") + "?mode=memory&cache=shared&_pragma=foreign_keys(1)"
 	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
 		t.Fatalf("open SQLite: %v", err)
