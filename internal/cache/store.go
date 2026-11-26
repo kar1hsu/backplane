@@ -1,6 +1,9 @@
 package cache
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 // Store defines a generic cache interface.
 // Business code depends on this interface, not on go-redis directly.
@@ -19,6 +22,7 @@ type Store interface {
 	// ── Hash ──
 	HGet(key, field string) (string, error)
 	HSet(key string, values ...interface{}) error
+	ReplaceHash(ctx context.Context, key string, fields map[string]string) error
 	HDel(key string, fields ...string) error
 	HGetAll(key string) (map[string]string, error)
 	HExists(key, field string) (bool, error)

@@ -12,11 +12,15 @@ import (
 )
 
 type AuthHandler struct {
-	svc *service.AuthService
+	svc   *service.AuthService
+	users *service.UserService
+	menus *service.MenuService
+	cache *cache.Cache
+	audit *middleware.AuditLog
 }
 
-func NewAuthHandler() *AuthHandler {
-	return &AuthHandler{svc: service.NewAuthService()}
+func NewAuthHandler(svc *service.AuthService, users *service.UserService, menus *service.MenuService, cache *cache.Cache, audit *middleware.AuditLog) *AuthHandler {
+	return &AuthHandler{svc: svc, users: users, menus: menus, cache: cache, audit: audit}
 }
 
 func (h *AuthHandler) Login(c *gin.Context) {
@@ -30,12 +34,12 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	res, err := h.svc.Login(c.Request.Context(), &req, c.ClientIP())
 	if err != nil {
 		// 审计失败登录：用尝试的用户名，userID 记 0
-		middleware.RecordLogin(c, "登录", 0, req.Username, false, err.Error())
+		h.audit.RecordLogin(c, "登录", 0, req.Username, false, err.Error())
 		response.Fail(c, errcode.ErrPasswordWrong, err.Error())
 		return
 	}
 
-	middleware.RecordLogin(c, "登录", res.UserID, req.Username, true, "")
+	h.audit.RecordLogin(c, "登录", res.UserID, req.Username, true, "")
 	response.OK(c, res)
 }
 
@@ -50,16 +54,15 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 	}
 
 	userID := middleware.GetUserID(c)
-	cache.ClearUserPermissions(userID)
+	h.cache.ClearUserPermissions(userID)
 
-	middleware.RecordLogin(c, "登出", userID, middleware.GetUsername(c), true, "")
+	h.audit.RecordLogin(c, "登出", userID, middleware.GetUsername(c), true, "")
 	response.OK(c, nil)
 }
 
 func (h *AuthHandler) GetProfile(c *gin.Context) {
 	userID := middleware.GetUserID(c)
-	userSvc := service.NewUserService()
-	user, err := userSvc.GetProfile(c.Request.Context(), userID)
+	user, err := h.users.GetProfile(c.Request.Context(), userID)
 	if err != nil {
 		response.Fail(c, errcode.ErrUserNotFound, err.Error())
 		return
@@ -71,18 +74,17 @@ func (h *AuthHandler) GetPermissions(c *gin.Context) {
 	userID := middleware.GetUserID(c)
 
 	// Try cache first
-	if perms, ok := cache.GetUserPermissions(userID); ok {
+	if perms, ok := h.cache.GetUserPermissions(userID); ok {
 		response.OK(c, perms)
 		return
 	}
 
-	menuSvc := service.NewMenuService()
-	perms, err := menuSvc.GetUserPermissions(c.Request.Context(), userID)
+	perms, err := h.menus.GetUserPermissions(c.Request.Context(), userID)
 	if err != nil {
 		response.Fail(c, errcode.ErrServer, err.Error())
 		return
 	}
 
-	_ = cache.SetUserPermissions(userID, perms)
+	_ = h.cache.SetUserPermissions(userID, perms)
 	response.OK(c, perms)
 }

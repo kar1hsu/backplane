@@ -1,18 +1,17 @@
-package app
+package logging
 
 import (
 	"os"
+
+	"github.com/kar1hsu/backplane/internal/config"
 
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 	"gopkg.in/natefinch/lumberjack.v2"
 )
 
-var Log *zap.SugaredLogger
-
-func InitLogger() {
-	cfg := Cfg.Log
-
+// New returns the application logger and its cleanup function.
+func New(cfg config.LogConfig) (*zap.SugaredLogger, func()) {
 	level := zapcore.InfoLevel
 	switch cfg.Level {
 	case "debug":
@@ -50,5 +49,8 @@ func InitLogger() {
 	)
 
 	logger := zap.New(core, zap.AddCaller(), zap.AddCallerSkip(1))
-	Log = logger.Sugar()
+	return logger.Sugar(), func() {
+		_ = logger.Sync()
+		_ = fileWriter.Close()
+	}
 }

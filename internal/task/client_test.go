@@ -6,12 +6,14 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/hibiken/asynq"
+	"github.com/redis/go-redis/v9"
 )
 
 func TestClientEnqueueToQueue(t *testing.T) {
 	server := miniredis.RunT(t)
-	client := NewClient(server.Addr(), "", 0)
-	t.Cleanup(func() { _ = client.Close() })
+	pool := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	t.Cleanup(func() { _ = pool.Close() })
+	client := NewClient(pool)
 
 	type payload struct {
 		UserID uint   `json:"user_id"`
@@ -49,8 +51,9 @@ func TestClientEnqueueToQueue(t *testing.T) {
 
 func TestClientRejectsUnserializablePayload(t *testing.T) {
 	server := miniredis.RunT(t)
-	client := NewClient(server.Addr(), "", 0)
-	t.Cleanup(func() { _ = client.Close() })
+	pool := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	t.Cleanup(func() { _ = pool.Close() })
+	client := NewClient(pool)
 
 	if _, err := client.Enqueue("invalid:payload", make(chan int)); err == nil {
 		t.Fatal("Enqueue() accepted an unserializable payload")

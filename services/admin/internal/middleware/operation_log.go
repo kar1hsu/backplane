@@ -11,8 +11,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"go.uber.org/zap"
+
 	"github.com/gin-gonic/gin"
-	"github.com/kar1hsu/backplane/internal/app"
 	"github.com/kar1hsu/backplane/internal/model"
 	sharedrepo "github.com/kar1hsu/backplane/internal/repository"
 	"github.com/kar1hsu/backplane/services/admin/internal/repository"
@@ -50,6 +51,15 @@ type apiMeta struct {
 	action string
 }
 
+type AuditLog struct {
+	repo *sharedrepo.OperationLogRepo
+	log  *zap.SugaredLogger
+}
+
+func NewAuditLog(repo *sharedrepo.OperationLogRepo, log *zap.SugaredLogger) *AuditLog {
+	return &AuditLog{repo: repo, log: log}
+}
+
 // OperationLog records every mutating admin request (POST/PUT/DELETE/PATCH) into
 // sys_operation_log. It must sit AFTER AdminAuth (to know the operator) and
 // BEFORE CasbinRBAC (so permission-denied attempts are still audited).
@@ -60,9 +70,8 @@ type apiMeta struct {
 // Route → module/action metadata is loaded once from sys_api at startup; APIs
 // added at runtime need a restart to enrich their logs (they still log, just
 // with empty module/action).
-func OperationLog() gin.HandlerFunc {
-	repo := sharedrepo.NewOperationLogRepo()
-	meta := loadAPIMeta()
+func (a *AuditLog) OperationLog(apiRepo *repository.ApiRepo) gin.HandlerFunc {
+	meta := loadAPIMeta(apiRepo, a.log)
 
 	return func(c *gin.Context) {
 		if !shouldLog(c.Request.Method) {
@@ -111,8 +120,8 @@ func OperationLog() gin.HandlerFunc {
 		ctx, cancel := context.WithTimeout(context.Background(), writeLogTimeout)
 		defer cancel()
 		fitColumns(entry)
-		if err := repo.Create(ctx, entry); err != nil {
-			app.Log.Errorw("write operation log failed", "path", entry.Path, "err", err)
+		if err := a.repo.Create(ctx, entry); err != nil {
+			a.log.Errorw("write operation log failed", "path", entry.Path, "err", err)
 		}
 	}
 }
@@ -120,7 +129,7 @@ func OperationLog() gin.HandlerFunc {
 // RecordLogin writes an explicit auth event (login/logout). Login lives on a
 // public route with no AdminAuth/OperationLog middleware, and a failed login has
 // no authenticated user — so auth handlers record it directly. Best-effort.
-func RecordLogin(c *gin.Context, action string, userID uint, username string, success bool, errMsg string) {
+func (a *AuditLog) RecordLogin(c *gin.Context, action string, userID uint, username string, success bool, errMsg string) {
 	entry := &model.SysOperationLog{
 		TraceID:   c.GetString("trace_id"),
 		UserID:    userID,
@@ -139,8 +148,8 @@ func RecordLogin(c *gin.Context, action string, userID uint, username string, su
 	ctx, cancel := context.WithTimeout(context.Background(), writeLogTimeout)
 	defer cancel()
 	fitColumns(entry)
-	if err := sharedrepo.NewOperationLogRepo().Create(ctx, entry); err != nil {
-		app.Log.Errorw("write login log failed", "username", username, "err", err)
+	if err := a.repo.Create(ctx, entry); err != nil {
+		a.log.Errorw("write login log failed", "username", username, "err", err)
 	}
 }
 
@@ -293,11 +302,11 @@ func parseBizResult(respBody []byte) (int, string) {
 	return r.Code, r.Message
 }
 
-func loadAPIMeta() map[string]apiMeta {
+func loadAPIMeta(repo *repository.ApiRepo, log *zap.SugaredLogger) map[string]apiMeta {
 	m := make(map[string]apiMeta)
-	apis, err := repository.NewApiRepo().ListAll(context.Background())
+	apis, err := repo.ListAll(context.Background())
 	if err != nil {
-		app.Log.Warnw("operation log: load api meta failed", "err", err)
+		log.Warnw("operation log: load api meta failed", "err", err)
 		return m
 	}
 	for _, a := range apis {

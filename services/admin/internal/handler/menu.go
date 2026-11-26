@@ -3,6 +3,8 @@ package handler
 import (
 	"strconv"
 
+	"go.uber.org/zap"
+
 	"github.com/gin-gonic/gin"
 	"github.com/kar1hsu/backplane/services/admin/internal/errcode"
 	"github.com/kar1hsu/backplane/services/admin/internal/middleware"
@@ -12,10 +14,11 @@ import (
 
 type MenuHandler struct {
 	svc *service.MenuService
+	log *zap.SugaredLogger
 }
 
-func NewMenuHandler() *MenuHandler {
-	return &MenuHandler{svc: service.NewMenuService()}
+func NewMenuHandler(svc *service.MenuService, log *zap.SugaredLogger) *MenuHandler {
+	return &MenuHandler{svc: svc, log: log}
 }
 
 func (h *MenuHandler) Create(c *gin.Context) {
@@ -40,7 +43,7 @@ func (h *MenuHandler) GetByID(c *gin.Context) {
 
 	menu, err := h.svc.GetByID(c.Request.Context(), uint(id))
 	if err != nil {
-		failLookup(c, err, errcode.ErrMenuNotFound, "菜单不存在")
+		failLookup(h.log, c, err, errcode.ErrMenuNotFound, "菜单不存在")
 		return
 	}
 	response.OK(c, menu)

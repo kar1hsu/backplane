@@ -22,10 +22,12 @@ const minPasswordFloor = 6
 type UserService struct {
 	userRepo *repository.UserRepo
 	roleRepo *repository.RoleRepo
+	settings *setting.Reader
+	cache    *cache.Cache
 }
 
-func NewUserService() *UserService {
-	return &UserService{userRepo: repository.NewUserRepo(), roleRepo: repository.NewRoleRepo()}
+func NewUserService(userRepo *repository.UserRepo, roleRepo *repository.RoleRepo, settings *setting.Reader, cache *cache.Cache) *UserService {
+	return &UserService{userRepo: userRepo, roleRepo: roleRepo, settings: settings, cache: cache}
 }
 
 type CreateUserRequest struct {
@@ -51,7 +53,7 @@ type UpdateUserRequest struct {
 }
 
 func (s *UserService) Create(ctx context.Context, op Operator, req *CreateUserRequest) error {
-	if err := checkPasswordLength(req.Password); err != nil {
+	if err := s.checkPasswordLength(ctx, req.Password); err != nil {
 		return err
 	}
 	roles, err := s.loadRoles(ctx, req.RoleIDs)
@@ -90,7 +92,7 @@ func (s *UserService) Create(ctx context.Context, op Operator, req *CreateUserRe
 	}
 
 	// 创建用户 + 分配角色 在同一事务内（中途失败整体回滚）
-	return sharedrepo.Transaction(ctx, func(ctx context.Context) error {
+	return s.userRepo.Transaction(ctx, func(ctx context.Context) error {
 		if err := s.userRepo.Create(ctx, user); err != nil {
 			if errors.Is(err, gorm.ErrDuplicatedKey) {
 				return errors.New("用户名已存在") // 唯一索引兜底（堵 TOCTOU 竞态）
@@ -146,7 +148,7 @@ func (s *UserService) Update(ctx context.Context, op Operator, id uint, req *Upd
 		return forbidden("不能修改自己的状态或角色")
 	}
 	if req.Password != "" {
-		if err := checkPasswordLength(req.Password); err != nil {
+		if err := s.checkPasswordLength(ctx, req.Password); err != nil {
 			return err
 		}
 	}
@@ -176,7 +178,7 @@ func (s *UserService) Update(ctx context.Context, op Operator, id uint, req *Upd
 		columns["token_version"] = gorm.Expr("token_version + 1")
 	}
 
-	if err := sharedrepo.Transaction(ctx, func(ctx context.Context) error {
+	if err := s.userRepo.Transaction(ctx, func(ctx context.Context) error {
 		if err := s.userRepo.UpdateColumns(ctx, id, columns); err != nil {
 			return err
 		}
@@ -188,7 +190,7 @@ func (s *UserService) Update(ctx context.Context, op Operator, id uint, req *Upd
 		return err
 	}
 	if rolesChanged {
-		cache.ClearUserPermissions(id)
+		s.cache.ClearUserPermissions(id)
 	}
 	return nil
 }
@@ -221,8 +223,8 @@ func (s *UserService) loadRoles(ctx context.Context, ids []uint) ([]model.SysRol
 	return roles, nil
 }
 
-func checkPasswordLength(password string) error {
-	minLen := setting.GetInt(setting.PasswordMinLengthKey)
+func (s *UserService) checkPasswordLength(ctx context.Context, password string) error {
+	minLen := s.settings.GetInt(ctx, setting.PasswordMinLengthKey)
 	if minLen < minPasswordFloor {
 		minLen = minPasswordFloor
 	}

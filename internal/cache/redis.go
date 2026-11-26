@@ -89,6 +89,20 @@ func (s *RedisStore) HSet(key string, values ...interface{}) error {
 	return s.client.HSet(s.ctx(), s.key(key), values...).Err()
 }
 
+// ReplaceHash installs a complete snapshot, including field removals, in a
+// single Redis transaction so readers never see a partially rebuilt hash.
+func (s *RedisStore) ReplaceHash(ctx context.Context, key string, fields map[string]string) error {
+	key = s.key(key)
+	_, err := s.client.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
+		pipe.Del(ctx, key)
+		if len(fields) > 0 {
+			pipe.HSet(ctx, key, fields)
+		}
+		return nil
+	})
+	return err
+}
+
 func (s *RedisStore) HDel(key string, fields ...string) error {
 	return s.client.HDel(s.ctx(), s.key(key), fields...).Err()
 }

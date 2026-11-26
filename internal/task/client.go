@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/hibiken/asynq"
+	"github.com/redis/go-redis/v9"
 )
 
 // Client wraps asynq.Client as the task producer.
@@ -13,17 +14,9 @@ type Client struct {
 	client *asynq.Client
 }
 
-func NewClient(redisAddr, password string, db int) *Client {
-	client := asynq.NewClient(asynq.RedisClientOpt{
-		Addr:     redisAddr,
-		Password: password,
-		DB:       db,
-	})
-	return &Client{client: client}
-}
-
-func (c *Client) Close() error {
-	return c.client.Close()
+// NewClient uses the application's Redis pool. The caller owns the pool.
+func NewClient(pool redis.UniversalClient) *Client {
+	return &Client{client: asynq.NewClientFromRedisClient(pool)}
 }
 
 // Enqueue sends a task to the default queue for immediate processing.

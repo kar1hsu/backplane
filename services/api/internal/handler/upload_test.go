@@ -2,6 +2,7 @@ package handler
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"mime/multipart"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/kar1hsu/backplane/services/api/internal/response"
 	"github.com/kar1hsu/backplane/services/api/internal/storage"
+	"go.uber.org/zap"
 )
 
 type uploadResponse struct {
@@ -162,12 +164,9 @@ func newUploadRouter(uploader *storage.Local) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 
 	router := gin.New()
-	handler := &UploadHandler{
-		uploader: uploader,
-		getResourceDomain: func() string {
-			return " https://cdn.example.com/ "
-		},
-	}
+	handler := NewUploadHandler(uploader, func(context.Context) string {
+		return " https://cdn.example.com/ "
+	}, zap.NewNop().Sugar())
 	router.POST("/api/upload", handler.Upload)
 	return router
 }

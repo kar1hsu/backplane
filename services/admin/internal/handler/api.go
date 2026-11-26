@@ -3,6 +3,8 @@ package handler
 import (
 	"strconv"
 
+	"go.uber.org/zap"
+
 	"github.com/gin-gonic/gin"
 	"github.com/kar1hsu/backplane/services/admin/internal/errcode"
 	"github.com/kar1hsu/backplane/services/admin/internal/response"
@@ -11,10 +13,11 @@ import (
 
 type APIHandler struct {
 	svc *service.APIService
+	log *zap.SugaredLogger
 }
 
-func NewAPIHandler() *APIHandler {
-	return &APIHandler{svc: service.NewAPIService()}
+func NewAPIHandler(svc *service.APIService, log *zap.SugaredLogger) *APIHandler {
+	return &APIHandler{svc: svc, log: log}
 }
 
 func (h *APIHandler) Create(c *gin.Context) {
@@ -38,7 +41,7 @@ func (h *APIHandler) GetByID(c *gin.Context) {
 	}
 	api, err := h.svc.GetByID(c.Request.Context(), uint(id))
 	if err != nil {
-		failLookup(c, err, errcode.ErrNotFound, "API 不存在")
+		failLookup(h.log, c, err, errcode.ErrNotFound, "API 不存在")
 		return
 	}
 	response.OK(c, api)

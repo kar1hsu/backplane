@@ -3,15 +3,15 @@ package config
 import (
 	"fmt"
 
-	"github.com/kar1hsu/backplane/internal/app"
+	commonconfig "github.com/kar1hsu/backplane/internal/config"
 	"github.com/kar1hsu/backplane/services/api/internal/storage"
 	"github.com/spf13/viper"
 )
 
 type Config struct {
-	app.Config `mapstructure:",squash"`
-	Port       int           `mapstructure:"-"`
-	Storage    StorageConfig `mapstructure:"storage"`
+	commonconfig.Config `mapstructure:",squash"`
+	Port                int           `mapstructure:"-"`
+	Storage             StorageConfig `mapstructure:"storage"`
 }
 
 type StorageConfig struct {
@@ -22,7 +22,7 @@ type StorageConfig struct {
 }
 
 func Load(file string) (Config, error) {
-	v, err := app.ReadConfig(file, setDefaults)
+	v, err := commonconfig.Read(file, setDefaults)
 	if err != nil {
 		return Config{}, err
 	}

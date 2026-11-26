@@ -5,14 +5,15 @@ import (
 
 	"github.com/kar1hsu/backplane/internal/model"
 	sharedrepo "github.com/kar1hsu/backplane/internal/repository"
+	"gorm.io/gorm"
 )
 
 type MenuRepo struct {
 	sharedrepo.BaseRepo[model.SysMenu]
 }
 
-func NewMenuRepo() *MenuRepo {
-	return &MenuRepo{}
+func NewMenuRepo(db *gorm.DB) *MenuRepo {
+	return &MenuRepo{BaseRepo: sharedrepo.NewBase[model.SysMenu](db)}
 }
 
 // GetByID overrides the generic version to preload APIs.
@@ -28,18 +29,18 @@ func (d *MenuRepo) Update(ctx context.Context, menu *model.SysMenu) error {
 // Delete removes the menu with its API and role associations (sys_menu_api,
 // sys_role_menu), so no role keeps a grant to a menu that no longer exists.
 func (d *MenuRepo) Delete(ctx context.Context, id uint) error {
-	return sharedrepo.Transaction(ctx, func(ctx context.Context) error {
-		if err := sharedrepo.DB(ctx).Exec("DELETE FROM sys_role_menu WHERE sys_menu_id = ?", id).Error; err != nil {
+	return d.Transaction(ctx, func(ctx context.Context) error {
+		if err := d.DB(ctx).Exec("DELETE FROM sys_role_menu WHERE sys_menu_id = ?", id).Error; err != nil {
 			return err
 		}
-		return sharedrepo.DB(ctx).Select("APIs").Delete(&model.SysMenu{ID: id}).Error
+		return d.DB(ctx).Select("APIs").Delete(&model.SysMenu{ID: id}).Error
 	})
 }
 
 // IDsByAPI returns the IDs of the menus bound to an API.
 func (d *MenuRepo) IDsByAPI(ctx context.Context, apiID uint) ([]uint, error) {
 	var ids []uint
-	if err := sharedrepo.DB(ctx).Table("sys_menu_api").Where("sys_api_id = ?", apiID).Pluck("sys_menu_id", &ids).Error; err != nil {
+	if err := d.DB(ctx).Table("sys_menu_api").Where("sys_api_id = ?", apiID).Pluck("sys_menu_id", &ids).Error; err != nil {
 		return nil, err
 	}
 	return ids, nil
@@ -47,7 +48,7 @@ func (d *MenuRepo) IDsByAPI(ctx context.Context, apiID uint) ([]uint, error) {
 
 func (d *MenuRepo) ListAll(ctx context.Context) ([]model.SysMenu, error) {
 	var menus []model.SysMenu
-	if err := sharedrepo.DB(ctx).Order("sort ASC, id ASC").Find(&menus).Error; err != nil {
+	if err := d.DB(ctx).Order("sort ASC, id ASC").Find(&menus).Error; err != nil {
 		return nil, err
 	}
 	return menus, nil
@@ -55,7 +56,7 @@ func (d *MenuRepo) ListAll(ctx context.Context) ([]model.SysMenu, error) {
 
 func (d *MenuRepo) GetByIDs(ctx context.Context, ids []uint) ([]model.SysMenu, error) {
 	var menus []model.SysMenu
-	if err := sharedrepo.DB(ctx).Preload("APIs").Where("id IN ?", ids).Order("sort ASC, id ASC").Find(&menus).Error; err != nil {
+	if err := d.DB(ctx).Preload("APIs").Where("id IN ?", ids).Order("sort ASC, id ASC").Find(&menus).Error; err != nil {
 		return nil, err
 	}
 	return menus, nil
@@ -67,12 +68,12 @@ func (d *MenuRepo) SetAPIs(ctx context.Context, menuID uint, apiIDs []uint) erro
 	for _, id := range apiIDs {
 		apis = append(apis, model.SysAPI{ID: id})
 	}
-	return sharedrepo.DB(ctx).Model(menu).Association("APIs").Replace(apis)
+	return d.DB(ctx).Model(menu).Association("APIs").Replace(apis)
 }
 
 func (d *MenuRepo) HasChildren(ctx context.Context, id uint) (bool, error) {
 	var count int64
-	if err := sharedrepo.DB(ctx).Model(&model.SysMenu{}).Where("parent_id = ?", id).Count(&count).Error; err != nil {
+	if err := d.DB(ctx).Model(&model.SysMenu{}).Where("parent_id = ?", id).Count(&count).Error; err != nil {
 		return false, err
 	}
 	return count > 0, nil

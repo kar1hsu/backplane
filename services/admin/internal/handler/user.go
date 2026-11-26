@@ -3,10 +3,10 @@ package handler
 import (
 	"strconv"
 
+	"go.uber.org/zap"
+
 	"github.com/gin-gonic/gin"
-	"github.com/kar1hsu/backplane/internal/app"
 	"github.com/kar1hsu/backplane/internal/task"
-	adminapp "github.com/kar1hsu/backplane/services/admin/internal/app"
 	"github.com/kar1hsu/backplane/services/admin/internal/errcode"
 	"github.com/kar1hsu/backplane/services/admin/internal/middleware"
 	"github.com/kar1hsu/backplane/services/admin/internal/response"
@@ -14,11 +14,13 @@ import (
 )
 
 type UserHandler struct {
-	svc *service.UserService
+	svc   *service.UserService
+	log   *zap.SugaredLogger
+	tasks *task.Client
 }
 
-func NewUserHandler() *UserHandler {
-	return &UserHandler{svc: service.NewUserService()}
+func NewUserHandler(svc *service.UserService, log *zap.SugaredLogger, tasks *task.Client) *UserHandler {
+	return &UserHandler{svc: svc, log: log, tasks: tasks}
 }
 
 func (h *UserHandler) Create(c *gin.Context) {
@@ -36,12 +38,12 @@ func (h *UserHandler) Create(c *gin.Context) {
 	// Example: enqueue a welcome email task after user creation.
 	// Failure here must not fail the request — the user has already been created.
 	if req.Email != "" {
-		if _, err := adminapp.TaskClient.Enqueue(task.TypeEmailSend, task.EmailPayload{
+		if _, err := h.tasks.Enqueue(task.TypeEmailSend, task.EmailPayload{
 			To:      req.Email,
 			Subject: "欢迎注册",
 			Body:    "您的账号 " + req.Username + " 已创建成功。",
 		}); err != nil {
-			app.Log.Errorw("enqueue welcome email failed", "username", req.Username, "err", err)
+			h.log.Errorw("enqueue welcome email failed", "username", req.Username, "err", err)
 		}
 	}
 
@@ -57,7 +59,7 @@ func (h *UserHandler) GetByID(c *gin.Context) {
 
 	user, err := h.svc.GetByID(c.Request.Context(), uint(id))
 	if err != nil {
-		failLookup(c, err, errcode.ErrUserNotFound, "用户不存在")
+		failLookup(h.log, c, err, errcode.ErrUserNotFound, "用户不存在")
 		return
 	}
 	response.OK(c, user)

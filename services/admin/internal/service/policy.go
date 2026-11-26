@@ -2,12 +2,25 @@ package service
 
 import (
 	"context"
+	"fmt"
+
+	"github.com/casbin/casbin/v2"
 
 	"github.com/kar1hsu/backplane/internal/model"
-	adminapp "github.com/kar1hsu/backplane/services/admin/internal/app"
 	"github.com/kar1hsu/backplane/services/admin/internal/cache"
 	"github.com/kar1hsu/backplane/services/admin/internal/repository"
 )
+
+type PolicyService struct {
+	roleRepo *repository.RoleRepo
+	menuRepo *repository.MenuRepo
+	enforcer *casbin.SyncedEnforcer
+	cache    *cache.Cache
+}
+
+func NewPolicyService(roleRepo *repository.RoleRepo, menuRepo *repository.MenuRepo, enforcer *casbin.SyncedEnforcer, cache *cache.Cache) *PolicyService {
+	return &PolicyService{roleRepo: roleRepo, menuRepo: menuRepo, enforcer: enforcer, cache: cache}
+}
 
 // rebuildRolePolicies recomputes each role's Casbin rules from the APIs of its
 // enabled menus. Menus are the source of truth, so rules granted directly with
@@ -18,11 +31,9 @@ import (
 // The enforcer auto-saves each change to the DB. It cannot join the caller's
 // DB transaction, so call this after committing; on error the in-memory policy
 // is reloaded from the DB to stay consistent.
-func rebuildRolePolicies(ctx context.Context, roles []model.SysRole) error {
-	roleRepo := repository.NewRoleRepo()
-	menuRepo := repository.NewMenuRepo()
+func (s *PolicyService) rebuildRolePolicies(ctx context.Context, roles []model.SysRole) error {
 	for _, role := range roles {
-		menus, err := roleRepo.GetMenusByRoleID(ctx, role.ID)
+		menus, err := s.roleRepo.GetMenusByRoleID(ctx, role.ID)
 		if err != nil {
 			return err
 		}
@@ -34,7 +45,7 @@ func rebuildRolePolicies(ctx context.Context, roles []model.SysRole) error {
 		}
 		var policies rolePolicies
 		if len(enabledIDs) > 0 {
-			withAPIs, err := menuRepo.GetByIDs(ctx, enabledIDs)
+			withAPIs, err := s.menuRepo.GetByIDs(ctx, enabledIDs)
 			if err != nil {
 				return err
 			}
@@ -45,24 +56,31 @@ func rebuildRolePolicies(ctx context.Context, roles []model.SysRole) error {
 			}
 		}
 
-		if _, err := adminapp.Enforcer.RemoveFilteredPolicy(0, role.Code); err != nil {
-			return reloadPolicyError("清除旧权限策略失败", err)
+		if _, err := s.enforcer.RemoveFilteredPolicy(0, role.Code); err != nil {
+			return s.reloadPolicyError("清除旧权限策略失败", err)
 		}
 		if len(policies.rules) > 0 {
-			if _, err := adminapp.Enforcer.AddPolicies(policies.rules); err != nil {
-				return reloadPolicyError("写入权限策略失败", err)
+			if _, err := s.enforcer.AddPolicies(policies.rules); err != nil {
+				return s.reloadPolicyError("写入权限策略失败", err)
 			}
 		}
 	}
-	cache.ClearAllPermissionCache()
+	s.cache.ClearAllPermissionCache()
 	return nil
 }
 
 // rebuildPoliciesForMenus re-syncs every role holding one of menuIDs.
-func rebuildPoliciesForMenus(ctx context.Context, menuIDs []uint) error {
-	roles, err := repository.NewRoleRepo().ListByMenuIDs(ctx, menuIDs)
+func (s *PolicyService) rebuildPoliciesForMenus(ctx context.Context, menuIDs []uint) error {
+	roles, err := s.roleRepo.ListByMenuIDs(ctx, menuIDs)
 	if err != nil {
 		return err
 	}
-	return rebuildRolePolicies(ctx, roles)
+	return s.rebuildRolePolicies(ctx, roles)
+}
+
+func (s *PolicyService) reloadPolicyError(operation string, cause error) error {
+	if err := s.enforcer.LoadPolicy(); err != nil {
+		return fmt.Errorf("%s: %w; 回滚内存策略失败: %v", operation, cause, err)
+	}
+	return fmt.Errorf("%s: %w", operation, cause)
 }

@@ -8,7 +8,7 @@ import (
 	"github.com/casbin/casbin/v2"
 	casbinmodel "github.com/casbin/casbin/v2/model"
 	"github.com/gin-gonic/gin"
-	adminapp "github.com/kar1hsu/backplane/services/admin/internal/app"
+	"go.uber.org/zap"
 )
 
 const testRBACModel = `
@@ -44,10 +44,6 @@ func TestCasbinRBAC(t *testing.T) {
 		t.Fatalf("AddPolicy(writer) error = %v", err)
 	}
 
-	previous := adminapp.Enforcer
-	adminapp.Enforcer = enforcer
-	t.Cleanup(func() { adminapp.Enforcer = previous })
-
 	tests := []struct {
 		name       string
 		roles      []string
@@ -69,7 +65,7 @@ func TestCasbinRBAC(t *testing.T) {
 				c.Set(CtxRoleCodesKey, test.roles)
 				c.Next()
 			})
-			router.Use(CasbinRBAC())
+			router.Use(CasbinRBAC(enforcer, zap.NewNop().Sugar()))
 			router.Any("/projects/:id", func(c *gin.Context) { c.Status(http.StatusNoContent) })
 
 			request := httptest.NewRequest(test.method, "/projects/42", nil)

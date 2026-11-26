@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/glebarez/sqlite"
-	"github.com/kar1hsu/backplane/internal/app"
 	"github.com/kar1hsu/backplane/internal/model"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -20,9 +19,11 @@ func TestOperationLogPurge(t *testing.T) {
 	if err := db.AutoMigrate(&model.SysOperationLog{}); err != nil {
 		t.Fatalf("AutoMigrate() error = %v", err)
 	}
-	previous := app.DB
-	app.DB = db
-	t.Cleanup(func() { app.DB = previous })
+	pool, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pool.Close() })
 
 	now := time.Now()
 	for i := 0; i < 7; i++ {
@@ -37,7 +38,7 @@ func TestOperationLogPurge(t *testing.T) {
 			t.Fatalf("create new log: %v", err)
 		}
 	}
-	repo := NewOperationLogRepo()
+	repo := NewOperationLogRepo(db)
 	ctx := context.Background()
 
 	removed, err := repo.DeleteBefore(ctx, now.AddDate(0, 0, -30))

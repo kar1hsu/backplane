@@ -5,14 +5,15 @@ import (
 	"time"
 
 	"github.com/kar1hsu/backplane/internal/model"
+	"gorm.io/gorm"
 )
 
 type OperationLogRepo struct {
 	BaseRepo[model.SysOperationLog]
 }
 
-func NewOperationLogRepo() *OperationLogRepo {
-	return &OperationLogRepo{}
+func NewOperationLogRepo(db *gorm.DB) *OperationLogRepo {
+	return &OperationLogRepo{BaseRepo: NewBase[model.SysOperationLog](db)}
 }
 
 // List/PageList/GetByID/Create come from BaseRepo. Time-range and keyword-OR
@@ -40,14 +41,14 @@ func (d *OperationLogRepo) purge(ctx context.Context, query string, args ...inte
 	var total int64
 	for {
 		var ids []uint
-		if err := DB(ctx).Unscoped().Model(&model.SysOperationLog{}).
+		if err := d.DB(ctx).Unscoped().Model(&model.SysOperationLog{}).
 			Where(query, args...).Order("id").Limit(purgeBatchSize).Pluck("id", &ids).Error; err != nil {
 			return total, err
 		}
 		if len(ids) == 0 {
 			return total, nil
 		}
-		res := DB(ctx).Unscoped().Where("id IN ?", ids).Delete(&model.SysOperationLog{})
+		res := d.DB(ctx).Unscoped().Where("id IN ?", ids).Delete(&model.SysOperationLog{})
 		if res.Error != nil {
 			return total, res.Error
 		}

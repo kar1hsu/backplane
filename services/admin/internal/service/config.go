@@ -11,14 +11,17 @@ import (
 	"github.com/kar1hsu/backplane/internal/model"
 	sharedrepo "github.com/kar1hsu/backplane/internal/repository"
 	"github.com/kar1hsu/backplane/internal/setting"
+	"github.com/kar1hsu/backplane/services/admin/internal/repository"
+	"gorm.io/gorm"
 )
 
 type ConfigService struct {
-	repo *sharedrepo.ConfigRepo
+	repo  *repository.ConfigRepo
+	cache *setting.Cache
 }
 
-func NewConfigService() *ConfigService {
-	return &ConfigService{repo: sharedrepo.NewConfigRepo()}
+func NewConfigService(repo *repository.ConfigRepo, cache *setting.Cache) *ConfigService {
+	return &ConfigService{repo: repo, cache: cache}
 }
 
 var allowedConfigTypes = map[string]bool{
@@ -141,7 +144,7 @@ func (s *ConfigService) BatchUpdate(ctx context.Context, items []ConfigItem) err
 		}
 	}
 
-	if err := sharedrepo.Transaction(ctx, func(ctx context.Context) error {
+	if err := s.repo.Transaction(ctx, func(ctx context.Context) error {
 		for _, it := range items {
 			if err := s.repo.UpdateValue(ctx, it.Key, it.Value); err != nil {
 				return err
@@ -151,7 +154,7 @@ func (s *ConfigService) BatchUpdate(ctx context.Context, items []ConfigItem) err
 	}); err != nil {
 		return err
 	}
-	return setting.RefreshAll(context.Background())
+	return s.Refresh(context.Background(), "")
 }
 
 type CreateConfigRequest struct {
@@ -194,7 +197,7 @@ func (s *ConfigService) Create(ctx context.Context, req *CreateConfigRequest) er
 	if err := s.repo.Create(ctx, c); err != nil {
 		return err
 	}
-	_ = setting.RefreshKey(context.Background(), req.Key)
+	_ = s.Refresh(context.Background(), req.Key)
 	return nil
 }
 
@@ -239,7 +242,7 @@ func (s *ConfigService) Update(ctx context.Context, id uint, req *UpdateConfigRe
 	if err := s.repo.Update(ctx, c, "Group", "Name", "Value", "Type", "Options", "IsPublic", "Remark", "Sort"); err != nil {
 		return err
 	}
-	_ = setting.RefreshKey(context.Background(), c.Key)
+	_ = s.Refresh(context.Background(), c.Key)
 	return nil
 }
 
@@ -271,14 +274,21 @@ func (s *ConfigService) Delete(ctx context.Context, id uint) error {
 	if err := s.repo.HardDelete(ctx, id); err != nil {
 		return err
 	}
-	_ = setting.RefreshKey(context.Background(), c.Key) // drops the cache field
+	_ = s.Refresh(context.Background(), c.Key) // drops the cache field
 	return nil
 }
 
 // Refresh re-syncs the cache: a single key when given, otherwise everything.
 func (s *ConfigService) Refresh(ctx context.Context, key string) error {
 	if key != "" {
-		return setting.RefreshKey(ctx, key)
+		cfg, err := s.repo.GetByKey(ctx, key)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return s.cache.Delete(key)
+		}
+		if err != nil {
+			return err
+		}
+		return s.cache.Set(key, cfg.Value)
 	}
-	return setting.RefreshAll(ctx)
+	return s.cache.RefreshAll(ctx, s.repo.DB(ctx))
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/hibiken/asynq"
+	"github.com/redis/go-redis/v9"
 )
 
 // HandlerFunc is the function signature for task handlers.
@@ -16,7 +17,7 @@ type Worker struct {
 	mux    *asynq.ServeMux
 }
 
-func NewWorker(redisAddr, password string, db int, concurrency int, queues map[string]int, errHandler func(taskType string, err error)) *Worker {
+func NewWorker(redisClient *redis.Client, concurrency int, queues map[string]int, errHandler func(taskType string, err error)) *Worker {
 	if concurrency <= 0 {
 		concurrency = 10
 	}
@@ -29,12 +30,8 @@ func NewWorker(redisAddr, password string, db int, concurrency int, queues map[s
 		}
 	}
 
-	srv := asynq.NewServer(
-		asynq.RedisClientOpt{
-			Addr:     redisAddr,
-			Password: password,
-			DB:       db,
-		},
+	srv := asynq.NewServerFromRedisClient(
+		redisClient,
 		asynq.Config{
 			Concurrency: concurrency,
 			Queues:      queues,

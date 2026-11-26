@@ -3,11 +3,45 @@ package jwt
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
-	adminapp "github.com/kar1hsu/backplane/services/admin/internal/app"
 )
+
+type Config struct {
+	Secret string `mapstructure:"secret"`
+	Expire int64  `mapstructure:"expire"`
+	Issuer string `mapstructure:"issuer"`
+}
+
+const (
+	defaultJWTSecret = "backplane-jwt-secret-key-change-in-production"
+	minJWTSecretLen  = 32
+)
+
+// ValidateSecret checks the HS256 secret before signing or accepting tokens.
+func (cfg Config) ValidateSecret() error {
+	secret := strings.TrimSpace(cfg.Secret)
+	if secret == "" {
+		return fmt.Errorf("jwt.secret is required; generate one with `openssl rand -hex 32` (or set JWT_SECRET)")
+	}
+	if secret == defaultJWTSecret {
+		return fmt.Errorf("jwt.secret must not be the default placeholder; generate one with `openssl rand -hex 32`")
+	}
+	if len(secret) < minJWTSecretLen {
+		return fmt.Errorf("jwt.secret must be at least %d bytes", minJWTSecretLen)
+	}
+	return nil
+}
+
+type Tokens struct {
+	cfg Config
+}
+
+func New(cfg Config) *Tokens {
+	return &Tokens{cfg: cfg}
+}
 
 // Claims identifies the session only. Roles are deliberately not embedded:
 // AdminAuth loads the user's enabled roles from the DB on every request, so a
@@ -20,8 +54,8 @@ type Claims struct {
 	jwt.RegisteredClaims
 }
 
-func GenerateToken(userID uint, username string, tokenVersion int) (string, error) {
-	cfg := adminapp.JWT
+func (tokens *Tokens) GenerateToken(userID uint, username string, tokenVersion int) (string, error) {
+	cfg := tokens.cfg
 	if err := cfg.ValidateSecret(); err != nil {
 		return "", err
 	}
@@ -40,8 +74,8 @@ func GenerateToken(userID uint, username string, tokenVersion int) (string, erro
 	return token.SignedString([]byte(cfg.Secret))
 }
 
-func ParseToken(tokenString string) (*Claims, error) {
-	if err := adminapp.JWT.ValidateSecret(); err != nil {
+func (tokens *Tokens) ParseToken(tokenString string) (*Claims, error) {
+	if err := tokens.cfg.ValidateSecret(); err != nil {
 		return nil, err
 	}
 	opts := []jwt.ParserOption{
@@ -52,7 +86,7 @@ func ParseToken(tokenString string) (*Claims, error) {
 		// verifies, which slips past the logout blacklist keyed by token text.
 		jwt.WithStrictDecoding(),
 	}
-	if issuer := adminapp.JWT.Issuer; issuer != "" {
+	if issuer := tokens.cfg.Issuer; issuer != "" {
 		opts = append(opts, jwt.WithIssuer(issuer))
 	}
 
@@ -60,7 +94,7 @@ func ParseToken(tokenString string) (*Claims, error) {
 		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
 			return nil, fmt.Errorf("unexpected signing method: %v", t.Header["alg"])
 		}
-		return []byte(adminapp.JWT.Secret), nil
+		return []byte(tokens.cfg.Secret), nil
 	}, opts...)
 	if err != nil {
 		return nil, err

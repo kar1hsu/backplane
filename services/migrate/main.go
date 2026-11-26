@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/kar1hsu/backplane/internal/app"
+	"github.com/kar1hsu/backplane/internal/cache"
+	"github.com/kar1hsu/backplane/internal/config"
+	"github.com/kar1hsu/backplane/internal/database"
+	"github.com/kar1hsu/backplane/internal/logging"
 	"github.com/kar1hsu/backplane/internal/setting"
 	"github.com/spf13/viper"
 )
@@ -21,13 +24,13 @@ func main() {
 }
 
 func run(cfgFile string) error {
-	v, err := app.ReadConfig(cfgFile, func(v *viper.Viper) {
+	v, err := config.Read(cfgFile, func(v *viper.Viper) {
 		v.SetDefault("seed.admin_password", "")
 	})
 	if err != nil {
 		return err
 	}
-	var cfg app.Config
+	var cfg config.Config
 	if err := v.Unmarshal(&cfg); err != nil {
 		return fmt.Errorf("decode migration config: %w", err)
 	}
@@ -35,20 +38,39 @@ func run(cfgFile string) error {
 	if adminPassword != "" && len(adminPassword) < 8 {
 		return fmt.Errorf("seed.admin_password must be at least 8 characters")
 	}
-	if err := app.Init(cfg); err != nil {
+	if err := cfg.Database.Validate(); err != nil {
 		return err
 	}
-	defer app.Close()
+	if err := config.SetTimezone(cfg.Timezone); err != nil {
+		return err
+	}
+	log, closeLog := logging.New(cfg.Log)
+	defer closeLog()
+	log.Infof("timezone set to %s", cfg.Timezone)
+	db, err := database.Open(cfg.Database, cfg.Timezone, cfg.Server.Mode, log)
+	if err != nil {
+		return fmt.Errorf("init database: %w", err)
+	}
+	defer func() { _ = database.Close(db) }()
+	log.Info("database connected")
+	ctx := context.Background()
+	redisClient, err := cache.Open(ctx, cfg.Redis)
+	if err != nil {
+		return fmt.Errorf("init redis: %w", err)
+	}
+	defer func() { _ = redisClient.Close() }()
+	log.Info("redis connected")
+	settingsCache := setting.NewCache(cache.NewRedisStore(redisClient, cfg.Redis.KeyPrefix))
 
-	if err := autoMigrate(); err != nil {
+	if err := autoMigrate(db); err != nil {
 		return fmt.Errorf("migrate database schema: %w", err)
 	}
-	if err := seedData(adminPassword); err != nil {
+	if err := seedData(db, log, os.Stdout, adminPassword); err != nil {
 		return fmt.Errorf("seed admin and RBAC data: %w", err)
 	}
-	if err := setting.Init(context.Background()); err != nil {
+	if err := seedSettings(ctx, db, settingsCache); err != nil {
 		return fmt.Errorf("init settings: %w", err)
 	}
-	app.Log.Info("migration completed")
+	log.Info("migration completed")
 	return nil
 }

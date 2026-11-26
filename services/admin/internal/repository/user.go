@@ -12,8 +12,8 @@ type UserRepo struct {
 	sharedrepo.BaseRepo[model.SysUser]
 }
 
-func NewUserRepo() *UserRepo {
-	return &UserRepo{}
+func NewUserRepo(db *gorm.DB) *UserRepo {
+	return &UserRepo{BaseRepo: sharedrepo.NewBase[model.SysUser](db)}
 }
 
 // GetByID overrides the generic version to preload Roles.
@@ -23,7 +23,7 @@ func (d *UserRepo) GetByID(ctx context.Context, id uint) (*model.SysUser, error)
 
 func (d *UserRepo) GetByUsername(ctx context.Context, username string) (*model.SysUser, error) {
 	var user model.SysUser
-	if err := sharedrepo.DB(ctx).Preload("Roles").Where("username = ?", username).First(&user).Error; err != nil {
+	if err := d.DB(ctx).Preload("Roles").Where("username = ?", username).First(&user).Error; err != nil {
 		return nil, err
 	}
 	return &user, nil
@@ -42,11 +42,11 @@ type AuthState struct {
 // instead of trusting whatever was true when the token was issued.
 func (d *UserRepo) GetAuthState(ctx context.Context, id uint) (*AuthState, error) {
 	var user model.SysUser
-	if err := sharedrepo.DB(ctx).Select("id", "status", "token_version").First(&user, id).Error; err != nil {
+	if err := d.DB(ctx).Select("id", "status", "token_version").First(&user, id).Error; err != nil {
 		return nil, err
 	}
 	var codes []string
-	if err := sharedrepo.DB(ctx).Model(&model.SysRole{}).
+	if err := d.DB(ctx).Model(&model.SysRole{}).
 		Joins("JOIN sys_user_role ON sys_user_role.sys_role_id = sys_role.id").
 		Where("sys_user_role.sys_user_id = ? AND sys_role.status = ?", id, 1).
 		Pluck("sys_role.code", &codes).Error; err != nil {
@@ -62,19 +62,19 @@ func (d *UserRepo) UpdateColumns(ctx context.Context, id uint, values map[string
 	if len(values) == 0 {
 		return nil
 	}
-	return sharedrepo.DB(ctx).Model(&model.SysUser{}).Where("id = ?", id).Updates(values).Error
+	return d.DB(ctx).Model(&model.SysUser{}).Where("id = ?", id).Updates(values).Error
 }
 
 // Delete soft-deletes the user, clears its role associations (sys_user_role),
 // and mangles the username so the unique index is freed — letting the same
 // username be reused later. The soft-deleted row is kept for audit.
 func (d *UserRepo) Delete(ctx context.Context, id uint) error {
-	return sharedrepo.Transaction(ctx, func(ctx context.Context) error {
-		if err := sharedrepo.DB(ctx).Model(&model.SysUser{}).Where("id = ?", id).
+	return d.Transaction(ctx, func(ctx context.Context) error {
+		if err := d.DB(ctx).Model(&model.SysUser{}).Where("id = ?", id).
 			Update("username", gorm.Expr("CONCAT('del#', id, '#', SUBSTR(username, 1, 40))")).Error; err != nil {
 			return err
 		}
-		return sharedrepo.DB(ctx).Select("Roles").Delete(&model.SysUser{ID: id}).Error
+		return d.DB(ctx).Select("Roles").Delete(&model.SysUser{ID: id}).Error
 	})
 }
 
@@ -84,5 +84,5 @@ func (d *UserRepo) SetRoles(ctx context.Context, userID uint, roleIDs []uint) er
 	for _, id := range roleIDs {
 		roles = append(roles, model.SysRole{ID: id})
 	}
-	return sharedrepo.DB(ctx).Model(user).Association("Roles").Replace(roles)
+	return d.DB(ctx).Model(user).Association("Roles").Replace(roles)
 }

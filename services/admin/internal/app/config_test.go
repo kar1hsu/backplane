@@ -8,6 +8,9 @@ import (
 	"testing"
 )
 
+const minJWTSecretLen = 32
+const defaultJWTSecret = "backplane-jwt-secret-key-change-in-production"
+
 func TestValidateConfigJWTSecret(t *testing.T) {
 	strongSecret := strings.Repeat("s", minJWTSecretLen)
 	t.Setenv("JWT_SECRET", "")

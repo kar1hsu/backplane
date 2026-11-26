@@ -1,10 +1,11 @@
-package app
+package database
 
 import (
 	"context"
 	"errors"
 	"time"
 
+	"go.uber.org/zap"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
 )
@@ -14,6 +15,7 @@ import (
 // level-controlled — instead of going to the standard library log with ANSI
 // color codes (which become garbage when written to a file).
 type zapGormLogger struct {
+	log           *zap.SugaredLogger
 	level         gormlogger.LogLevel
 	slowThreshold time.Duration
 	// parameterized logs SQL with ? placeholders instead of the bound values,
@@ -21,8 +23,8 @@ type zapGormLogger struct {
 	parameterized bool
 }
 
-func newGormLogger(level gormlogger.LogLevel, parameterized bool) gormlogger.Interface {
-	return &zapGormLogger{level: level, slowThreshold: 200 * time.Millisecond, parameterized: parameterized}
+func newGormLogger(log *zap.SugaredLogger, level gormlogger.LogLevel, parameterized bool) gormlogger.Interface {
+	return &zapGormLogger{log: log, level: level, slowThreshold: 200 * time.Millisecond, parameterized: parameterized}
 }
 
 // ParamsFilter implements gorm's logger.ParamsFilter: GORM calls it before
@@ -42,19 +44,19 @@ func (l *zapGormLogger) LogMode(level gormlogger.LogLevel) gormlogger.Interface 
 
 func (l *zapGormLogger) Info(_ context.Context, msg string, args ...interface{}) {
 	if l.level >= gormlogger.Info {
-		Log.Infof(msg, args...)
+		l.log.Infof(msg, args...)
 	}
 }
 
 func (l *zapGormLogger) Warn(_ context.Context, msg string, args ...interface{}) {
 	if l.level >= gormlogger.Warn {
-		Log.Warnf(msg, args...)
+		l.log.Warnf(msg, args...)
 	}
 }
 
 func (l *zapGormLogger) Error(_ context.Context, msg string, args ...interface{}) {
 	if l.level >= gormlogger.Error {
-		Log.Errorf(msg, args...)
+		l.log.Errorf(msg, args...)
 	}
 }
 
@@ -66,10 +68,10 @@ func (l *zapGormLogger) Trace(_ context.Context, begin time.Time, fc func() (str
 	sql, rows := fc()
 	switch {
 	case err != nil && l.level >= gormlogger.Error && !errors.Is(err, gorm.ErrRecordNotFound):
-		Log.Errorw("gorm sql error", "elapsed", elapsed.String(), "rows", rows, "sql", sql, "err", err)
+		l.log.Errorw("gorm sql error", "elapsed", elapsed.String(), "rows", rows, "sql", sql, "err", err)
 	case l.slowThreshold > 0 && elapsed > l.slowThreshold && l.level >= gormlogger.Warn:
-		Log.Warnw("gorm slow sql", "elapsed", elapsed.String(), "rows", rows, "sql", sql)
+		l.log.Warnw("gorm slow sql", "elapsed", elapsed.String(), "rows", rows, "sql", sql)
 	case l.level >= gormlogger.Info:
-		Log.Infow("gorm sql", "elapsed", elapsed.String(), "rows", rows, "sql", sql)
+		l.log.Infow("gorm sql", "elapsed", elapsed.String(), "rows", rows, "sql", sql)
 	}
 }

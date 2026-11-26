@@ -1,25 +1,6 @@
 package setting
 
-import (
-	"context"
-
-	"github.com/kar1hsu/backplane/internal/model"
-	"github.com/kar1hsu/backplane/internal/repository"
-)
-
-// definition is a known config: its default value, type and metadata. The
-// registry is the single source for seeding the DB and for the fallback default
-// when both cache and DB miss.
-type definition struct {
-	Group    string
-	Key      string
-	Name     string
-	Type     string // string | int | bool | float | text | json | select
-	Value    string
-	Options  string
-	Remark   string
-	IsPublic bool
-}
+import "github.com/kar1hsu/backplane/internal/model"
 
 const (
 	ResourceDomainKey    = "site.resource_domain"
@@ -29,7 +10,7 @@ const (
 )
 
 // The migration command seeds missing registry entries. Admins can edit them in the UI.
-var registry = []definition{
+var registry = []model.SysConfig{
 	{Group: "站点", Key: "site.name", Name: "站点名称", Type: "string", Value: "Backplane Admin", IsPublic: true, Remark: "登录页 / 浏览器标题"},
 	{Group: "站点", Key: "site.logo", Name: "站点 Logo", Type: "string", Value: "", IsPublic: true, Remark: "Logo 图片 URL"},
 	{Group: "站点", Key: ResourceDomainKey, Name: "资源域名", Type: "string", Value: "", IsPublic: true, Remark: "静态资源域名，如 https://cdn.example.com；留空使用当前域名"},
@@ -57,34 +38,14 @@ func defaultValue(key string) string {
 	return ""
 }
 
-// seedDefaults inserts any registry entry not already present (matched by key),
-// so existing deployments pick up newly added configs without overwriting values
-// an admin has changed.
-func seedDefaults(ctx context.Context) error {
-	for _, d := range registry {
-		exists, err := repo.Exists(ctx, &repository.QueryOptions{
-			Where: map[string]interface{}{"key": d.Key},
-		})
-		if err != nil {
-			return err
-		}
-		if exists {
-			continue
-		}
-		if err := repo.Create(ctx, &model.SysConfig{
-			Group:    d.Group,
-			Key:      d.Key,
-			Name:     d.Name,
-			Type:     d.Type,
-			Value:    d.Value,
-			Options:  d.Options,
-			Remark:   d.Remark,
-			IsPublic: d.IsPublic,
-			Editable: true,
-			Builtin:  true,
-		}); err != nil {
-			return err
-		}
+// Defaults returns independent seed rows for the migration command. Assigning
+// IDs during an insert must not mutate the application's fallback registry.
+func Defaults() []model.SysConfig {
+	rows := make([]model.SysConfig, len(registry))
+	copy(rows, registry)
+	for i := range rows {
+		rows[i].Editable = true
+		rows[i].Builtin = true
 	}
-	return nil
+	return rows
 }

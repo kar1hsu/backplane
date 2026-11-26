@@ -3,6 +3,8 @@ package handler
 import (
 	"strconv"
 
+	"go.uber.org/zap"
+
 	"github.com/gin-gonic/gin"
 	"github.com/kar1hsu/backplane/services/admin/internal/errcode"
 	"github.com/kar1hsu/backplane/services/admin/internal/response"
@@ -11,10 +13,11 @@ import (
 
 type RoleHandler struct {
 	svc *service.RoleService
+	log *zap.SugaredLogger
 }
 
-func NewRoleHandler() *RoleHandler {
-	return &RoleHandler{svc: service.NewRoleService()}
+func NewRoleHandler(svc *service.RoleService, log *zap.SugaredLogger) *RoleHandler {
+	return &RoleHandler{svc: svc, log: log}
 }
 
 func (h *RoleHandler) Create(c *gin.Context) {
@@ -38,7 +41,7 @@ func (h *RoleHandler) GetByID(c *gin.Context) {
 	}
 	role, err := h.svc.GetByID(c.Request.Context(), uint(id))
 	if err != nil {
-		failLookup(c, err, errcode.ErrRoleNotFound, "角色不存在")
+		failLookup(h.log, c, err, errcode.ErrRoleNotFound, "角色不存在")
 		return
 	}
 	response.OK(c, role)

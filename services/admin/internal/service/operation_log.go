@@ -12,8 +12,8 @@ type OperationLogService struct {
 	repo *sharedrepo.OperationLogRepo
 }
 
-func NewOperationLogService() *OperationLogService {
-	return &OperationLogService{repo: sharedrepo.NewOperationLogRepo()}
+func NewOperationLogService(repo *sharedrepo.OperationLogRepo) *OperationLogService {
+	return &OperationLogService{repo: repo}
 }
 
 type ListOperationLogRequest struct {

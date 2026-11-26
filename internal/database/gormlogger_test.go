@@ -1,4 +1,4 @@
-package app
+package database
 
 import (
 	"strings"
@@ -27,12 +27,10 @@ func TestGormLoggerParameterizedHidesBoundValues(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			core, logs := observer.New(zapcore.InfoLevel)
-			previous := Log
-			Log = zap.New(core).Sugar()
-			t.Cleanup(func() { Log = previous })
+			log := zap.New(core).Sugar()
 
 			db, err := gorm.Open(sqlite.Open("file::memory:"), &gorm.Config{
-				Logger: newGormLogger(gormlogger.Info, tt.parameterized),
+				Logger: newGormLogger(log, gormlogger.Info, tt.parameterized),
 			})
 			if err != nil {
 				t.Fatalf("open SQLite: %v", err)

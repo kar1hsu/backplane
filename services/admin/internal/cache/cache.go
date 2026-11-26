@@ -9,14 +9,22 @@ import (
 	"github.com/kar1hsu/backplane/internal/cache"
 )
 
-// ── Token Blacklist ──
-
-func BlacklistToken(token string, expiration time.Duration) error {
-	return cache.GetStore().Set("token:blacklist:"+token, "1", expiration)
+type Cache struct {
+	store cache.Store
 }
 
-func IsTokenBlacklisted(token string) bool {
-	val, err := cache.GetStore().Get("token:blacklist:" + token)
+func New(store cache.Store) *Cache {
+	return &Cache{store: store}
+}
+
+// ── Token Blacklist ──
+
+func (c *Cache) BlacklistToken(token string, expiration time.Duration) error {
+	return c.store.Set("token:blacklist:"+token, "1", expiration)
+}
+
+func (c *Cache) IsTokenBlacklisted(token string) bool {
+	val, err := c.store.Get("token:blacklist:" + token)
 	return err == nil && val == "1"
 }
 
@@ -28,16 +36,16 @@ func permKey(userID uint) string {
 	return fmt.Sprintf("perm:user:%d", userID)
 }
 
-func SetUserPermissions(userID uint, perms []string) error {
+func (c *Cache) SetUserPermissions(userID uint, perms []string) error {
 	data, err := json.Marshal(perms)
 	if err != nil {
 		return err
 	}
-	return cache.GetStore().Set(permKey(userID), string(data), permCacheTTL)
+	return c.store.Set(permKey(userID), string(data), permCacheTTL)
 }
 
-func GetUserPermissions(userID uint) ([]string, bool) {
-	val, err := cache.GetStore().Get(permKey(userID))
+func (c *Cache) GetUserPermissions(userID uint) ([]string, bool) {
+	val, err := c.store.Get(permKey(userID))
 	if err != nil {
 		return nil, false
 	}
@@ -48,12 +56,12 @@ func GetUserPermissions(userID uint) ([]string, bool) {
 	return perms, true
 }
 
-func ClearUserPermissions(userID uint) {
-	_ = cache.GetStore().Del(permKey(userID))
+func (c *Cache) ClearUserPermissions(userID uint) {
+	_ = c.store.Del(permKey(userID))
 }
 
-func ClearAllPermissionCache() {
-	store := cache.GetStore()
+func (c *Cache) ClearAllPermissionCache() {
+	store := c.store
 	keys, err := store.Scan("perm:user:*")
 	if err != nil {
 		return
@@ -74,9 +82,9 @@ func loginKey(username, ip string) string {
 
 // IncrLoginFail atomically counts one login attempt and returns the running
 // total. The window slides: every attempt pushes the expiry out again.
-func IncrLoginFail(username, ip string, window time.Duration) (int64, error) {
+func (c *Cache) IncrLoginFail(username, ip string, window time.Duration) (int64, error) {
 	k := loginKey(username, ip)
-	store := cache.GetStore()
+	store := c.store
 	count, err := store.Incr(k)
 	if err != nil {
 		return 0, err
@@ -90,15 +98,15 @@ func IncrLoginFail(username, ip string, window time.Duration) (int64, error) {
 
 // DecrLoginFail gives back an attempt counted by IncrLoginFail, for logins that
 // failed on a server-side error rather than bad credentials.
-func DecrLoginFail(username, ip string) {
-	_, _ = cache.GetStore().Decr(loginKey(username, ip))
+func (c *Cache) DecrLoginFail(username, ip string) {
+	_, _ = c.store.Decr(loginKey(username, ip))
 }
 
-func ClearLoginFail(username, ip string) {
-	_ = cache.GetStore().Del(loginKey(username, ip))
+func (c *Cache) ClearLoginFail(username, ip string) {
+	_ = c.store.Del(loginKey(username, ip))
 }
 
-func GetLoginLockTTL(username, ip string) time.Duration {
-	ttl, _ := cache.GetStore().TTL(loginKey(username, ip))
+func (c *Cache) GetLoginLockTTL(username, ip string) time.Duration {
+	ttl, _ := c.store.TTL(loginKey(username, ip))
 	return ttl
 }

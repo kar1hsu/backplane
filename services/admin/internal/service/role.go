@@ -3,22 +3,21 @@ package service
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/kar1hsu/backplane/internal/model"
 	sharedrepo "github.com/kar1hsu/backplane/internal/repository"
-	adminapp "github.com/kar1hsu/backplane/services/admin/internal/app"
-	"github.com/kar1hsu/backplane/services/admin/internal/cache"
 	"github.com/kar1hsu/backplane/services/admin/internal/repository"
 	"gorm.io/gorm"
 )
 
 type RoleService struct {
 	roleRepo *repository.RoleRepo
+	menuRepo *repository.MenuRepo
+	policies *PolicyService
 }
 
-func NewRoleService() *RoleService {
-	return &RoleService{roleRepo: repository.NewRoleRepo()}
+func NewRoleService(roleRepo *repository.RoleRepo, menuRepo *repository.MenuRepo, policies *PolicyService) *RoleService {
+	return &RoleService{roleRepo: roleRepo, menuRepo: menuRepo, policies: policies}
 }
 
 type CreateRoleRequest struct {
@@ -75,7 +74,7 @@ func (s *RoleService) Create(ctx context.Context, req *CreateRoleRequest) error 
 		Status: status,
 		Remark: req.Remark,
 	}
-	return sharedrepo.Transaction(ctx, func(ctx context.Context) error {
+	return s.roleRepo.Transaction(ctx, func(ctx context.Context) error {
 		if err := s.roleRepo.Create(ctx, role); err != nil {
 			if errors.Is(err, gorm.ErrDuplicatedKey) {
 				return errors.New("角色编码已存在")
@@ -128,7 +127,7 @@ func (s *RoleService) Update(ctx context.Context, op Operator, id uint, req *Upd
 	}
 	if statusChanged {
 		// Menus and button permissions are computed from enabled roles only.
-		cache.ClearAllPermissionCache()
+		s.policies.cache.ClearAllPermissionCache()
 	}
 	return nil
 }
@@ -148,10 +147,10 @@ func (s *RoleService) Delete(ctx context.Context, op Operator, id uint) error {
 	if err := s.roleRepo.Delete(ctx, id); err != nil {
 		return err
 	}
-	if _, err := adminapp.Enforcer.RemoveFilteredPolicy(0, role.Code); err != nil {
-		return reloadPolicyError("清除角色权限策略失败", err)
+	if _, err := s.policies.enforcer.RemoveFilteredPolicy(0, role.Code); err != nil {
+		return s.policies.reloadPolicyError("清除角色权限策略失败", err)
 	}
-	cache.ClearAllPermissionCache()
+	s.policies.cache.ClearAllPermissionCache()
 	return nil
 }
 
@@ -196,7 +195,7 @@ func (s *RoleService) SetMenus(ctx context.Context, op Operator, roleID uint, me
 	}
 
 	menuIDs = uniqueIDs(menuIDs)
-	if n, err := repository.NewMenuRepo().CountIDs(ctx, menuIDs); err != nil {
+	if n, err := s.menuRepo.CountIDs(ctx, menuIDs); err != nil {
 		return err
 	} else if n != int64(len(menuIDs)) {
 		return errors.New("菜单不存在")
@@ -205,7 +204,7 @@ func (s *RoleService) SetMenus(ctx context.Context, op Operator, roleID uint, me
 	if err := s.roleRepo.SetMenus(ctx, roleID, menuIDs); err != nil {
 		return err
 	}
-	return rebuildRolePolicies(ctx, []model.SysRole{*role})
+	return s.policies.rebuildRolePolicies(ctx, []model.SysRole{*role})
 }
 
 // SetAPIs grants raw API rules, bypassing menus, so it is super-admin only.
@@ -218,19 +217,19 @@ func (s *RoleService) SetAPIs(ctx context.Context, op Operator, roleID uint, api
 		return notFoundOr(err, "角色不存在")
 	}
 
-	if _, err := adminapp.Enforcer.RemoveFilteredPolicy(0, role.Code); err != nil {
-		return reloadPolicyError("清除旧权限策略失败", err)
+	if _, err := s.policies.enforcer.RemoveFilteredPolicy(0, role.Code); err != nil {
+		return s.policies.reloadPolicyError("清除旧权限策略失败", err)
 	}
 	var policies rolePolicies
 	for _, api := range apis {
 		policies.add(role.Code, api.Path, api.Method)
 	}
 	if len(policies.rules) > 0 {
-		if _, err := adminapp.Enforcer.AddPolicies(policies.rules); err != nil {
-			return reloadPolicyError("写入权限策略失败", err)
+		if _, err := s.policies.enforcer.AddPolicies(policies.rules); err != nil {
+			return s.policies.reloadPolicyError("写入权限策略失败", err)
 		}
 	}
-	cache.ClearAllPermissionCache()
+	s.policies.cache.ClearAllPermissionCache()
 	return nil
 }
 
@@ -271,20 +270,13 @@ func checkRoleWritable(op Operator, role *model.SysRole) error {
 	return nil
 }
 
-func reloadPolicyError(operation string, cause error) error {
-	if err := adminapp.Enforcer.LoadPolicy(); err != nil {
-		return fmt.Errorf("%s: %w; 回滚内存策略失败: %v", operation, cause, err)
-	}
-	return fmt.Errorf("%s: %w", operation, cause)
-}
-
 func (s *RoleService) GetAPIs(ctx context.Context, roleID uint) ([]RoleAPIItem, error) {
 	role, err := s.roleRepo.GetByID(ctx, roleID)
 	if err != nil {
 		return nil, notFoundOr(err, "角色不存在")
 	}
 
-	policies := adminapp.Enforcer.GetFilteredPolicy(0, role.Code)
+	policies := s.policies.enforcer.GetFilteredPolicy(0, role.Code)
 	items := make([]RoleAPIItem, 0, len(policies))
 	for _, p := range policies {
 		if len(p) >= 3 {

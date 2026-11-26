@@ -10,87 +10,90 @@ import (
 // a small JSON payload, including the unauthenticated login.
 const maxRequestBodyBytes int64 = 2 << 20
 
-type module struct{}
+type Routes struct {
+	Auth          *handler.AuthHandler
+	Users         *handler.UserHandler
+	Roles         *handler.RoleHandler
+	Menus         *handler.MenuHandler
+	APIs          *handler.APIHandler
+	OperationLogs *handler.OperationLogHandler
+	Configs       *handler.ConfigHandler
+	Authenticate  gin.HandlerFunc
+	Audit         gin.HandlerFunc
+	Authorize     gin.HandlerFunc
+}
 
-func (module) Name() string {
+func (Routes) Name() string {
 	return "admin"
 }
 
-func (module) RegisterRoutes(rg *gin.RouterGroup) {
-	authHandler := handler.NewAuthHandler()
-	userHandler := handler.NewUserHandler()
-	roleHandler := handler.NewRoleHandler()
-	menuHandler := handler.NewMenuHandler()
-	apiHandler := handler.NewAPIHandler()
-	operationLogHandler := handler.NewOperationLogHandler()
-	configHandler := handler.NewConfigHandler()
-
+func (routes Routes) RegisterRoutes(rg *gin.RouterGroup) {
 	// Registered first so it applies to every route below.
 	rg.Use(middleware.BodyLimit(maxRequestBodyBytes))
 
 	// Public routes (no auth required)
-	rg.POST("/login", authHandler.Login)
+	rg.POST("/login", routes.Auth.Login)
 
 	// Authenticated routes (JWT only, no RBAC)
 	// For: user profile, option/dropdown data queries
-	authenticated := rg.Group("", middleware.AdminAuth())
+	authenticated := rg.Group("", routes.Authenticate)
 	{
-		authenticated.POST("/logout", authHandler.Logout)
-		authenticated.GET("/profile", authHandler.GetProfile)
-		authenticated.GET("/permissions", authHandler.GetPermissions)
-		authenticated.GET("/menus/user", menuHandler.GetUserMenuTree)
-		authenticated.GET("/roles/all", roleHandler.ListAll)
-		authenticated.GET("/menus/tree", menuHandler.GetTree)
-		authenticated.GET("/apis/all", apiHandler.ListAll)
+		authenticated.POST("/logout", routes.Auth.Logout)
+		authenticated.GET("/profile", routes.Auth.GetProfile)
+		authenticated.GET("/permissions", routes.Auth.GetPermissions)
+		authenticated.GET("/menus/user", routes.Menus.GetUserMenuTree)
+		authenticated.GET("/roles/all", routes.Roles.ListAll)
+		authenticated.GET("/menus/tree", routes.Menus.GetTree)
+		authenticated.GET("/apis/all", routes.APIs.ListAll)
 	}
 
 	// Protected routes (JWT + Casbin RBAC)
 	// For: CRUD management operations
 	// OperationLog sits between auth and RBAC so denied (403) attempts are still audited.
-	auth := rg.Group("", middleware.AdminAuth(), middleware.OperationLog(), middleware.CasbinRBAC())
+	auth := rg.Group("", routes.Authenticate, routes.Audit, routes.Authorize)
 	{
 		// Users
-		auth.GET("/users", userHandler.List)
-		auth.POST("/users", userHandler.Create)
-		auth.GET("/users/:id", userHandler.GetByID)
-		auth.PUT("/users/:id", userHandler.Update)
-		auth.DELETE("/users/:id", userHandler.Delete)
+		auth.GET("/users", routes.Users.List)
+		auth.POST("/users", routes.Users.Create)
+		auth.GET("/users/:id", routes.Users.GetByID)
+		auth.PUT("/users/:id", routes.Users.Update)
+		auth.DELETE("/users/:id", routes.Users.Delete)
 
 		// Roles
-		auth.GET("/roles", roleHandler.List)
-		auth.POST("/roles", roleHandler.Create)
-		auth.GET("/roles/:id", roleHandler.GetByID)
-		auth.PUT("/roles/:id", roleHandler.Update)
-		auth.DELETE("/roles/:id", roleHandler.Delete)
-		auth.PUT("/roles/:id/menus", roleHandler.SetMenus)
-		auth.PUT("/roles/:id/apis", roleHandler.SetAPIs)
-		auth.GET("/roles/:id/apis", roleHandler.GetAPIs)
+		auth.GET("/roles", routes.Roles.List)
+		auth.POST("/roles", routes.Roles.Create)
+		auth.GET("/roles/:id", routes.Roles.GetByID)
+		auth.PUT("/roles/:id", routes.Roles.Update)
+		auth.DELETE("/roles/:id", routes.Roles.Delete)
+		auth.PUT("/roles/:id/menus", routes.Roles.SetMenus)
+		auth.PUT("/roles/:id/apis", routes.Roles.SetAPIs)
+		auth.GET("/roles/:id/apis", routes.Roles.GetAPIs)
 
 		// Menus
-		auth.POST("/menus", menuHandler.Create)
-		auth.GET("/menus/:id", menuHandler.GetByID)
-		auth.PUT("/menus/:id", menuHandler.Update)
-		auth.DELETE("/menus/:id", menuHandler.Delete)
+		auth.POST("/menus", routes.Menus.Create)
+		auth.GET("/menus/:id", routes.Menus.GetByID)
+		auth.PUT("/menus/:id", routes.Menus.Update)
+		auth.DELETE("/menus/:id", routes.Menus.Delete)
 
 		// APIs
-		auth.GET("/apis", apiHandler.List)
-		auth.POST("/apis", apiHandler.Create)
-		auth.GET("/apis/:id", apiHandler.GetByID)
-		auth.PUT("/apis/:id", apiHandler.Update)
-		auth.DELETE("/apis/:id", apiHandler.Delete)
+		auth.GET("/apis", routes.APIs.List)
+		auth.POST("/apis", routes.APIs.Create)
+		auth.GET("/apis/:id", routes.APIs.GetByID)
+		auth.PUT("/apis/:id", routes.APIs.Update)
+		auth.DELETE("/apis/:id", routes.APIs.Delete)
 
 		// Operation logs (audit)
-		auth.GET("/operation-logs", operationLogHandler.List)
-		auth.GET("/operation-logs/:id", operationLogHandler.GetByID)
-		auth.DELETE("/operation-logs/:id", operationLogHandler.Delete)
-		auth.DELETE("/operation-logs", operationLogHandler.Clear)
+		auth.GET("/operation-logs", routes.OperationLogs.List)
+		auth.GET("/operation-logs/:id", routes.OperationLogs.GetByID)
+		auth.DELETE("/operation-logs/:id", routes.OperationLogs.Delete)
+		auth.DELETE("/operation-logs", routes.OperationLogs.Clear)
 
 		// System configs
-		auth.GET("/configs", configHandler.List)
-		auth.POST("/configs", configHandler.Create)
-		auth.PUT("/configs", configHandler.BatchUpdate)
-		auth.PUT("/configs/:id", configHandler.Update)
-		auth.DELETE("/configs/:id", configHandler.Delete)
-		auth.POST("/configs/refresh", configHandler.Refresh)
+		auth.GET("/configs", routes.Configs.List)
+		auth.POST("/configs", routes.Configs.Create)
+		auth.PUT("/configs", routes.Configs.BatchUpdate)
+		auth.PUT("/configs/:id", routes.Configs.Update)
+		auth.DELETE("/configs/:id", routes.Configs.Delete)
+		auth.POST("/configs/refresh", routes.Configs.Refresh)
 	}
 }

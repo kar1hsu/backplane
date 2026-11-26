@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/kar1hsu/backplane/internal/app"
+	"github.com/kar1hsu/backplane/internal/config"
 	"go.uber.org/zap"
 )
 
@@ -31,8 +31,11 @@ func TestNewRouterClientIPTrustedProxies(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			setRouterTestConfig(t, tt.proxies)
-			router := NewRouter(clientIPModule("probe"))
+			cfg := config.ServerConfig{Mode: gin.TestMode, TrustedProxies: tt.proxies}
+			router, err := NewRouter(cfg, zap.NewNop().Sugar(), clientIPModule("probe"))
+			if err != nil {
+				t.Fatal(err)
+			}
 
 			request := httptest.NewRequest(http.MethodGet, "/probe/ip", nil)
 			request.RemoteAddr = "203.0.113.7:51234"
@@ -46,17 +49,4 @@ func TestNewRouterClientIPTrustedProxies(t *testing.T) {
 			}
 		})
 	}
-}
-
-func setRouterTestConfig(t *testing.T, proxies []string) {
-	t.Helper()
-
-	previousCfg, previousLog := app.Cfg, app.Log
-	t.Cleanup(func() {
-		app.Cfg = previousCfg
-		app.Log = previousLog
-	})
-	app.Cfg.Server.Mode = gin.TestMode
-	app.Cfg.Server.TrustedProxies = proxies
-	app.Log = zap.NewNop().Sugar()
 }

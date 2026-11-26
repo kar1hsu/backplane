@@ -1,25 +1,22 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
-	"os"
 
 	gormadapter "github.com/casbin/gorm-adapter/v3"
-	"github.com/kar1hsu/backplane/internal/app"
 	"github.com/kar1hsu/backplane/internal/model"
 	"github.com/kar1hsu/backplane/internal/password"
+	"github.com/kar1hsu/backplane/internal/setting"
+	"go.uber.org/zap"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
-// seedPasswordOutput receives the one-time banner with a generated admin
-// password. It is stdout rather than the app log so the password does not end
-// up in rotated log files. Tests swap it out.
-var seedPasswordOutput io.Writer = os.Stdout
-
 // autoMigrate creates or updates the schema for every model.
-func autoMigrate() error {
-	if err := app.DB.AutoMigrate(
+func autoMigrate(db *gorm.DB) error {
+	if err := db.AutoMigrate(
 		&model.SysUser{},
 		&model.SysRole{},
 		&model.SysMenu{},
@@ -30,7 +27,7 @@ func autoMigrate() error {
 		return err
 	}
 	// Use the adapter's migration to retain the policy table and unique index.
-	if _, err := gormadapter.NewAdapterByDB(app.DB); err != nil {
+	if _, err := gormadapter.NewAdapterByDB(db); err != nil {
 		return fmt.Errorf("migrate casbin rules: %w", err)
 	}
 	return nil
@@ -42,18 +39,18 @@ func autoMigrate() error {
 //
 // It is a one-shot, fresh-install seed: if the admin role already exists it
 // returns immediately, so it's safe to retry the migration. The runtime
-// config VALUES (site.name, …) are seeded separately by setting.Init from the
+// config values (site.name, …) are seeded separately by seedSettings from the
 // defaults registry, which also provides their fallback values.
-func seedData(adminPassword string) error {
+func seedData(db *gorm.DB, log *zap.SugaredLogger, passwordOutput io.Writer, adminPassword string) error {
 	var count int64
-	if err := app.DB.Model(&model.SysRole{}).Where("code = ?", model.SuperAdminRoleCode).Count(&count).Error; err != nil {
+	if err := db.Model(&model.SysRole{}).Where("code = ?", model.SuperAdminRoleCode).Count(&count).Error; err != nil {
 		return fmt.Errorf("check existing admin role: %w", err)
 	}
 	if count > 0 {
 		return nil
 	}
 
-	app.Log.Info("seeding initial data...")
+	log.Info("seeding initial data...")
 
 	generated := adminPassword == ""
 	if generated {
@@ -63,7 +60,7 @@ func seedData(adminPassword string) error {
 		}
 	}
 
-	if err := app.DB.Transaction(func(tx *gorm.DB) error {
+	if err := db.Transaction(func(tx *gorm.DB) error {
 		apis := defaultAPIs()
 		for i := range apis {
 			if err := tx.Create(&apis[i]).Error; err != nil {
@@ -114,17 +111,30 @@ func seedData(adminPassword string) error {
 	}
 
 	if generated {
-		_, _ = fmt.Fprintf(seedPasswordOutput,
+		_, _ = fmt.Fprintf(passwordOutput,
 			"\n========================================\n"+
 				"已创建超级管理员 admin，初始密码：%s\n"+
 				"仅显示这一次，请登录后立即修改。\n"+
 				"========================================\n\n", adminPassword)
-		app.Log.Warn("已创建超级管理员 admin，随机初始密码已打印到标准输出，请登录后立即修改")
+		log.Warn("已创建超级管理员 admin，随机初始密码已打印到标准输出，请登录后立即修改")
 	} else {
-		app.Log.Warn("已创建超级管理员 admin（密码来自 seed.admin_password），请登录后立即修改")
+		log.Warn("已创建超级管理员 admin（密码来自 seed.admin_password），请登录后立即修改")
 	}
-	app.Log.Info("seed data completed")
+	log.Info("seed data completed")
 	return nil
+}
+
+// seedSettings fills missing keys without changing existing settings, including
+// historical soft-deleted rows that still occupy their unique keys.
+func seedSettings(ctx context.Context, db *gorm.DB, settingsCache *setting.Cache) error {
+	defaults := setting.Defaults()
+	if len(defaults) > 0 {
+		conflict := clause.OnConflict{Columns: []clause.Column{{Name: "key"}}, DoNothing: true}
+		if err := db.WithContext(ctx).Clauses(conflict).Create(&defaults).Error; err != nil {
+			return err
+		}
+	}
+	return settingsCache.RefreshAll(ctx, db)
 }
 
 // syncSerialSequences moves PostgreSQL id sequences past the seeded rows. The

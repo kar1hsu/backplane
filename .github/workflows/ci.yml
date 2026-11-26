@@ -30,8 +30,14 @@ jobs:
           go-version-file: go.mod
           cache-dependency-path: go.sum
 
-      - name: Build standalone API without frontend assets
-        run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/backplane-api" ./services/api
+      - name: Build and test API with its own sources
+        run: |
+          src="$RUNNER_TEMP/backplane-api-src"
+          mkdir -p "$src"
+          git archive HEAD go.mod go.sum internal services/api | tar -x -C "$src"
+          cd "$src"
+          CGO_ENABLED=0 go build -o "$RUNNER_TEMP/backplane-api" ./services/api
+          go test ./services/api/...
 
       - name: Validate Compose configuration
         env:
@@ -118,8 +124,13 @@ jobs:
       - name: Build
         run: npm run build
 
-      - name: Build Admin with embedded frontend
+      - name: Build and test Admin with its own sources and bundled frontend
         working-directory: .
         run: |
+          src="$RUNNER_TEMP/backplane-admin-src"
+          mkdir -p "$src"
+          git archive HEAD go.mod go.sum internal services/admin | tar -x -C "$src"
+          cp -R services/admin/web/dist "$src/services/admin/web/dist"
+          cd "$src"
           CGO_ENABLED=0 go build -o "$RUNNER_TEMP/backplane-admin" ./services/admin
-          go test ./services/admin/web
+          go test ./services/admin/...

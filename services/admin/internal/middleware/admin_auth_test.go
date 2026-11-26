@@ -9,11 +9,11 @@ import (
 	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
-	"github.com/kar1hsu/backplane/internal/app"
 	"github.com/kar1hsu/backplane/internal/cache"
 	"github.com/kar1hsu/backplane/internal/model"
-	adminapp "github.com/kar1hsu/backplane/services/admin/internal/app"
+	admincache "github.com/kar1hsu/backplane/services/admin/internal/cache"
 	jwtpkg "github.com/kar1hsu/backplane/services/admin/internal/jwt"
+	"github.com/kar1hsu/backplane/services/admin/internal/repository"
 	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -22,7 +22,7 @@ import (
 // Roles must come from the DB on every request: only enabled roles count, and
 // a disabled account or bumped token version locks the session out.
 func TestAdminAuthLoadsSessionFromDB(t *testing.T) {
-	db := setupAdminAuthEnv(t)
+	db, tokens, sessions := setupAdminAuthEnv(t)
 
 	editor := model.SysRole{Name: "Editor", Code: "editor", Status: 1}
 	auditor := model.SysRole{Name: "Auditor", Code: "auditor", Status: 1}
@@ -47,7 +47,7 @@ func TestAdminAuthLoadsSessionFromDB(t *testing.T) {
 
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	router.GET("/whoami", AdminAuth(), func(c *gin.Context) {
+	router.GET("/whoami", AdminAuth(repository.NewUserRepo(db), tokens, sessions), func(c *gin.Context) {
 		c.String(http.StatusOK, strings.Join(GetRoleCodes(c), ","))
 	})
 	call := func(token string) *httptest.ResponseRecorder {
@@ -58,12 +58,12 @@ func TestAdminAuthLoadsSessionFromDB(t *testing.T) {
 		return recorder
 	}
 
-	token := mustToken(t, user.ID, "alice", 2)
+	token := mustToken(t, tokens, user.ID, "alice", 2)
 	if got := call(token); got.Code != http.StatusOK || got.Body.String() != "editor" {
 		t.Fatalf("roles = %d %q, want 200 \"editor\"", got.Code, got.Body.String())
 	}
 
-	if got := call(mustToken(t, user.ID, "alice", 1)); got.Code != http.StatusUnauthorized {
+	if got := call(mustToken(t, tokens, user.ID, "alice", 1)); got.Code != http.StatusUnauthorized {
 		t.Fatalf("stale token_version status = %d, want 401", got.Code)
 	}
 
@@ -75,7 +75,7 @@ func TestAdminAuthLoadsSessionFromDB(t *testing.T) {
 	}
 }
 
-func setupAdminAuthEnv(t *testing.T) *gorm.DB {
+func setupAdminAuthEnv(t *testing.T) (*gorm.DB, *jwtpkg.Tokens, *admincache.Cache) {
 	t.Helper()
 
 	db, err := gorm.Open(sqlite.Open("file:admin_auth_test?mode=memory&cache=shared"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
@@ -85,28 +85,21 @@ func setupAdminAuthEnv(t *testing.T) *gorm.DB {
 	if err := db.AutoMigrate(&model.SysUser{}, &model.SysRole{}); err != nil {
 		t.Fatalf("AutoMigrate() error = %v", err)
 	}
-	previousDB, previousJWT := app.DB, adminapp.JWT
-	app.DB = db
-	adminapp.JWT = adminapp.JWTConfig{Secret: strings.Repeat("s", 32), Expire: 60, Issuer: "backplane-test"}
-	t.Cleanup(func() {
-		app.DB = previousDB
-		adminapp.JWT = previousJWT
-	})
-
+	pool, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pool.Close() })
+	tokens := jwtpkg.New(jwtpkg.Config{Secret: strings.Repeat("s", 32), Expire: 60, Issuer: "backplane-test"})
 	server := miniredis.RunT(t)
 	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
-	previousStore := cache.GetStore()
-	cache.InitStore(cache.NewRedisStore(client, "auth-test:"))
-	t.Cleanup(func() {
-		cache.InitStore(previousStore)
-		_ = client.Close()
-	})
-	return db
+	t.Cleanup(func() { _ = client.Close() })
+	return db, tokens, admincache.New(cache.NewRedisStore(client, "auth-test:"))
 }
 
-func mustToken(t *testing.T, userID uint, username string, version int) string {
+func mustToken(t *testing.T, tokens *jwtpkg.Tokens, userID uint, username string, version int) string {
 	t.Helper()
-	token, err := jwtpkg.GenerateToken(userID, username, version)
+	token, err := tokens.GenerateToken(userID, username, version)
 	if err != nil {
 		t.Fatalf("GenerateToken() error = %v", err)
 	}

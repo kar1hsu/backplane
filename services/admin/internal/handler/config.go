@@ -13,8 +13,8 @@ type ConfigHandler struct {
 	svc *service.ConfigService
 }
 
-func NewConfigHandler() *ConfigHandler {
-	return &ConfigHandler{svc: service.NewConfigService()}
+func NewConfigHandler(svc *service.ConfigService) *ConfigHandler {
+	return &ConfigHandler{svc: svc}
 }
 
 func (h *ConfigHandler) List(c *gin.Context) {

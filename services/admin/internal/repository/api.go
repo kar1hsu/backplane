@@ -5,6 +5,7 @@ import (
 
 	"github.com/kar1hsu/backplane/internal/model"
 	sharedrepo "github.com/kar1hsu/backplane/internal/repository"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -12,8 +13,8 @@ type ApiRepo struct {
 	sharedrepo.BaseRepo[model.SysAPI]
 }
 
-func NewApiRepo() *ApiRepo {
-	return &ApiRepo{}
+func NewApiRepo(db *gorm.DB) *ApiRepo {
+	return &ApiRepo{BaseRepo: sharedrepo.NewBase[model.SysAPI](db)}
 }
 
 // GroupOrder sorts by the "group" column, quoted per dialect: it is a reserved
@@ -31,8 +32,8 @@ func (d *ApiRepo) Update(ctx context.Context, api *model.SysAPI) error {
 
 // Delete soft-deletes the API and unbinds it from every menu (sys_menu_api).
 func (d *ApiRepo) Delete(ctx context.Context, id uint) error {
-	return sharedrepo.Transaction(ctx, func(ctx context.Context) error {
-		if err := sharedrepo.DB(ctx).Exec("DELETE FROM sys_menu_api WHERE sys_api_id = ?", id).Error; err != nil {
+	return d.Transaction(ctx, func(ctx context.Context) error {
+		if err := d.DB(ctx).Exec("DELETE FROM sys_menu_api WHERE sys_api_id = ?", id).Error; err != nil {
 			return err
 		}
 		return d.BaseRepo.Delete(ctx, id)

@@ -1,14 +1,14 @@
 package middleware
 
 import (
+	"github.com/casbin/casbin/v2"
 	"github.com/gin-gonic/gin"
-	"github.com/kar1hsu/backplane/internal/app"
 	"github.com/kar1hsu/backplane/internal/model"
-	adminapp "github.com/kar1hsu/backplane/services/admin/internal/app"
 	"github.com/kar1hsu/backplane/services/admin/internal/response"
+	"go.uber.org/zap"
 )
 
-func CasbinRBAC() gin.HandlerFunc {
+func CasbinRBAC(enforcer *casbin.SyncedEnforcer, log *zap.SugaredLogger) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		roleCodes := GetRoleCodes(c)
 		if len(roleCodes) == 0 {
@@ -25,9 +25,9 @@ func CasbinRBAC() gin.HandlerFunc {
 				c.Next()
 				return
 			}
-			ok, err := adminapp.Enforcer.Enforce(rc, obj, act)
+			ok, err := enforcer.Enforce(rc, obj, act)
 			if err != nil {
-				app.Log.Errorw("casbin enforce error", "error", err)
+				log.Errorw("casbin enforce error", "error", err)
 				response.Forbidden(c, "权限校验异常")
 				return
 			}

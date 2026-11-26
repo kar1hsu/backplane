@@ -4,12 +4,12 @@ import (
 	"context"
 	"testing"
 
-	"github.com/kar1hsu/backplane/internal/app"
 	"github.com/kar1hsu/backplane/internal/model"
 	"github.com/kar1hsu/backplane/internal/setting"
 )
 
 type privilegeFixture struct {
+	*serviceFixture
 	adminRole, editorRole, auditorRole model.SysRole
 	root, alice, bob                   model.SysUser
 	menuA, menuB                       model.SysMenu
@@ -18,30 +18,30 @@ type privilegeFixture struct {
 // root is a super admin, alice an "editor" (holds menuA), bob an "auditor".
 func setupPrivilegeFixture(t *testing.T) *privilegeFixture {
 	t.Helper()
-	setupRolePolicyTestEnvironment(t)
 
 	f := &privilegeFixture{
-		adminRole:   model.SysRole{Name: "Admin", Code: model.SuperAdminRoleCode, Status: 1},
-		editorRole:  model.SysRole{Name: "Editor", Code: "editor", Status: 1},
-		auditorRole: model.SysRole{Name: "Auditor", Code: "auditor", Status: 1},
-		menuA:       model.SysMenu{Name: "A", Type: 1, Status: 1, Visible: 1},
-		menuB:       model.SysMenu{Name: "B", Type: 1, Status: 1, Visible: 1},
+		serviceFixture: setupServiceFixture(t),
+		adminRole:      model.SysRole{Name: "Admin", Code: model.SuperAdminRoleCode, Status: 1},
+		editorRole:     model.SysRole{Name: "Editor", Code: "editor", Status: 1},
+		auditorRole:    model.SysRole{Name: "Auditor", Code: "auditor", Status: 1},
+		menuA:          model.SysMenu{Name: "A", Type: 1, Status: 1, Visible: 1},
+		menuB:          model.SysMenu{Name: "B", Type: 1, Status: 1, Visible: 1},
 	}
-	mustCreate(t, &f.adminRole)
-	mustCreate(t, &f.editorRole)
-	mustCreate(t, &f.auditorRole)
-	mustCreate(t, &f.menuA)
-	mustCreate(t, &f.menuB)
-	if err := app.DB.Model(&f.editorRole).Association("Menus").Replace([]model.SysMenu{f.menuA}); err != nil {
+	f.mustCreate(t, &f.adminRole)
+	f.mustCreate(t, &f.editorRole)
+	f.mustCreate(t, &f.auditorRole)
+	f.mustCreate(t, &f.menuA)
+	f.mustCreate(t, &f.menuB)
+	if err := f.db.Model(&f.editorRole).Association("Menus").Replace([]model.SysMenu{f.menuA}); err != nil {
 		t.Fatalf("grant editor menu: %v", err)
 	}
 
 	f.root = model.SysUser{Username: "root", Password: "x", Status: 1, Roles: []model.SysRole{f.adminRole}}
 	f.alice = model.SysUser{Username: "alice", Password: "x", Status: 1, Roles: []model.SysRole{f.editorRole}}
 	f.bob = model.SysUser{Username: "bob", Password: "x", Status: 1, Roles: []model.SysRole{f.auditorRole}}
-	mustCreate(t, &f.root)
-	mustCreate(t, &f.alice)
-	mustCreate(t, &f.bob)
+	f.mustCreate(t, &f.root)
+	f.mustCreate(t, &f.alice)
+	f.mustCreate(t, &f.bob)
 	return f
 }
 
@@ -55,7 +55,7 @@ func (f *privilegeFixture) aliceOp() Operator {
 
 func TestUserUpdatePrivilegeGuards(t *testing.T) {
 	f := setupPrivilegeFixture(t)
-	svc := NewUserService()
+	svc := f.users
 	ctx := context.Background()
 	disabled := int8(0)
 	active := int8(1)
@@ -115,7 +115,7 @@ func TestUserUpdatePrivilegeGuards(t *testing.T) {
 // revoke the user's sessions.
 func TestUserUpdateRevokesSessionsOnlyOnRealChanges(t *testing.T) {
 	f := setupPrivilegeFixture(t)
-	svc := NewUserService()
+	svc := f.users
 	ctx := context.Background()
 	active := int8(1)
 
@@ -124,7 +124,7 @@ func TestUserUpdateRevokesSessionsOnlyOnRealChanges(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("Update(unchanged) error = %v", err)
 	}
-	if got := tokenVersion(t, f.bob.ID); got != 0 {
+	if got := f.tokenVersion(t, f.bob.ID); got != 0 {
 		t.Fatalf("token_version after a nickname edit = %d, want 0", got)
 	}
 
@@ -133,14 +133,14 @@ func TestUserUpdateRevokesSessionsOnlyOnRealChanges(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("Update(roles) error = %v", err)
 	}
-	if got := tokenVersion(t, f.bob.ID); got != 1 {
+	if got := f.tokenVersion(t, f.bob.ID); got != 1 {
 		t.Fatalf("token_version after a role change = %d, want 1", got)
 	}
 }
 
 func TestUserCreatePrivilegeAndPasswordPolicy(t *testing.T) {
 	f := setupPrivilegeFixture(t)
-	svc := NewUserService()
+	svc := f.users
 	ctx := context.Background()
 
 	err := svc.Create(ctx, f.aliceOp(), &CreateUserRequest{
@@ -150,7 +150,7 @@ func TestUserCreatePrivilegeAndPasswordPolicy(t *testing.T) {
 		t.Fatalf("Create(super admin role) error = %v, want forbidden", err)
 	}
 
-	mustCreate(t, &model.SysConfig{Key: setting.PasswordMinLengthKey, Value: "10", Type: "int"})
+	f.mustCreate(t, &model.SysConfig{Key: setting.PasswordMinLengthKey, Value: "10", Type: "int"})
 	if err := svc.Create(ctx, f.rootOp(), &CreateUserRequest{Username: "carol", Password: "short-pw"}); err == nil {
 		t.Fatal("Create() accepted a password shorter than security.password_min_length")
 	}
@@ -161,7 +161,7 @@ func TestUserCreatePrivilegeAndPasswordPolicy(t *testing.T) {
 
 func TestRolePrivilegeGuards(t *testing.T) {
 	f := setupPrivilegeFixture(t)
-	svc := NewRoleService()
+	svc := f.roles
 	ctx := context.Background()
 	disabled := int8(0)
 
@@ -208,10 +208,10 @@ func TestRolePrivilegeGuards(t *testing.T) {
 
 func TestMenuAPIBindingIsSuperAdminOnly(t *testing.T) {
 	f := setupPrivilegeFixture(t)
-	svc := NewMenuService()
+	svc := f.menus
 	ctx := context.Background()
 	api := model.SysAPI{Path: "/admin/configs", Method: "PUT"}
-	mustCreate(t, &api)
+	f.mustCreate(t, &api)
 
 	unchanged := []uint{}
 	if err := svc.Update(ctx, f.aliceOp(), f.menuA.ID, &UpdateMenuRequest{Name: ptr("A2"), APIIDs: &unchanged}); err != nil {
@@ -229,17 +229,17 @@ func TestMenuAPIBindingIsSuperAdminOnly(t *testing.T) {
 	}
 }
 
-func mustCreate(t *testing.T, value interface{}) {
+func (f *serviceFixture) mustCreate(t *testing.T, value interface{}) {
 	t.Helper()
-	if err := app.DB.Create(value).Error; err != nil {
+	if err := f.db.Create(value).Error; err != nil {
 		t.Fatalf("create %T: %v", value, err)
 	}
 }
 
-func tokenVersion(t *testing.T, userID uint) int {
+func (f *serviceFixture) tokenVersion(t *testing.T, userID uint) int {
 	t.Helper()
 	var user model.SysUser
-	if err := app.DB.Select("token_version").First(&user, userID).Error; err != nil {
+	if err := f.db.Select("token_version").First(&user, userID).Error; err != nil {
 		t.Fatalf("load token_version: %v", err)
 	}
 	return user.TokenVersion

@@ -180,7 +180,9 @@ go run ./services/scheduler
 
 ## 开始写业务
 
-Backplane 按模块注册路由。API 与 Admin 分别在 `services/api/internal/router/router.go` 和 `services/admin/internal/router/router.go` 注册各自的路由。服务私有的 Handler 和 Service 放在各自的 `internal` 下，共享模型与数据访问代码放在仓库根目录的 `internal` 下。
+API 和 Admin 从各自的 `main.go` 进入本服务的 `internal/app.Run`。启动代码读取配置，创建日志、数据库连接池和 Redis 客户端，并将依赖交给本服务的路由和处理器。API 组装上传存储和公开配置查询，Admin 组装 JWT、Casbin、审计和后台配置管理。服务收到退出信号后会停止接收新请求，等待进行中的请求结束，再关闭自己的连接。
+
+两个服务使用同一张 `sys_config` 表。API 的私有配置仓储只提供公开键值查询，Admin 的私有仓储处理配置写入。共用的表模型放在 `internal/model`，运行时配置读取和 Redis 缓存格式放在 `internal/setting`。
 
 > [!WARNING]
 > `services/api/internal/router/router.go` 中的 `POST /api/upload` 是演示接口，**没有鉴权**，任何人都能向服务器写入文件。正式部署前请按业务加上鉴权和限流，或直接移除该路由。
@@ -197,9 +199,12 @@ type Module interface {
 在 `services/api/internal/router` 的 `RegisterRoutes` 中添加的接口属于 `/api` 路由组。需要独立路由前缀的模块可以在 `services/api/main.go` 中一同注册。
 
 ```go
-engine := router.New(uploader, uploadConfig.MaxBytes, yourmodule.New())
-return server.Serve(cfg.Port, engine)
+if err := app.Run(ctx, *cfgFile, yourmodule.New()); err != nil {
+	log.Fatal(err)
+}
 ```
+
+如果新模块需要数据库或 Redis，在 `services/api/internal/app` 中将本服务已有的连接传给模块构造函数，再将模块传给 `router.New`。
 
 推荐的开发顺序：
 
@@ -220,8 +225,10 @@ backplane/
 ├── go.mod                  # 全仓共用的 Go 模块
 ├── go.sum
 ├── internal/
-│   ├── app/                # 数据库、Redis、日志与配置初始化
-│   ├── cache/              # 共用缓存
+│   ├── cache/              # Redis 连接与缓存操作
+│   ├── config/             # 读取配置文件与环境变量
+│   ├── database/           # 数据库连接与事务
+│   ├── logging/            # 日志与文件轮转
 │   ├── model/              # 数据模型
 │   ├── password/           # 登录与迁移共用的密码处理
 │   ├── repository/         # 共用数据访问
@@ -237,7 +244,7 @@ backplane/
     │   └── web/            # Vue 3 管理端与 dist 嵌入代码
     ├── api/
     │   ├── main.go
-    │   └── internal/       # 公开路由、上传中间件、响应和存储
+    │   └── internal/       # 公开路由、配置查询、上传中间件、响应和存储
     ├── migrate/main.go
     ├── scheduler/main.go
     └── worker/main.go
@@ -245,7 +252,7 @@ backplane/
 
 ## 质量检查
 
-GitHub Actions 检查 API 的独立构建和 Compose 配置，运行 Go 测试与静态检查，并验证 Admin 嵌入构建产物。可在仓库根目录运行以下命令检查前端和 Go 代码。
+GitHub Actions 分别在仅含公共包和目标服务源码的目录中构建并测试 API 与 Admin，同时检查 Compose 配置和 Admin 的前端嵌入。可在仓库根目录运行以下命令检查前端和 Go 代码。
 
 ```bash
 npm ci --prefix services/admin/web

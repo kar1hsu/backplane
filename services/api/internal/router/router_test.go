@@ -3,6 +3,7 @@ package router
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -13,18 +14,22 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
-	"github.com/kar1hsu/backplane/internal/app"
+	"github.com/glebarez/sqlite"
 	"github.com/kar1hsu/backplane/internal/cache"
+	"github.com/kar1hsu/backplane/internal/config"
+	"github.com/kar1hsu/backplane/internal/model"
+	"github.com/kar1hsu/backplane/internal/server"
 	"github.com/kar1hsu/backplane/internal/setting"
+	"github.com/kar1hsu/backplane/services/api/internal/repository"
 	"github.com/kar1hsu/backplane/services/api/internal/response"
 	"github.com/kar1hsu/backplane/services/api/internal/storage"
 	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
+	"gorm.io/gorm"
 )
 
 func TestAPIRoutes(t *testing.T) {
-	configureRouterTest(t)
-	router := New(nil, 1<<20)
+	router := newTestRouter(t, Dependencies{MaxFileBytes: 1 << 20}, extraModule{})
 
 	tests := []struct {
 		method string
@@ -33,6 +38,7 @@ func TestAPIRoutes(t *testing.T) {
 		body   string
 	}{
 		{"GET", "/api/health", 200, `"status":"ok"`},
+		{"GET", "/extra/ping", 204, ""},
 		{"POST", "/admin/login", 404, `"code":404`},
 		{"GET", "/", 404, `"code":404`},
 		{"GET", "/assets/app.js", 404, `"code":404`},
@@ -46,19 +52,46 @@ func TestAPIRoutes(t *testing.T) {
 	}
 }
 
-func TestUploadRouteBoundsMultipartBody(t *testing.T) {
-	configureRouterTest(t)
-	previousStore := cache.GetStore()
-	redisServer := miniredis.RunT(t)
-	client := redis.NewClient(&redis.Options{Addr: redisServer.Addr()})
-	t.Cleanup(func() {
-		cache.InitStore(previousStore)
-		_ = client.Close()
-	})
-	cache.InitStore(cache.NewRedisStore(client, ""))
-	if err := cache.SetConfigCache(setting.ResourceDomainKey, "https://cdn.example.com/"); err != nil {
+func TestPublicConfigsExcludePrivateAndDeleted(t *testing.T) {
+	db := newSettingsDB(t)
+	configs := []model.SysConfig{
+		{Key: "site.name", Value: "Public test site", IsPublic: true},
+		{Key: "site.logo", Value: "", IsPublic: true},
+		{Key: "test.private", Value: "Private test value"},
+		{Key: "test.deleted", Value: "Deleted test value", IsPublic: true},
+	}
+	if err := db.Create(&configs).Error; err != nil {
 		t.Fatal(err)
 	}
+	if err := db.Delete(&configs[3]).Error; err != nil {
+		t.Fatal(err)
+	}
+	router := newTestRouter(t, Dependencies{Configs: repository.NewConfigRepo(db)})
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/configs/public", nil))
+	var result struct {
+		Code    int               `json:"code"`
+		Message string            `json:"message"`
+		Data    map[string]string `json:"data"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"site.name": "Public test site", "site.logo": ""}
+	if recorder.Code != http.StatusOK || result.Code != 0 || result.Message != "success" || !maps.Equal(result.Data, want) {
+		t.Fatalf("public configs returned %d %s, want only %v", recorder.Code, recorder.Body.String(), want)
+	}
+}
+
+func TestUploadRouteBoundsMultipartBody(t *testing.T) {
+	redisServer := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: redisServer.Addr()})
+	t.Cleanup(func() { _ = client.Close() })
+	settingsCache := setting.NewCache(cache.NewRedisStore(client, "api-test:"))
+	if err := settingsCache.Set(setting.ResourceDomainKey, "https://cdn.example.com/"); err != nil {
+		t.Fatal(err)
+	}
+	settings := setting.NewReader(newSettingsDB(t), settingsCache)
 	const maxFileBytes = 16
 	const maxBodyBytes = maxFileBytes + 1<<20
 	root := t.TempDir()
@@ -71,7 +104,7 @@ func TestUploadRouteBoundsMultipartBody(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	router := New(uploader, maxFileBytes)
+	router := newTestRouter(t, Dependencies{Uploader: uploader, MaxFileBytes: maxFileBytes, Settings: settings})
 	image := []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00}
 	baseSize := int(newUploadRequest(t, image, 0).ContentLength)
 	for _, tt := range []struct {
@@ -119,12 +152,39 @@ func TestUploadRouteBoundsMultipartBody(t *testing.T) {
 	}
 }
 
-func configureRouterTest(t *testing.T) {
+type extraModule struct{}
+
+func (extraModule) Name() string { return "extra" }
+
+func (extraModule) RegisterRoutes(rg *gin.RouterGroup) {
+	rg.GET("/ping", func(c *gin.Context) { c.Status(http.StatusNoContent) })
+}
+
+func newTestRouter(t *testing.T, deps Dependencies, modules ...server.Module) *gin.Engine {
 	t.Helper()
-	previousCfg, previousLog := app.Cfg, app.Log
-	t.Cleanup(func() { app.Cfg, app.Log = previousCfg, previousLog })
-	app.Cfg.Server.Mode = gin.TestMode
-	app.Log = zap.NewNop().Sugar()
+	deps.Log = zap.NewNop().Sugar()
+	router, err := New(config.ServerConfig{Mode: gin.TestMode}, deps, modules...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return router
+}
+
+func newSettingsDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "settings.sqlite")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	if err := db.AutoMigrate(&model.SysConfig{}); err != nil {
+		t.Fatal(err)
+	}
+	return db
 }
 
 func newUploadRequest(t *testing.T, image []byte, padding int) *http.Request {

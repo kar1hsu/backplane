@@ -180,7 +180,9 @@ go run ./services/scheduler
 
 ## Build Your Business Module
 
-Backplane registers routes by module. The API and Admin register routes in `services/api/internal/router/router.go` and `services/admin/internal/router/router.go`. Place service-private handlers and business logic under the service's `internal` directory. Keep shared models and data access under the repository's `internal` directory.
+Each service enters its own `internal/app.Run` from `main.go`. It reads its configuration, opens its logger, database pool and Redis client, and passes those dependencies to its routes and handlers. API wires upload storage and public settings queries. Admin wires JWT, Casbin, auditing and settings management. Each application drains its HTTP requests before closing its resources.
+
+API and Admin use the same `sys_config` table. API's private settings repository exposes a read-only public projection. Admin's private repository handles configuration writes. Shared table models live in `internal/model`, and runtime settings reads and the Redis cache format live in `internal/setting`.
 
 > [!WARNING]
 > `POST /api/upload` in `services/api/internal/router/router.go` is a demo endpoint with **no authentication**. Anyone can write files to the server. Before deploying for real, add authentication and rate limiting for your use case, or remove the route.
@@ -197,9 +199,12 @@ type Module interface {
 Routes added in `RegisterRoutes` in `services/api/internal/router` belong to the `/api` group. Register modules with their own route prefixes in `services/api/main.go`.
 
 ```go
-engine := router.New(uploader, uploadConfig.MaxBytes, yourmodule.New())
-return server.Serve(cfg.Port, engine)
+if err := app.Run(ctx, *cfgFile, yourmodule.New()); err != nil {
+	log.Fatal(err)
+}
 ```
+
+If a module needs the database or Redis, pass the service's connections to its constructor in `services/api/internal/app` and register the module with `router.New`.
 
 Recommended workflow:
 
@@ -220,8 +225,10 @@ backplane/
 ├── go.mod                  # Go module for the whole repository
 ├── go.sum
 ├── internal/
-│   ├── app/                # database, Redis, logging, and configuration setup
-│   ├── cache/              # shared caching
+│   ├── cache/              # Redis connections and cache operations
+│   ├── config/             # configuration file and environment loading
+│   ├── database/           # database connections and transactions
+│   ├── logging/            # logging and file rotation
 │   ├── model/              # data models
 │   ├── password/           # password handling for login and migration
 │   ├── repository/         # shared data access
@@ -237,7 +244,7 @@ backplane/
     │   └── web/            # Vue 3 admin panel and embedded dist
     ├── api/
     │   ├── main.go
-    │   └── internal/       # public routes, upload middleware, responses and storage
+    │   └── internal/       # public routes, settings queries, upload middleware, responses and storage
     ├── migrate/main.go
     ├── scheduler/main.go
     └── worker/main.go
@@ -245,7 +252,7 @@ backplane/
 
 ## Quality Checks
 
-GitHub Actions checks the standalone API build and Compose configuration, runs Go tests and static analysis, and verifies that Admin embeds the frontend build output. Run the frontend and Go checks from the repository root.
+GitHub Actions builds and tests each application with only the common packages and that application's sources. CI also checks Compose configuration and the frontend embedded in Admin. Run the frontend and Go checks from the repository root.
 
 ```bash
 npm ci --prefix services/admin/web

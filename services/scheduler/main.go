@@ -9,7 +9,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/kar1hsu/backplane/internal/app"
+	"github.com/kar1hsu/backplane/internal/cache"
+	"github.com/kar1hsu/backplane/internal/config"
+	"github.com/kar1hsu/backplane/internal/logging"
 	"github.com/kar1hsu/backplane/internal/task"
 )
 
@@ -23,24 +25,28 @@ func main() {
 }
 
 func run(cfgFile string) error {
-	v, err := app.ReadConfig(cfgFile, nil)
+	v, err := config.Read(cfgFile, nil)
 	if err != nil {
 		return err
 	}
-	var cfg app.Config
+	var cfg config.Config
 	if err := v.Unmarshal(&cfg); err != nil {
 		return fmt.Errorf("decode scheduler config: %w", err)
 	}
-	if err := app.InitBase(cfg); err != nil {
+	if err := config.SetTimezone(cfg.Timezone); err != nil {
 		return err
 	}
-	defer app.Close()
-	if err := app.InitRedis(); err != nil {
+	log, closeLog := logging.New(cfg.Log)
+	defer closeLog()
+	log.Infof("timezone set to %s", cfg.Timezone)
+	// Probe before starting cron. Asynq owns the scheduler's runtime connection.
+	redisClient, err := cache.Open(context.Background(), cfg.Redis)
+	if err != nil {
 		return err
 	}
+	_ = redisClient.Close()
 
-	redis := cfg.Redis
-	scheduler := NewScheduler(redis.Addr(), redis.Password, redis.DB)
+	scheduler := NewScheduler(cfg.Redis.Addr(), cfg.Redis.Password, cfg.Redis.DB)
 	// The scheduler is a singleton. Unique also protects the daily run if two
 	// instances briefly overlap during deployment.
 	if _, err := scheduler.Register(CronTask{
@@ -56,9 +62,9 @@ func run(cfgFile string) error {
 	if err := scheduler.Start(); err != nil {
 		return err
 	}
-	app.Log.Info("scheduler started")
+	log.Info("scheduler started")
 	<-ctx.Done()
 	scheduler.Stop()
-	app.Log.Info("scheduler stopped")
+	log.Info("scheduler stopped")
 	return nil
 }

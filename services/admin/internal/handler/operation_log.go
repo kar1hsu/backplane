@@ -3,6 +3,8 @@ package handler
 import (
 	"strconv"
 
+	"go.uber.org/zap"
+
 	"github.com/gin-gonic/gin"
 	"github.com/kar1hsu/backplane/services/admin/internal/errcode"
 	"github.com/kar1hsu/backplane/services/admin/internal/response"
@@ -11,10 +13,11 @@ import (
 
 type OperationLogHandler struct {
 	svc *service.OperationLogService
+	log *zap.SugaredLogger
 }
 
-func NewOperationLogHandler() *OperationLogHandler {
-	return &OperationLogHandler{svc: service.NewOperationLogService()}
+func NewOperationLogHandler(svc *service.OperationLogService, log *zap.SugaredLogger) *OperationLogHandler {
+	return &OperationLogHandler{svc: svc, log: log}
 }
 
 func (h *OperationLogHandler) List(c *gin.Context) {
@@ -55,7 +58,7 @@ func (h *OperationLogHandler) GetByID(c *gin.Context) {
 	}
 	log, err := h.svc.GetByID(c.Request.Context(), uint(id))
 	if err != nil {
-		failLookup(c, err, errcode.ErrNotFound, "日志不存在")
+		failLookup(h.log, c, err, errcode.ErrNotFound, "日志不存在")
 		return
 	}
 	response.OK(c, log)

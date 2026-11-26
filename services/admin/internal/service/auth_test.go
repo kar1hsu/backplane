@@ -5,36 +5,26 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kar1hsu/backplane/internal/app"
 	"github.com/kar1hsu/backplane/internal/model"
 	"github.com/kar1hsu/backplane/internal/password"
 	"github.com/kar1hsu/backplane/internal/setting"
-	adminapp "github.com/kar1hsu/backplane/services/admin/internal/app"
-	"go.uber.org/zap"
 )
 
-func setupLoginTest(t *testing.T) *AuthService {
+func setupLoginTest(t *testing.T) *serviceFixture {
 	t.Helper()
-	setupRolePolicyTestEnvironment(t)
-	previousLog, previousJWT := app.Log, adminapp.JWT
-	app.Log = zap.NewNop().Sugar()
-	adminapp.JWT = adminapp.JWTConfig{Secret: strings.Repeat("s", 32), Expire: 60, Issuer: "backplane-test"}
-	t.Cleanup(func() {
-		app.Log = previousLog
-		adminapp.JWT = previousJWT
-	})
+	f := setupServiceFixture(t)
 
 	hash, err := password.Hash("correct-password")
 	if err != nil {
 		t.Fatalf("HashPassword() error = %v", err)
 	}
-	mustCreate(t, &model.SysUser{Username: "alice", Password: hash, Status: 1})
+	f.mustCreate(t, &model.SysUser{Username: "alice", Password: hash, Status: 1})
 	disabled := model.SysUser{Username: "dave", Password: hash, Status: 1}
-	mustCreate(t, &disabled)
-	if err := app.DB.Model(&disabled).Update("status", 0).Error; err != nil {
+	f.mustCreate(t, &disabled)
+	if err := f.db.Model(&disabled).Update("status", 0).Error; err != nil {
 		t.Fatalf("disable user: %v", err)
 	}
-	return NewAuthService()
+	return f
 }
 
 func login(svc *AuthService, username, password, ip string) error {
@@ -45,7 +35,8 @@ func login(svc *AuthService, username, password, ip string) error {
 // Unknown users, wrong passwords and disabled accounts with a wrong password
 // must be indistinguishable to the caller.
 func TestLoginDoesNotRevealWhichUsernamesExist(t *testing.T) {
-	svc := setupLoginTest(t)
+	f := setupLoginTest(t)
+	svc := f.auth
 
 	unknown := login(svc, "nobody", "whatever", "10.0.0.1")
 	wrong := login(svc, "alice", "whatever", "10.0.0.2")
@@ -66,8 +57,9 @@ func TestLoginDoesNotRevealWhichUsernamesExist(t *testing.T) {
 }
 
 func TestLoginLockoutFollowsSettings(t *testing.T) {
-	svc := setupLoginTest(t)
-	mustCreate(t, &model.SysConfig{Key: setting.LoginFailLimitKey, Value: "3", Type: "int"})
+	f := setupLoginTest(t)
+	svc := f.auth
+	f.mustCreate(t, &model.SysConfig{Key: setting.LoginFailLimitKey, Value: "3", Type: "int"})
 
 	for i := 1; i <= 3; i++ {
 		// Case and padding variants count against the same budget.

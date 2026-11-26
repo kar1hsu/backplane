@@ -1,4 +1,5 @@
-package app
+// Package config reads the startup configuration used by Backplane services.
+package config
 
 import (
 	"fmt"
@@ -40,7 +41,7 @@ type DatabaseConfig struct {
 
 // DSN builds the database connection string. timezone (an IANA name like
 // Asia/Shanghai) is applied to Postgres directly; MySQL uses loc=Local, which
-// follows the process-wide time.Local set by InitTimezone.
+// follows the process-wide time.Local set by SetTimezone.
 func (d *DatabaseConfig) DSN(timezone string) string {
 	switch d.Driver {
 	case "postgres":
@@ -77,11 +78,9 @@ type LogConfig struct {
 	MaxAge     int    `mapstructure:"max_age"`
 }
 
-var Cfg Config
-
-// ReadConfig reads the common config file into a fresh Viper instance. Each
+// Read reads the common config file into a fresh Viper instance. Each
 // service registers its own defaults and decodes the sections it consumes.
-func ReadConfig(cfgFile string, defaults func(*viper.Viper)) (*viper.Viper, error) {
+func Read(cfgFile string, defaults func(*viper.Viper)) (*viper.Viper, error) {
 	v := viper.New()
 	if cfgFile != "" {
 		v.SetConfigFile(cfgFile)
@@ -160,13 +159,13 @@ func (cfg ServerConfig) Validate() error {
 	return nil
 }
 
-// InitTimezone sets the process-wide time.Local from config so that every
+// SetTimezone sets the process-wide time.Local from config so that every
 // time.Now()/time.Local usage — logs, JWT, GORM timestamps, MySQL loc=Local,
 // the asynq scheduler — shares one timezone.
-func InitTimezone() error {
-	loc, err := time.LoadLocation(Cfg.Timezone)
+func SetTimezone(name string) error {
+	loc, err := time.LoadLocation(name)
 	if err != nil {
-		return fmt.Errorf("load timezone %q: %w", Cfg.Timezone, err)
+		return fmt.Errorf("load timezone %q: %w", name, err)
 	}
 	time.Local = loc
 	return nil

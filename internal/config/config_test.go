@@ -1,4 +1,4 @@
-package app
+package config
 
 import (
 	"os"
@@ -27,7 +27,7 @@ func TestServerTrustedProxies(t *testing.T) {
 	}
 }
 
-func TestReadConfigEnvOverrides(t *testing.T) {
+func TestReadEnvOverrides(t *testing.T) {
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(configFile, []byte("server:\n  port: 9000\ndatabase:\n  driver: mysql\n  dbname: backplane\n"), 0600); err != nil {
 		t.Fatal(err)
@@ -37,7 +37,7 @@ func TestReadConfigEnvOverrides(t *testing.T) {
 	t.Setenv("LOG_DIRECTORY", t.TempDir())
 	t.Setenv("SERVER_TRUSTED_PROXIES", "127.0.0.1,10.0.0.0/8")
 
-	v, err := ReadConfig(configFile, nil)
+	v, err := Read(configFile, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

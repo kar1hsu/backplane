@@ -12,8 +12,8 @@ type RoleRepo struct {
 	sharedrepo.BaseRepo[model.SysRole]
 }
 
-func NewRoleRepo() *RoleRepo {
-	return &RoleRepo{}
+func NewRoleRepo(db *gorm.DB) *RoleRepo {
+	return &RoleRepo{BaseRepo: sharedrepo.NewBase[model.SysRole](db)}
 }
 
 // GetByID overrides the generic version to preload Menus.
@@ -23,7 +23,7 @@ func (d *RoleRepo) GetByID(ctx context.Context, id uint) (*model.SysRole, error)
 
 func (d *RoleRepo) GetByCode(ctx context.Context, code string) (*model.SysRole, error) {
 	var role model.SysRole
-	if err := sharedrepo.DB(ctx).Where("code = ?", code).First(&role).Error; err != nil {
+	if err := d.DB(ctx).Where("code = ?", code).First(&role).Error; err != nil {
 		return nil, err
 	}
 	return &role, nil
@@ -39,15 +39,15 @@ func (d *RoleRepo) Update(ctx context.Context, role *model.SysRole) error {
 // freed — letting the same code be reused later. The soft-deleted row is kept
 // for audit.
 func (d *RoleRepo) Delete(ctx context.Context, id uint) error {
-	return sharedrepo.Transaction(ctx, func(ctx context.Context) error {
-		if err := sharedrepo.DB(ctx).Model(&model.SysRole{}).Where("id = ?", id).
+	return d.Transaction(ctx, func(ctx context.Context) error {
+		if err := d.DB(ctx).Model(&model.SysRole{}).Where("id = ?", id).
 			Update("code", gorm.Expr("CONCAT('del#', id, '#', SUBSTR(code, 1, 40))")).Error; err != nil {
 			return err
 		}
-		if err := sharedrepo.DB(ctx).Exec("DELETE FROM sys_user_role WHERE sys_role_id = ?", id).Error; err != nil {
+		if err := d.DB(ctx).Exec("DELETE FROM sys_user_role WHERE sys_role_id = ?", id).Error; err != nil {
 			return err
 		}
-		return sharedrepo.DB(ctx).Select("Menus").Delete(&model.SysRole{ID: id}).Error
+		return d.DB(ctx).Select("Menus").Delete(&model.SysRole{ID: id}).Error
 	})
 }
 
@@ -57,8 +57,8 @@ func (d *RoleRepo) ListByMenuIDs(ctx context.Context, menuIDs []uint) ([]model.S
 	if len(menuIDs) == 0 {
 		return roles, nil
 	}
-	err := sharedrepo.DB(ctx).
-		Where("id IN (?)", sharedrepo.DB(ctx).Table("sys_role_menu").Select("sys_role_id").Where("sys_menu_id IN ?", menuIDs)).
+	err := d.DB(ctx).
+		Where("id IN (?)", d.DB(ctx).Table("sys_role_menu").Select("sys_role_id").Where("sys_menu_id IN ?", menuIDs)).
 		Find(&roles).Error
 	if err != nil {
 		return nil, err
@@ -71,7 +71,7 @@ func (d *RoleRepo) GetByIDs(ctx context.Context, ids []uint) ([]model.SysRole, e
 	if len(ids) == 0 {
 		return roles, nil
 	}
-	if err := sharedrepo.DB(ctx).Where("id IN ?", ids).Find(&roles).Error; err != nil {
+	if err := d.DB(ctx).Where("id IN ?", ids).Find(&roles).Error; err != nil {
 		return nil, err
 	}
 	return roles, nil
@@ -84,7 +84,7 @@ func (d *RoleRepo) GetMenuIDsByCodes(ctx context.Context, codes []string) ([]uin
 	if len(codes) == 0 {
 		return ids, nil
 	}
-	err := sharedrepo.DB(ctx).Table("sys_role_menu").
+	err := d.DB(ctx).Table("sys_role_menu").
 		Joins("JOIN sys_role ON sys_role.id = sys_role_menu.sys_role_id").
 		Where("sys_role.code IN ? AND sys_role.status = ? AND sys_role.deleted_at IS NULL", codes, 1).
 		Distinct().Pluck("sys_role_menu.sys_menu_id", &ids).Error
@@ -96,7 +96,7 @@ func (d *RoleRepo) GetMenuIDsByCodes(ctx context.Context, codes []string) ([]uin
 
 func (d *RoleRepo) ListAll(ctx context.Context) ([]model.SysRole, error) {
 	var roles []model.SysRole
-	if err := sharedrepo.DB(ctx).Where("status = 1").Order("sort ASC").Find(&roles).Error; err != nil {
+	if err := d.DB(ctx).Where("status = 1").Order("sort ASC").Find(&roles).Error; err != nil {
 		return nil, err
 	}
 	return roles, nil
@@ -108,13 +108,13 @@ func (d *RoleRepo) SetMenus(ctx context.Context, roleID uint, menuIDs []uint) er
 	for _, id := range menuIDs {
 		menus = append(menus, model.SysMenu{ID: id})
 	}
-	return sharedrepo.DB(ctx).Model(role).Association("Menus").Replace(menus)
+	return d.DB(ctx).Model(role).Association("Menus").Replace(menus)
 }
 
 func (d *RoleRepo) GetMenusByRoleID(ctx context.Context, roleID uint) ([]model.SysMenu, error) {
 	role := &model.SysRole{ID: roleID}
 	var menus []model.SysMenu
-	if err := sharedrepo.DB(ctx).Model(role).Association("Menus").Find(&menus); err != nil {
+	if err := d.DB(ctx).Model(role).Association("Menus").Find(&menus); err != nil {
 		return nil, err
 	}
 	return menus, nil

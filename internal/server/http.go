@@ -3,41 +3,47 @@ package server
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
-	"os/signal"
-	"syscall"
 	"time"
 
-	"github.com/kar1hsu/backplane/internal/app"
+	"go.uber.org/zap"
 )
 
-// Serve drains in-flight requests on SIGINT or SIGTERM before the caller closes
-// its database and Redis connections.
-func Serve(port int, handler http.Handler) error {
+// Serve drains in-flight requests when the application cancels ctx, before
+// its database and Redis connections are closed by the caller.
+func Serve(ctx context.Context, port int, handler http.Handler, log *zap.SugaredLogger) error {
+	listener, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
+	if err != nil {
+		return err
+	}
+	return serve(ctx, listener, handler, log)
+}
+
+func serve(ctx context.Context, listener net.Listener, handler http.Handler, log *zap.SugaredLogger) error {
 	srv := &http.Server{
-		Addr:              fmt.Sprintf(":%d", port),
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       60 * time.Second,
 		WriteTimeout:      60 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-
+	log.Infof("HTTP server starting at %s", listener.Addr())
 	listenErr := make(chan error, 1)
 	go func() {
-		app.Log.Infof("HTTP server starting at %s", srv.Addr)
-		listenErr <- srv.ListenAndServe()
+		listenErr <- srv.Serve(listener)
 	}()
 	select {
 	case err := <-listenErr:
 		return err
 	case <-ctx.Done():
 	}
-
-	app.Log.Info("shutting down HTTP server")
+	log.Info("shutting down HTTP server")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	return srv.Shutdown(shutdownCtx)
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		_ = srv.Close()
+		return err
+	}
+	return nil
 }

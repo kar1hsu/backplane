@@ -8,7 +8,7 @@ import (
 	"testing/fstest"
 
 	"github.com/gin-gonic/gin"
-	"github.com/kar1hsu/backplane/internal/app"
+	"github.com/kar1hsu/backplane/internal/config"
 	"go.uber.org/zap"
 )
 
@@ -21,23 +21,17 @@ func (testModule) RegisterRoutes(rg *gin.RouterGroup) {
 }
 
 func TestAdminRoutesAndStaticFallback(t *testing.T) {
-	setupRouterTestDB(t)
-	previousCfg, previousLog := app.Cfg, app.Log
-	t.Cleanup(func() {
-		app.Cfg = previousCfg
-		app.Log = previousLog
-	})
-	app.Cfg.Server.Mode = gin.TestMode
-	app.Cfg.Server.TrustedProxies = nil
-	app.Log = zap.NewNop().Sugar()
 
 	const index = "<html>Admin</html>"
 	const asset = "function app() {}"
 	const notFound = `"code":404`
-	router := newRouter(fstest.MapFS{
+	router, err := newRouter(fstest.MapFS{
 		"index.html":    {Data: []byte(index)},
 		"assets/app.js": {Data: []byte(asset)},
-	}, testModule{})
+	}, config.ServerConfig{Mode: gin.TestMode}, zap.NewNop().Sugar(), testAdminRoutes(), testModule{})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	tests := []struct {
 		method string

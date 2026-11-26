@@ -16,8 +16,7 @@ const (
 	CtxRoleCodesKey = "role_codes"
 )
 
-func AdminAuth() gin.HandlerFunc {
-	userRepo := repository.NewUserRepo()
+func AdminAuth(userRepo *repository.UserRepo, tokens *jwtpkg.Tokens, sessions *cache.Cache) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		authHeader := c.GetHeader("Authorization")
 		if authHeader == "" {
@@ -32,12 +31,12 @@ func AdminAuth() gin.HandlerFunc {
 		}
 
 		tokenString := parts[1]
-		if cache.IsTokenBlacklisted(tokenString) {
+		if sessions.IsTokenBlacklisted(tokenString) {
 			response.Unauthorized(c, "Token 已失效，请重新登录")
 			return
 		}
 
-		claims, err := jwtpkg.ParseToken(tokenString)
+		claims, err := tokens.ParseToken(tokenString)
 		if err != nil {
 			response.Unauthorized(c, "Token 无效或已过期")
 			return

@@ -7,20 +7,23 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"github.com/kar1hsu/backplane/internal/app"
+	"github.com/kar1hsu/backplane/internal/config"
 	"github.com/kar1hsu/backplane/internal/server"
 	"github.com/kar1hsu/backplane/services/admin/internal/response"
 	"github.com/kar1hsu/backplane/services/admin/web"
+	"go.uber.org/zap"
 )
 
 // New serves the admin routes and the embedded frontend.
-func New() *gin.Engine {
-	return newRouter(web.Dist())
+func New(cfg config.ServerConfig, log *zap.SugaredLogger, routes Routes) (*gin.Engine, error) {
+	return newRouter(web.Dist(), cfg, log, routes)
 }
 
-func newRouter(dist fs.FS, extraModules ...server.Module) *gin.Engine {
-	modules := append([]server.Module{module{}}, extraModules...)
-	router := server.NewRouter(modules...)
+func newRouter(dist fs.FS, cfg config.ServerConfig, log *zap.SugaredLogger, modules ...server.Module) (*gin.Engine, error) {
+	router, err := server.NewRouter(cfg, log, modules...)
+	if err != nil {
+		return nil, err
+	}
 	staticHandler := http.FileServer(http.FS(dist))
 	// Keep API namespaces on the admin host reserved for JSON responses.
 	apiPrefixes := []string{"/api"}
@@ -55,6 +58,6 @@ func newRouter(dist fs.FS, extraModules ...server.Module) *gin.Engine {
 		staticHandler.ServeHTTP(c.Writer, c.Request)
 	})
 
-	app.Log.Info("admin panel static files registered")
-	return router
+	log.Info("admin panel static files registered")
+	return router, nil
 }

@@ -5,11 +5,9 @@ import (
 
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
-	"github.com/kar1hsu/backplane/internal/app"
 )
 
-func corsMiddleware() gin.HandlerFunc {
-	origins := app.Cfg.Server.AllowOrigins
+func corsMiddleware(origins []string) gin.HandlerFunc {
 	if len(origins) == 0 {
 		origins = []string{"*"}
 	}

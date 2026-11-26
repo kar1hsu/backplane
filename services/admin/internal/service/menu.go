@@ -5,7 +5,6 @@ import (
 	"errors"
 
 	"github.com/kar1hsu/backplane/internal/model"
-	sharedrepo "github.com/kar1hsu/backplane/internal/repository"
 	"github.com/kar1hsu/backplane/services/admin/internal/cache"
 	"github.com/kar1hsu/backplane/services/admin/internal/repository"
 )
@@ -13,12 +12,20 @@ import (
 type MenuService struct {
 	menuRepo *repository.MenuRepo
 	roleRepo *repository.RoleRepo
+	apiRepo  *repository.ApiRepo
+	userRepo *repository.UserRepo
+	policies *PolicyService
+	cache    *cache.Cache
 }
 
-func NewMenuService() *MenuService {
+func NewMenuService(menuRepo *repository.MenuRepo, roleRepo *repository.RoleRepo, apiRepo *repository.ApiRepo, userRepo *repository.UserRepo, policies *PolicyService, cache *cache.Cache) *MenuService {
 	return &MenuService{
-		menuRepo: repository.NewMenuRepo(),
-		roleRepo: repository.NewRoleRepo(),
+		menuRepo: menuRepo,
+		roleRepo: roleRepo,
+		apiRepo:  apiRepo,
+		userRepo: userRepo,
+		policies: policies,
+		cache:    cache,
 	}
 }
 
@@ -89,7 +96,7 @@ func (s *MenuService) Create(ctx context.Context, op Operator, req *CreateMenuRe
 		Visible:    visible,
 		Status:     status,
 	}
-	return sharedrepo.Transaction(ctx, func(ctx context.Context) error {
+	return s.menuRepo.Transaction(ctx, func(ctx context.Context) error {
 		if err := s.menuRepo.Create(ctx, menu); err != nil {
 			return err
 		}
@@ -162,7 +169,7 @@ func (s *MenuService) Update(ctx context.Context, op Operator, id uint, req *Upd
 		menu.Status = *req.Status
 	}
 
-	if err := sharedrepo.Transaction(ctx, func(ctx context.Context) error {
+	if err := s.menuRepo.Transaction(ctx, func(ctx context.Context) error {
 		if err := s.menuRepo.Update(ctx, menu); err != nil {
 			return err
 		}
@@ -175,10 +182,10 @@ func (s *MenuService) Update(ctx context.Context, op Operator, id uint, req *Upd
 	}
 
 	if apisChanged || statusChanged {
-		return rebuildPoliciesForMenus(ctx, []uint{id})
+		return s.policies.rebuildPoliciesForMenus(ctx, []uint{id})
 	}
 	// Name, path, permission or visibility may have changed.
-	cache.ClearAllPermissionCache()
+	s.cache.ClearAllPermissionCache()
 	return nil
 }
 
@@ -199,7 +206,7 @@ func (s *MenuService) Delete(ctx context.Context, id uint) error {
 	if err := s.menuRepo.Delete(ctx, id); err != nil {
 		return err
 	}
-	return rebuildRolePolicies(ctx, roles)
+	return s.policies.rebuildRolePolicies(ctx, roles)
 }
 
 // validateParent: the parent must be the root (0) or an existing directory or
@@ -245,7 +252,7 @@ func (s *MenuService) validateParent(ctx context.Context, id, parentID uint) err
 // would otherwise insert as blank API records.
 func (s *MenuService) checkAPIIDs(ctx context.Context, ids []uint) ([]uint, error) {
 	ids = uniqueIDs(ids)
-	n, err := repository.NewApiRepo().CountIDs(ctx, ids)
+	n, err := s.apiRepo.CountIDs(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -270,8 +277,7 @@ func (s *MenuService) GetTree(ctx context.Context) ([]*model.SysMenu, error) {
 }
 
 func (s *MenuService) GetUserMenuTree(ctx context.Context, userID uint) ([]*model.SysMenu, error) {
-	userDAO := repository.NewUserRepo()
-	user, err := userDAO.GetByID(ctx, userID)
+	user, err := s.userRepo.GetByID(ctx, userID)
 	if err != nil {
 		return nil, notFoundOr(err, "用户不存在")
 	}
@@ -314,8 +320,7 @@ func (s *MenuService) GetUserMenuTree(ctx context.Context, userID uint) ([]*mode
 
 // GetUserPermissions returns all permission identifiers (including buttons) for a user.
 func (s *MenuService) GetUserPermissions(ctx context.Context, userID uint) ([]string, error) {
-	userDAO := repository.NewUserRepo()
-	user, err := userDAO.GetByID(ctx, userID)
+	user, err := s.userRepo.GetByID(ctx, userID)
 	if err != nil {
 		return nil, notFoundOr(err, "用户不存在")
 	}

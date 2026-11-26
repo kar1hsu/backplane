@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 
+	"github.com/kar1hsu/backplane/internal/database"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -90,16 +91,30 @@ func (q *QueryOptions) applyAll(db *gorm.DB) *gorm.DB {
 
 // BaseRepo provides generic, context-aware CRUD for model T. Embed it in a
 // concrete repo; all methods honor transactions carried in ctx (see Transaction).
-type BaseRepo[T any] struct{}
+type BaseRepo[T any] struct {
+	db *gorm.DB
+}
+
+func NewBase[T any](db *gorm.DB) BaseRepo[T] {
+	return BaseRepo[T]{db: db}
+}
+
+func (r BaseRepo[T]) DB(ctx context.Context) *gorm.DB {
+	return database.WithContext(ctx, r.db)
+}
+
+func (r BaseRepo[T]) Transaction(ctx context.Context, fn func(context.Context) error) error {
+	return database.Transaction(ctx, r.db, fn)
+}
 
 func (r BaseRepo[T]) Create(ctx context.Context, m *T) error {
-	return DB(ctx).Create(m).Error
+	return r.DB(ctx).Create(m).Error
 }
 
 // GetByID loads by primary key, optionally preloading associations. The error
 // (incl. gorm.ErrRecordNotFound) is returned as-is, not masked.
 func (r BaseRepo[T]) GetByID(ctx context.Context, id uint, preloads ...string) (*T, error) {
-	q := DB(ctx)
+	q := r.DB(ctx)
 	for _, p := range preloads {
 		q = q.Preload(p)
 	}
@@ -115,7 +130,7 @@ func (r BaseRepo[T]) GetByID(ctx context.Context, id uint, preloads ...string) (
 // so callers can errors.Is it — handy for "fetch by some unique column".
 func (r BaseRepo[T]) GetOne(ctx context.Context, q *QueryOptions) (*T, error) {
 	var m T
-	if err := q.applyAll(DB(ctx).Model(new(T))).First(&m).Error; err != nil {
+	if err := q.applyAll(r.DB(ctx).Model(new(T))).First(&m).Error; err != nil {
 		return nil, err
 	}
 	return &m, nil
@@ -126,24 +141,24 @@ func (r BaseRepo[T]) GetOne(ctx context.Context, q *QueryOptions) (*T, error) {
 // the full row.
 func (r BaseRepo[T]) Update(ctx context.Context, m *T, fields ...string) error {
 	if len(fields) == 0 {
-		return DB(ctx).Save(m).Error
+		return r.DB(ctx).Save(m).Error
 	}
-	return DB(ctx).Model(m).Select(fields).Updates(m).Error
+	return r.DB(ctx).Model(m).Select(fields).Updates(m).Error
 }
 
 func (r BaseRepo[T]) Delete(ctx context.Context, id uint) error {
 	var m T
-	return DB(ctx).Delete(&m, id).Error
+	return r.DB(ctx).Delete(&m, id).Error
 }
 
 func (r BaseRepo[T]) HardDelete(ctx context.Context, id uint) error {
 	var m T
-	return DB(ctx).Unscoped().Delete(&m, id).Error
+	return r.DB(ctx).Unscoped().Delete(&m, id).Error
 }
 
 func (r BaseRepo[T]) Count(ctx context.Context, q *QueryOptions) (int64, error) {
 	var total int64
-	if err := q.applyFilter(DB(ctx).Model(new(T))).Count(&total).Error; err != nil {
+	if err := q.applyFilter(r.DB(ctx).Model(new(T))).Count(&total).Error; err != nil {
 		return 0, err
 	}
 	return total, nil
@@ -167,7 +182,7 @@ func (r BaseRepo[T]) CountIDs(ctx context.Context, ids []uint) (int64, error) {
 		return 0, nil
 	}
 	var total int64
-	if err := DB(ctx).Model(new(T)).Where("id IN ?", ids).Count(&total).Error; err != nil {
+	if err := r.DB(ctx).Model(new(T)).Where("id IN ?", ids).Count(&total).Error; err != nil {
 		return 0, err
 	}
 	return total, nil
@@ -175,7 +190,7 @@ func (r BaseRepo[T]) CountIDs(ctx context.Context, ids []uint) (int64, error) {
 
 func (r BaseRepo[T]) List(ctx context.Context, q *QueryOptions) ([]T, error) {
 	var list []T
-	if err := q.applyAll(DB(ctx).Model(new(T))).Find(&list).Error; err != nil {
+	if err := q.applyAll(r.DB(ctx).Model(new(T))).Find(&list).Error; err != nil {
 		return nil, err
 	}
 	return list, nil
@@ -187,7 +202,7 @@ func (r BaseRepo[T]) PageList(ctx context.Context, page, pageSize int, q *QueryO
 		return nil, 0, err
 	}
 	var list []T
-	db := q.applyAll(DB(ctx).Model(new(T)))
+	db := q.applyAll(r.DB(ctx).Model(new(T)))
 	if err := db.Offset((page - 1) * pageSize).Limit(pageSize).Find(&list).Error; err != nil {
 		return nil, 0, err
 	}

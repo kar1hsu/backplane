@@ -10,11 +10,13 @@ import (
 )
 
 type APIService struct {
-	apiRepo *repository.ApiRepo
+	apiRepo  *repository.ApiRepo
+	menuRepo *repository.MenuRepo
+	policies *PolicyService
 }
 
-func NewAPIService() *APIService {
-	return &APIService{apiRepo: repository.NewApiRepo()}
+func NewAPIService(apiRepo *repository.ApiRepo, menuRepo *repository.MenuRepo, policies *PolicyService) *APIService {
+	return &APIService{apiRepo: apiRepo, menuRepo: menuRepo, policies: policies}
 }
 
 // The RBAC matcher compares methods exactly (r.act == p.act), so methods are
@@ -87,11 +89,11 @@ func (s *APIService) Update(ctx context.Context, op Operator, id uint, req *Upda
 
 // rebuildPoliciesForAPI re-syncs every role whose menus bind the API.
 func (s *APIService) rebuildPoliciesForAPI(ctx context.Context, apiID uint) error {
-	menuIDs, err := repository.NewMenuRepo().IDsByAPI(ctx, apiID)
+	menuIDs, err := s.menuRepo.IDsByAPI(ctx, apiID)
 	if err != nil {
 		return err
 	}
-	return rebuildPoliciesForMenus(ctx, menuIDs)
+	return s.policies.rebuildPoliciesForMenus(ctx, menuIDs)
 }
 
 func (s *APIService) Delete(ctx context.Context, op Operator, id uint) error {
@@ -99,14 +101,14 @@ func (s *APIService) Delete(ctx context.Context, op Operator, id uint) error {
 		return err
 	}
 	// Collect the affected menus before the delete unbinds them.
-	menuIDs, err := repository.NewMenuRepo().IDsByAPI(ctx, id)
+	menuIDs, err := s.menuRepo.IDsByAPI(ctx, id)
 	if err != nil {
 		return err
 	}
 	if err := s.apiRepo.Delete(ctx, id); err != nil {
 		return err
 	}
-	return rebuildPoliciesForMenus(ctx, menuIDs)
+	return s.policies.rebuildPoliciesForMenus(ctx, menuIDs)
 }
 
 func (s *APIService) List(ctx context.Context, page, pageSize int) ([]model.SysAPI, int64, error) {

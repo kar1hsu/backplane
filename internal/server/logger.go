@@ -4,10 +4,10 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/kar1hsu/backplane/internal/app"
+	"go.uber.org/zap"
 )
 
-func requestLogger() gin.HandlerFunc {
+func requestLogger(log *zap.SugaredLogger) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		start := time.Now()
 		path := c.Request.URL.Path
@@ -20,7 +20,7 @@ func requestLogger() gin.HandlerFunc {
 		clientIP := c.ClientIP()
 		method := c.Request.Method
 
-		app.Log.Infow("request",
+		log.Infow("request",
 			"status", status,
 			"method", method,
 			"path", path,
