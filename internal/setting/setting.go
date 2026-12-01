@@ -25,10 +25,10 @@ func (r *Reader) Get(ctx context.Context, key string) string {
 		return value
 	}
 	var row model.SysConfig
-	if err := r.db.WithContext(ctx).Select("value").Where(map[string]any{"key": key, "enabled": true}).Take(&row).Error; err != nil {
+	if err := r.db.WithContext(ctx).Select("value").Where(map[string]any{"key": key, "enabled": true}).Limit(1).Find(&row).Error; err != nil {
 		return ""
 	}
-	// Only the migration and Admin publish cache entries. A slow reader must
+	// Only Admin publishes cache entries. A slow reader must
 	// not put a stale value back after Admin has changed or disabled it.
 	return row.Value
 }

@@ -1,3 +1,4 @@
+import { siteName } from '@/site'
 import { createRouter, createWebHashHistory, type RouteRecordRaw } from 'vue-router'
 import { useTabStore } from '@/store/tab'
 
@@ -73,7 +74,7 @@ const router = createRouter({
 })
 
 router.beforeEach((to, _from, next) => {
-  document.title = `${to.meta.title || ''} - Backplane Admin`
+  document.title = `${to.meta.title || ''} - ${siteName}`
   const token = localStorage.getItem('token')
   if (!to.meta.noAuth && !token) {
     next('/login')

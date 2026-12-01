@@ -31,14 +31,20 @@ func AdminAuth(userRepo *repository.UserRepo, tokens *jwtpkg.Tokens, sessions *c
 		}
 
 		tokenString := parts[1]
-		if sessions.IsTokenBlacklisted(tokenString) {
-			response.Unauthorized(c, "Token 已失效，请重新登录")
-			return
-		}
-
 		claims, err := tokens.ParseToken(tokenString)
 		if err != nil {
 			response.Unauthorized(c, "Token 无效或已过期")
+			return
+		}
+
+		revoked, err := sessions.IsTokenBlacklisted(tokenString)
+		if err != nil {
+			_ = c.Error(err)
+			response.Unavailable(c, "暂时无法校验会话，请稍后重试")
+			return
+		}
+		if revoked {
+			response.Unauthorized(c, "Token 已失效，请重新登录")
 			return
 		}
 

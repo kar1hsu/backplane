@@ -1,0 +1,59 @@
+# Merge with docker-compose.yaml for a single host using the bundled PostgreSQL.
+x-postgres-connection: &postgres-connection
+  DATABASE_DRIVER: postgres
+  DATABASE_HOST: pgsql
+  DATABASE_PORT: "5432"
+  DATABASE_USERNAME: ${POSTGRES_USER:-backplane}
+  DATABASE_PASSWORD: ${POSTGRES_PASSWORD:?set in deploy/.env}
+  DATABASE_DBNAME: ${POSTGRES_DB:-backplane}
+
+services:
+  mysql:
+    profiles: [mysql]
+
+  pgsql:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: "${POSTGRES_USER:-backplane}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?set in deploy/.env}"
+      POSTGRES_DB: "${POSTGRES_DB:-backplane}"
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8"
+    ports:
+      - "127.0.0.1:15432:5432"
+    volumes:
+      - pgsql_data:/var/lib/postgresql
+    command:
+      - postgres
+      - -c
+      - timezone=${TZ:-Asia/Shanghai}
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -h 127.0.0.1 -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  migrate:
+    depends_on: !override
+      pgsql:
+        condition: service_healthy
+    environment: *postgres-connection
+
+  api:
+    environment: *postgres-connection
+
+  admin:
+    environment: *postgres-connection
+
+  worker:
+    environment: *postgres-connection
+
+  scheduler:
+    environment: *postgres-connection
+
+volumes:
+  pgsql_data:

@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
@@ -22,7 +23,7 @@ import (
 // Roles must come from the DB on every request: only enabled roles count, and
 // a disabled account or bumped token version locks the session out.
 func TestAdminAuthLoadsSessionFromDB(t *testing.T) {
-	db, tokens, sessions := setupAdminAuthEnv(t)
+	db, tokens, sessions, redisServer := setupAdminAuthEnv(t)
 
 	editor := model.SysRole{Name: "Editor", Code: "editor", Status: 1}
 	auditor := model.SysRole{Name: "Auditor", Code: "auditor", Status: 1}
@@ -73,9 +74,27 @@ func TestAdminAuthLoadsSessionFromDB(t *testing.T) {
 	if got := call(token); got.Code != http.StatusUnauthorized {
 		t.Fatalf("disabled user status = %d, want 401", got.Code)
 	}
+	if err := db.Model(&user).Update("status", 1).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := sessions.BlacklistToken(token, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if got := call(token); got.Code != http.StatusUnauthorized {
+		t.Fatalf("revoked token status = %d, want 401", got.Code)
+	}
+	redisServer.SetError("ERR unavailable")
+	if got := call(token); got.Code != http.StatusServiceUnavailable {
+		t.Fatalf("session store unavailable status = %d, want 503", got.Code)
+	}
+	redisServer.SetError("")
+	if got := call(token); got.Code != http.StatusUnauthorized {
+		t.Fatalf("revoked token after recovery status = %d, want 401", got.Code)
+	}
+
 }
 
-func setupAdminAuthEnv(t *testing.T) (*gorm.DB, *jwtpkg.Tokens, *admincache.Cache) {
+func setupAdminAuthEnv(t *testing.T) (*gorm.DB, *jwtpkg.Tokens, *admincache.Cache, *miniredis.Miniredis) {
 	t.Helper()
 
 	db, err := gorm.Open(sqlite.Open("file:admin_auth_test?mode=memory&cache=shared"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
@@ -94,7 +113,7 @@ func setupAdminAuthEnv(t *testing.T) (*gorm.DB, *jwtpkg.Tokens, *admincache.Cach
 	server := miniredis.RunT(t)
 	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
 	t.Cleanup(func() { _ = client.Close() })
-	return db, tokens, admincache.New(cache.NewRedisStore(client, "auth-test:"))
+	return db, tokens, admincache.New(cache.NewRedisStore(client, "auth-test:")), server
 }
 
 func mustToken(t *testing.T, tokens *jwtpkg.Tokens, userID uint, username string, version int) string {

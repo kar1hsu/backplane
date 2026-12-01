@@ -1,51 +1,41 @@
 package migration
 
 import (
+	"io"
 	"testing"
 
 	"github.com/kar1hsu/backplane/internal/model"
+	"go.uber.org/zap"
 )
 
-func TestRuntimeSettingsSQLSeedsEmptyDatabaseAndPreservesEdits(t *testing.T) {
+func TestFreshInstallHasEmptySettingsAndDictionaries(t *testing.T) {
 	db := setupSeedTest(t)
-	if err := applySQLMigrations(db, "data"); err != nil {
-		t.Fatal(err)
-	}
-	var settings []model.SysConfig
-	if err := db.Order("id").Find(&settings).Error; err != nil {
-		t.Fatal(err)
-	}
-	if len(settings) != 12 {
-		t.Fatalf("seeded %d settings, want 12", len(settings))
-	}
-	groups := map[string]int{}
-	for _, s := range settings {
-		groups[s.Group]++
-		if !s.Editable || !s.Builtin || !s.Enabled || s.Revision != 1 || s.Name == "" || s.Type == "" || s.CreatedAt.IsZero() || s.UpdatedAt.IsZero() {
-			t.Fatalf("incomplete seed metadata for %q: %+v", s.Key, s)
-		}
-	}
-	if len(groups) != 4 || groups["站点"] != 6 || groups["用户"] != 2 || groups["安全"] != 3 || groups["日志"] != 1 {
-		t.Fatalf("unexpected group counts: %v", groups)
-	}
-	first, last := settings[0], settings[len(settings)-1]
-	if first.Key != "site.name" || first.Name != "站点名称" || first.Value != "Backplane Admin" ||
-		last.Key != "log.operation_retain_days" || last.Type != "int" || last.Value != "30" {
-		t.Fatalf("unexpected first/last seed: %+v, %+v", first, last)
-	}
-
-	changes := map[string]any{"group": "custom", "value": "Local Admin", "editable": false, "enabled": false, "revision": 9}
-	if err := db.Model(&first).Updates(changes).Error; err != nil {
+	if err := seedData(db, zap.NewNop().Sugar(), io.Discard, "test-password"); err != nil {
 		t.Fatal(err)
 	}
 	if err := applySQLMigrations(db, "data"); err != nil {
 		t.Fatal(err)
 	}
-	var after model.SysConfig
-	if err := db.First(&after, first.ID).Error; err != nil {
+	for _, table := range []string{"sys_config", "sys_dictionary", "sys_dictionary_item"} {
+		catalogCount(t, db, "SELECT COUNT(*) FROM "+table, 0)
+	}
+	custom := model.SysConfig{Key: "site.name", Value: "Local Admin", Type: "string"}
+	if err := db.Create(&custom).Error; err != nil {
 		t.Fatal(err)
 	}
-	if after.Group != "custom" || after.Value != "Local Admin" || after.Editable || after.Enabled || after.Revision != 9 {
-		t.Fatalf("repeat changed administrator edits: %+v", after)
+	dictionary := model.SysDictionary{Code: "custom", Name: "自定义", Items: []model.SysDictionaryItem{{Value: "x", Label: "X"}}}
+	if err := db.Create(&dictionary).Error; err != nil {
+		t.Fatal(err)
 	}
+	// An existing installation may have recorded the former seed file.
+	const previousSeed = "333a08d6054ca854e9afc69ef554128ffbcc632d779805464a4b36f7eb93dabe"
+	if err := db.Exec("UPDATE backplane_schema_migrations SET checksum = ? WHERE stage = 'data' AND version = 3", previousSeed).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := applySQLMigrations(db, "data"); err != nil {
+		t.Fatal(err)
+	}
+	catalogCount(t, db, "SELECT COUNT(*) FROM sys_dictionary WHERE code = 'custom'", 1)
+	catalogCount(t, db, "SELECT COUNT(*) FROM sys_dictionary_item WHERE label = 'X'", 1)
+	catalogCount(t, db, "SELECT COUNT(*) FROM sys_config WHERE value = 'Local Admin'", 1)
 }

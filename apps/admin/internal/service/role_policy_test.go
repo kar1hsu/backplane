@@ -95,11 +95,45 @@ func TestSetMenusSynchronizesCasbinPolicies(t *testing.T) {
 		t.Fatalf("associated menus = %+v", associatedMenus)
 	}
 
-	// Policies must be persisted by auto-save alone (no SavePolicy): a fresh
+	// Policies must persist in the same transaction as the menu assignment. A fresh
 	// enforcer loading from the same DB sees exactly the latest rules.
 	reloaded := newGormEnforcer(t, f.db)
 	assertEnforced(t, reloaded, "editor", "/admin/configs", "PUT", true)
 	assertEnforced(t, reloaded, "editor", "/admin/users/42", "GET", false)
+}
+
+// A database error after removal of the old rules must preserve the menu
+// assignment, stored grants and the enforcer used by live requests.
+func TestPolicyWriteFailureRollsBackMenusAndDirectGrants(t *testing.T) {
+	f := setupServiceFixture(t)
+	ctx := context.Background()
+	role := model.SysRole{Name: "Editor", Code: "editor"}
+	old := model.SysMenu{Name: "Old", APIs: []model.SysAPI{{Path: "/old", Method: "GET"}}}
+	next := model.SysMenu{Name: "Next", APIs: []model.SysAPI{{Path: "/next", Method: "GET"}}}
+	f.mustCreate(t, &role)
+	f.mustCreate(t, &old)
+	f.mustCreate(t, &next)
+	if err := f.roles.SetMenus(ctx, superAdmin, role.ID, []uint{old.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Exec(`CREATE TRIGGER reject_rule BEFORE INSERT ON casbin_rule
+		BEGIN SELECT RAISE(ABORT, 'injected rule write failure'); END`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.roles.SetMenus(ctx, superAdmin, role.ID, []uint{next.ID}); err == nil {
+		t.Fatal("menu assignment succeeded after rule write failed")
+	}
+	if err := f.roles.SetAPIs(ctx, superAdmin, role.ID, []RoleAPIItem{{Path: "/next", Method: "GET"}}); err == nil {
+		t.Fatal("direct grant succeeded after rule write failed")
+	}
+	menus, err := f.roles.roleRepo.GetMenusByRoleID(ctx, role.ID)
+	if err != nil || len(menus) != 1 || menus[0].ID != old.ID {
+		t.Fatalf("menu assignment after rollback = %+v, %v", menus, err)
+	}
+	for _, e := range []*casbin.SyncedEnforcer{f.enforcer, newGormEnforcer(t, f.db)} {
+		assertEnforced(t, e, role.Code, "/old", "GET", true)
+		assertEnforced(t, e, role.Code, "/next", "GET", false)
+	}
 }
 
 // Seed menus share APIs (用户详情 and 编辑用户 both grant GET /admin/users/:id).
@@ -215,7 +249,7 @@ func setupServiceFixture(t *testing.T) *serviceFixture {
 	return &serviceFixture{
 		db: db, enforcer: enforcer,
 		roles:   NewRoleService(roles, menus, policies),
-		menus:   NewMenuService(menus, roles, apis, users, policies, sessions),
+		menus:   NewMenuService(menus, roles, apis, users, policies),
 		apis:    NewAPIService(apis, menus, policies),
 		users:   NewUserService(users, roles, settings, sessions),
 		configs: NewConfigService(repository.NewConfigRepo(db), settingCache),

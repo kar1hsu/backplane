@@ -23,9 +23,8 @@ func (c *Cache) BlacklistToken(token string, expiration time.Duration) error {
 	return c.store.Set("token:blacklist:"+token, "1", expiration)
 }
 
-func (c *Cache) IsTokenBlacklisted(token string) bool {
-	val, err := c.store.Get("token:blacklist:" + token)
-	return err == nil && val == "1"
+func (c *Cache) IsTokenBlacklisted(token string) (bool, error) {
+	return c.store.Exists("token:blacklist:" + token)
 }
 
 // ── User Permission Cache ──

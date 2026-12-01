@@ -1,6 +1,7 @@
 package router
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -28,7 +29,7 @@ func TestAdminRoutesAndStaticFallback(t *testing.T) {
 	router, err := newRouter(fstest.MapFS{
 		"index.html":    {Data: []byte(index)},
 		"assets/app.js": {Data: []byte(asset)},
-	}, config.ServerConfig{Mode: gin.TestMode}, nil, zap.NewNop().Sugar(), testAdminRoutes(), testModule{})
+	}, config.ServerConfig{Mode: gin.TestMode}, nil, zap.NewNop().Sugar(), nil, testAdminRoutes(), testModule{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,13 +65,38 @@ func TestAdminRoutesAndStaticFallback(t *testing.T) {
 	}
 }
 
+func TestAdminIndexUsesCurrentSiteName(t *testing.T) {
+	index := "<html><title>Backplane Admin</title></html>"
+	name := ""
+	router, err := newRouter(fstest.MapFS{"index.html": {Data: []byte(index)}},
+		config.ServerConfig{Mode: gin.TestMode}, nil, zap.NewNop().Sugar(),
+		func(context.Context) string { return name }, testAdminRoutes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ path, name, title string }{
+		{"/", "", "Backplane Admin"},
+		{"/index.html", "A & B <Panel>", "A &amp; B &lt;Panel&gt;"},
+		{"/dashboard", "第二个名称", "第二个名称"},
+		{"/", "  ", "Backplane Admin"},
+	} {
+		name = tc.name
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, tc.path, nil))
+		if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" ||
+			!strings.Contains(w.Body.String(), "<title>"+tc.title+"</title>") {
+			t.Fatalf("GET %s returned %d %q", tc.path, w.Code, w.Body.String())
+		}
+	}
+}
+
 func TestAdminCORS(t *testing.T) {
 	const adminOrigin = "https://admin.example.com"
 	const apiOrigin = "https://api.example.com"
 	dist := fstest.MapFS{"index.html": {Data: []byte("<html>Admin</html>")}}
 	cfg := config.ServerConfig{Mode: gin.TestMode}
 	log := zap.NewNop().Sugar()
-	router, err := newRouter(dist, cfg, []string{adminOrigin}, log, testAdminRoutes())
+	router, err := newRouter(dist, cfg, []string{adminOrigin}, log, nil, testAdminRoutes())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +130,7 @@ func TestAdminCORS(t *testing.T) {
 		}
 	}
 
-	openRouter, err := newRouter(dist, cfg, []string{}, log, testAdminRoutes())
+	openRouter, err := newRouter(dist, cfg, []string{}, log, nil, testAdminRoutes())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +144,7 @@ func TestAdminCORS(t *testing.T) {
 }
 
 func TestAdminRouterRejectsInvalidCORSOrigin(t *testing.T) {
-	_, err := newRouter(fstest.MapFS{}, config.ServerConfig{Mode: gin.TestMode}, []string{"example.com"}, zap.NewNop().Sugar(), testAdminRoutes())
+	_, err := newRouter(fstest.MapFS{}, config.ServerConfig{Mode: gin.TestMode}, []string{"example.com"}, zap.NewNop().Sugar(), nil, testAdminRoutes())
 	if err == nil || !strings.Contains(err.Error(), "admin.cors.allow_origins") {
 		t.Fatalf("newRouter() error = %v, want Admin CORS origin error", err)
 	}

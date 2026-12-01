@@ -2,21 +2,16 @@ package migration
 
 import (
 	"bytes"
-	"context"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 
-	"github.com/alicebob/miniredis/v2"
 	gormadapter "github.com/casbin/gorm-adapter/v3"
 	"github.com/glebarez/sqlite"
-	"github.com/kar1hsu/backplane/internal/cache"
 	"github.com/kar1hsu/backplane/internal/model"
 	"github.com/kar1hsu/backplane/internal/password"
-	"github.com/kar1hsu/backplane/internal/setting"
-	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -99,52 +94,6 @@ func TestMigrationRetainsCasbinPolicy(t *testing.T) {
 	var stored gormadapter.CasbinRule
 	if err := db.First(&stored, rule.ID).Error; err != nil || stored != rule {
 		t.Fatalf("existing policy after migration = %+v, %v", stored, err)
-	}
-}
-
-func TestSQLSettingsRetainExistingValuesAndRefreshCache(t *testing.T) {
-	db := setupSeedTest(t)
-	custom := model.SysConfig{Key: "site.name", Value: "custom name", Type: "string"}
-	deleted := model.SysConfig{Key: "site.logo", Value: "old logo", Type: "string"}
-	if err := db.Create(&[]model.SysConfig{custom, deleted}).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Where(map[string]any{"key": deleted.Key}).Delete(&model.SysConfig{}).Error; err != nil {
-		t.Fatal(err)
-	}
-
-	ctx := context.Background()
-	mini := miniredis.RunT(t)
-	redisClient := redis.NewClient(&redis.Options{Addr: mini.Addr()})
-	t.Cleanup(func() { _ = redisClient.Close() })
-	settingsCache := setting.NewCache(cache.NewRedisStore(redisClient, "seed-test:"))
-	if err := settingsCache.Set(custom.Key, "stale name"); err != nil {
-		t.Fatal(err)
-	}
-	for range 2 {
-		if err := applySQLMigrations(db, "data"); err != nil {
-			t.Fatalf("settings migration: %v", err)
-		}
-		if err := settingsCache.RefreshAll(ctx, db); err != nil {
-			t.Fatalf("refresh migrated settings: %v", err)
-		}
-	}
-	if value, found := settingsCache.Get(custom.Key); !found || value != custom.Value {
-		t.Fatalf("cached site.name = %q, found %v; want %q", value, found, custom.Value)
-	}
-	var stored model.SysConfig
-	if err := db.Unscoped().Where(map[string]any{"key": deleted.Key}).First(&stored).Error; err != nil {
-		t.Fatal(err)
-	}
-	if !stored.DeletedAt.Valid || stored.Value != deleted.Value {
-		t.Fatalf("historical setting was changed: %+v", stored)
-	}
-	var resourceDomain model.SysConfig
-	if err := db.Where(map[string]any{"key": setting.ResourceDomainKey}).First(&resourceDomain).Error; err != nil {
-		t.Fatal(err)
-	}
-	if !resourceDomain.Builtin || !resourceDomain.Editable || !resourceDomain.Enabled || resourceDomain.Revision != 1 {
-		t.Fatalf("resource domain default was not seeded with its metadata: %+v", resourceDomain)
 	}
 }
 

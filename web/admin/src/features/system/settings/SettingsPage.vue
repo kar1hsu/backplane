@@ -9,6 +9,8 @@ import { formatSettingJson } from './format-json'
 import ConfigDrawer from './ConfigDrawer.vue'
 import ConfigValueInput from './ConfigValueInput.vue'
 
+defineOptions({ name: 'SystemConfig' })
+
 const user = useUserStore()
 const canRead = ref(false)
 const forbidden = ref(false)

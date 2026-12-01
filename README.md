@@ -12,7 +12,7 @@ Backplane 是一个可以直接用于业务开发的 Go 模块化后台管理框
 
 ## 界面预览
 
-截图基于本版的首次安装数据，另行添加了用于演示的用户、角色和字典。
+截图基于本版的首次安装数据，另行添加了用于演示的用户、角色、系统配置和字典。
 
 | 登录 | 控制台 |
 | --- | --- |
@@ -78,6 +78,8 @@ docker compose up -d --build api admin worker scheduler
 
 Admin 默认在 `127.0.0.1:8081` 提供 Vue 后台和 `/admin/*` 管理接口。API 默认使用 `8080`。宿主机端口由 `.env` 中的 `API_PORT` 和 `ADMIN_PORT` 控制，`ADMIN_BIND_ADDRESS` 控制管理端的绑定地址。MySQL、PostgreSQL 和 Redis 的宿主机端口只绑定在本机。[后台登录](http://127.0.0.1:8081/#/login) · [API 健康检查](http://127.0.0.1:8080/api/health)
 
+使用内置 PostgreSQL 时，需要支持 `!override` 的 Docker Compose。在 `deploy/.env` 设置 `COMPOSE_FILE=docker-compose.yaml:docker-compose.postgres.yaml` 和 `POSTGRES_PASSWORD`，然后使用上面的启动命令。迁移会等待 PostgreSQL 就绪。[Compose 覆盖规则](https://docs.docker.com/reference/compose-file/merge/#replace-value)
+
 API 和 Admin 共用数据库和 Redis。当前版本已完成迁移且依赖正在运行时，可在 `deploy` 目录选择对应命令更新 API 或 Admin。
 
 ```bash
@@ -87,11 +89,11 @@ docker compose up -d --build --no-deps admin
 
 如需只构建镜像，可在 `deploy` 目录执行 `docker compose build api` 或 `docker compose build admin`。
 
-`migrate` 按版本执行 MySQL 或 PostgreSQL 的 SQL 脚本，并初始化基础权限、默认配置和超级管理员 `admin`。初始密码取自 `ADMIN_PASSWORD`，留空时可在首次初始化后通过 `docker compose logs migrate` 查看随机密码。登录后请修改密码。
+`migrate` 按版本执行 MySQL 或 PostgreSQL 的 SQL 脚本，并初始化基础权限和超级管理员 `admin`。初始密码取自 `ADMIN_PASSWORD`，留空时可在首次初始化后通过 `docker compose logs migrate` 查看随机密码。登录后请修改密码。
 
 首次安装时，「系统管理」按系统配置、数据字典、操作日志的顺序显示这三个菜单。升级时，原有配置默认启用，迁移保留已有配置值、菜单和角色授权。新增的数据字典入口追加到系统配置所在的菜单分组，权限授予 `admin` 角色，其他角色可在「角色管理」中分配。旧的 `GET /api/configs/public` 已移除。[字典及权限迁移 SQL](apps/migrate/internal/migration/sql/common/data/0002_dictionary_resources.sql)
 
-站点、用户、安全和日志的 12 条内置配置由同一份 SQL 提供。它只补充缺失的键，包括自定义名称、值和历史删除状态在内的已有记录都予以保留。首次安装的菜单、API 和角色绑定也由 SQL 初始化，初始管理员密码在安装时生成或从环境读取，再以 bcrypt 哈希写入。[配置初始数据](apps/migrate/internal/migration/sql/common/data/0003_runtime_settings.sql) · [首次安装 SQL](apps/migrate/internal/migration/sql/common/bootstrap)
+新安装的系统配置、数据字典和字典项均为空，可在后台按需创建。创建并启用字符串配置 `site.name` 后，重新加载后台即可使用自定义站点名称。
 
 从仍使用 `server` 容器的旧版 Compose 升级时，保留原项目名和数据卷，切换前用旧 Compose 文件执行 `docker compose stop server` 释放 `8080`。已有反向代理应将 `/api/*` 发往 API，将 `/admin/*` 和后台页面、静态资源发往 Admin。
 

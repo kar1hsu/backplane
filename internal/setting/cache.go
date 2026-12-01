@@ -32,7 +32,7 @@ func (c *Cache) Delete(key string) error {
 	return c.store.HDel(configHashKey, key)
 }
 
-// RefreshAll warms the cache after migration and on an explicit admin refresh.
+// RefreshAll warms the cache at Admin startup and on an explicit Admin refresh.
 func (c *Cache) RefreshAll(ctx context.Context, db *gorm.DB) error {
 	var rows []struct{ Key, Value string }
 	if err := db.WithContext(ctx).Model(&model.SysConfig{}).Select("key", "value").Where("enabled = ?", true).Find(&rows).Error; err != nil {

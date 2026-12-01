@@ -66,22 +66,27 @@ func Run(ctx context.Context, configFile string) error {
 	menus := repository.NewMenuRepo(db)
 	apis := repository.NewApiRepo(db)
 	operationLogs := sharedrepo.NewOperationLogRepo(db)
-	configs := repository.NewConfigRepo(db)
+	configs := service.NewConfigService(repository.NewConfigRepo(db), settingCache)
+	if err := configs.Refresh(ctx, ""); err != nil {
+		return fmt.Errorf("initialize settings cache: %w", err)
+	}
 
 	audit := middleware.NewAuditLog(operationLogs, log)
 	policies := service.NewPolicyService(roles, menus, enforcer, sessions)
 	userService := service.NewUserService(users, roles, settings, sessions)
-	menuService := service.NewMenuService(menus, roles, apis, users, policies, sessions)
+	menuService := service.NewMenuService(menus, roles, apis, users, policies)
 	authService := service.NewAuthService(users, settings, sessions, tokens, log)
 
-	r, err := router.New(cfg.Server, cfg.CORSOrigins, log, router.Routes{
+	r, err := router.New(cfg.Server, cfg.CORSOrigins, log, func(ctx context.Context) string {
+		return settings.Get(ctx, setting.SiteNameKey)
+	}, router.Routes{
 		Auth:          handler.NewAuthHandler(authService, userService, menuService, sessions, audit),
 		Users:         handler.NewUserHandler(userService, log, tasks),
 		Roles:         handler.NewRoleHandler(service.NewRoleService(roles, menus, policies), log),
 		Menus:         handler.NewMenuHandler(menuService, log),
 		APIs:          handler.NewAPIHandler(service.NewAPIService(apis, menus, policies), log),
 		OperationLogs: handler.NewOperationLogHandler(service.NewOperationLogService(operationLogs), log),
-		Configs:       handler.NewConfigHandler(service.NewConfigService(configs, settingCache)),
+		Configs:       handler.NewConfigHandler(configs),
 		Dictionaries:  handler.NewDictionaryHandler(service.NewDictionaryService(repository.NewDictionaryRepo(db))),
 		Authenticate:  middleware.AdminAuth(users, tokens, sessions),
 		Audit:         audit.OperationLog(apis),

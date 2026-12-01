@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 
+	"github.com/casbin/casbin/v2"
+
 	"github.com/kar1hsu/backplane/apps/admin/internal/repository"
 	"github.com/kar1hsu/backplane/internal/model"
 	sharedrepo "github.com/kar1hsu/backplane/internal/repository"
@@ -60,55 +62,54 @@ func (s *APIService) Update(ctx context.Context, op Operator, id uint, req *Upda
 	if err := requireSuperAdmin(op, apiWriteForbiddenMsg); err != nil {
 		return err
 	}
-	api, err := s.apiRepo.GetByID(ctx, id)
-	if err != nil {
-		return notFoundOr(err, "API 不存在")
-	}
-	oldPath, oldMethod := api.Path, api.Method
-	if req.Path != "" {
-		api.Path = req.Path
-	}
-	if req.Method != "" {
-		api.Method = strings.ToUpper(req.Method)
-	}
-	if req.Group != "" {
-		api.Group = req.Group
-	}
-	if req.Description != "" {
-		api.Description = req.Description
-	}
-	if err := s.apiRepo.Update(ctx, api); err != nil {
-		return err
-	}
-	if api.Path == oldPath && api.Method == oldMethod {
-		return nil
-	}
-	// Roles were granted the old path/method; re-grant what their menus bind.
-	return s.rebuildPoliciesForAPI(ctx, id)
-}
-
-// rebuildPoliciesForAPI re-syncs every role whose menus bind the API.
-func (s *APIService) rebuildPoliciesForAPI(ctx context.Context, apiID uint) error {
-	menuIDs, err := s.menuRepo.IDsByAPI(ctx, apiID)
-	if err != nil {
-		return err
-	}
-	return s.policies.rebuildPoliciesForMenus(ctx, menuIDs)
+	return s.policies.update(ctx, func(ctx context.Context, enforcer *casbin.Enforcer) error {
+		api, err := s.apiRepo.GetByID(ctx, id)
+		if err != nil {
+			return notFoundOr(err, "API 不存在")
+		}
+		oldPath, oldMethod := api.Path, api.Method
+		if req.Path != "" {
+			api.Path = req.Path
+		}
+		if req.Method != "" {
+			api.Method = strings.ToUpper(req.Method)
+		}
+		if req.Group != "" {
+			api.Group = req.Group
+		}
+		if req.Description != "" {
+			api.Description = req.Description
+		}
+		if err := s.apiRepo.Update(ctx, api); err != nil {
+			return err
+		}
+		if api.Path == oldPath && api.Method == oldMethod {
+			return nil
+		}
+		// Roles were granted the old path/method; re-grant what their menus bind.
+		menuIDs, err := s.menuRepo.IDsByAPI(ctx, id)
+		if err != nil {
+			return err
+		}
+		return s.policies.rebuildPoliciesForMenus(ctx, enforcer, menuIDs)
+	})
 }
 
 func (s *APIService) Delete(ctx context.Context, op Operator, id uint) error {
 	if err := requireSuperAdmin(op, apiWriteForbiddenMsg); err != nil {
 		return err
 	}
-	// Collect the affected menus before the delete unbinds them.
-	menuIDs, err := s.menuRepo.IDsByAPI(ctx, id)
-	if err != nil {
-		return err
-	}
-	if err := s.apiRepo.Delete(ctx, id); err != nil {
-		return err
-	}
-	return s.policies.rebuildPoliciesForMenus(ctx, menuIDs)
+	return s.policies.update(ctx, func(ctx context.Context, enforcer *casbin.Enforcer) error {
+		// Collect the affected menus before the delete unbinds them.
+		menuIDs, err := s.menuRepo.IDsByAPI(ctx, id)
+		if err != nil {
+			return err
+		}
+		if err := s.apiRepo.Delete(ctx, id); err != nil {
+			return err
+		}
+		return s.policies.rebuildPoliciesForMenus(ctx, enforcer, menuIDs)
+	})
 }
 
 func (s *APIService) List(ctx context.Context, page, pageSize int) ([]model.SysAPI, int64, error) {

@@ -50,6 +50,24 @@ jobs:
           WORKER_REPLICAS=3 docker compose --env-file deploy/.env.example -f deploy/docker-compose.yaml config --format json |
             jq -e '.services | (.worker.scale == 3) and ([.api, .admin, .scheduler, .migrate] | all((.scale // .deploy.replicas // 1) == 1))'
 
+      - name: Check bundled database dependencies and connection settings
+        env:
+          REDIS_PASSWORD: ci-redis
+          POSTGRES_PASSWORD: ci-postgres
+        run: |
+          for db in mysql pgsql; do
+            files=(-f deploy/docker-compose.yaml)
+            if [[ "$db" == pgsql ]]; then files+=(-f deploy/docker-compose.postgres.yaml); fi
+            docker compose --env-file deploy/.env.example "${files[@]}" config --format json |
+              jq -e --arg db "$db" '.services |
+                (.migrate.depends_on | keys == [$db]) and
+                (.migrate.depends_on[$db].condition == "service_healthy") and
+                ([.api,.admin,.worker,.scheduler] | all(.depends_on.redis.condition == "service_healthy" and
+                  .depends_on.migrate.condition == "service_completed_successfully")) and
+                ([.api,.admin,.worker,.scheduler,.migrate] | all(.environment.DATABASE_HOST == $db)) and
+                (if $db == "pgsql" then .mysql == null else .pgsql == null end)'
+          done
+
       - name: Validate Compose with external database and Redis
         env:
           DATABASE_DRIVER: postgres
@@ -68,13 +86,12 @@ jobs:
           MYSQL_ROOT_PASSWORD: ci-mysql
           POSTGRES_PASSWORD: ci-postgres
           REDIS_PASSWORD: ci-redis
-          REDIS_PORT: "16379"
           SEED_ADMIN_PASSWORD: ci-migration-password
           DATABASE_LOG_LEVEL: error
         run: |
-          compose=(docker compose -p backplane-ci-migrations --env-file deploy/.env.example -f deploy/docker-compose.yaml)
+          compose=(docker compose -p backplane-ci-migrations --env-file deploy/.env.example -f deploy/docker-compose.yaml -f deploy/docker-compose.postgres.yaml --profile mysql)
           trap '"${compose[@]}" down --volumes' EXIT
-          "${compose[@]}" up -d --wait mysql pgsql redis
+          "${compose[@]}" up -d --wait mysql pgsql
           cp config/config.yaml.example "$RUNNER_TEMP/migration.yaml"
           for pass in 1 2; do
             DATABASE_DRIVER=mysql DATABASE_PORT=13306 DATABASE_USERNAME=root DATABASE_PASSWORD="$MYSQL_ROOT_PASSWORD" \
@@ -82,6 +99,10 @@ jobs:
             DATABASE_DRIVER=postgres DATABASE_PORT=15432 DATABASE_USERNAME=backplane DATABASE_PASSWORD="$POSTGRES_PASSWORD" \
               "$RUNNER_TEMP/backplane-migrate" -config "$RUNNER_TEMP/migration.yaml"
           done
+
+          empty_tables='SELECT (SELECT COUNT(*) FROM sys_config) + (SELECT COUNT(*) FROM sys_dictionary) + (SELECT COUNT(*) FROM sys_dictionary_item)'
+          test "$("${compose[@]}" exec -T -e MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql mysql -uroot -Nse "$empty_tables" backplane)" = 0
+          test "$("${compose[@]}" exec -T pgsql psql -U backplane -d backplane -Atc "$empty_tables")" = 0
 
       - name: Inspect Docker build targets
         run: docker buildx build --call=targets -f deploy/Dockerfile .

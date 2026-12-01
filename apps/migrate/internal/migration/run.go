@@ -1,15 +1,12 @@
 package migration
 
 import (
-	"context"
 	"fmt"
 	"os"
 
-	"github.com/kar1hsu/backplane/internal/cache"
 	"github.com/kar1hsu/backplane/internal/config"
 	"github.com/kar1hsu/backplane/internal/database"
 	"github.com/kar1hsu/backplane/internal/logging"
-	"github.com/kar1hsu/backplane/internal/setting"
 	"github.com/spf13/viper"
 	"gorm.io/gorm"
 )
@@ -45,15 +42,6 @@ func Run(cfgFile string) error {
 	}
 	defer func() { _ = database.Close(db) }()
 	log.Info("database connected")
-	ctx := context.Background()
-	redisClient, err := cache.Open(ctx, cfg.Redis)
-	if err != nil {
-		return fmt.Errorf("init redis: %w", err)
-	}
-	defer func() { _ = redisClient.Close() }()
-	log.Info("redis connected")
-	settingsCache := setting.NewCache(cache.NewRedisStore(redisClient, cfg.Redis.KeyPrefix))
-
 	if err := withMigrationLock(db, func(db *gorm.DB) error {
 		if err := applySQLMigrations(db, "schema"); err != nil {
 			return fmt.Errorf("migrate database schema: %w", err)
@@ -64,7 +52,7 @@ func Run(cfgFile string) error {
 		if err := applySQLMigrations(db, "data"); err != nil {
 			return fmt.Errorf("migrate built-in data: %w", err)
 		}
-		return settingsCache.RefreshAll(ctx, db)
+		return nil
 	}); err != nil {
 		return err
 	}

@@ -156,6 +156,8 @@ import {
 } from '@/api/operationLog'
 import { useUserStore } from '@/store/user'
 
+defineOptions({ name: 'SystemOperLog' })
+
 const userStore = useUserStore()
 
 const loading = ref(false)

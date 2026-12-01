@@ -12,7 +12,7 @@ This guide covers the `2.0.0` branch and its Element Plus admin panel. This vers
 
 ## Screenshots
 
-The screenshots show a fresh installation with sample users, roles, and dictionaries added for demonstration.
+The screenshots show a fresh installation with sample users, roles, settings, and dictionaries added for demonstration.
 
 | Login | Dashboard |
 | --- | --- |
@@ -78,6 +78,8 @@ docker compose up -d --build api admin worker scheduler
 
 Admin serves the Vue panel and `/admin/*` at `127.0.0.1:8081` by default. The API uses port `8080`. Set `API_PORT` and `ADMIN_PORT` in `.env` to change the published ports. `ADMIN_BIND_ADDRESS` controls the host address for Admin. MySQL, PostgreSQL, and Redis publish their ports on loopback. [Admin login](http://127.0.0.1:8081/#/login) · [API health check](http://127.0.0.1:8080/api/health)
 
+For bundled PostgreSQL, use a Docker Compose version that supports `!override`. Set `COMPOSE_FILE=docker-compose.yaml:docker-compose.postgres.yaml` and `POSTGRES_PASSWORD` in `deploy/.env`, then use the startup command above. Migration waits for PostgreSQL to become healthy. [Compose override rules](https://docs.docker.com/reference/compose-file/merge/#replace-value)
+
 API and Admin share a database and Redis instance. Once the current version's migration has completed and its dependencies are running, use the corresponding command from `deploy` to update either service.
 
 ```bash
@@ -87,11 +89,11 @@ docker compose up -d --build --no-deps admin
 
 To build an image separately, run `docker compose build api` or `docker compose build admin` from `deploy`.
 
-The `migrate` job runs versioned SQL for MySQL or PostgreSQL and seeds permissions, default settings, and the `admin` account. Its initial password comes from `ADMIN_PASSWORD`. If the value is empty, retrieve the generated password with `docker compose logs migrate` after the first migration. Change it after signing in.
+The `migrate` job runs versioned SQL for MySQL or PostgreSQL and seeds permissions and the `admin` account. Its initial password comes from `ADMIN_PASSWORD`. If the value is empty, retrieve the generated password with `docker compose logs migrate` after the first migration. Change it after signing in.
 
 On a fresh installation, the System Management group lists Runtime Settings, Data Dictionaries, and Operation Logs in that order. On upgrade, existing settings start enabled and retain their stored values. The migration preserves existing menus and role grants and appends the new Data Dictionaries entry to the group containing Runtime Settings. It grants access to the `admin` role. Assign other roles access in Role Management. The former `GET /api/configs/public` endpoint has been removed. [Dictionary and permission migration SQL](apps/migrate/internal/migration/sql/common/data/0002_dictionary_resources.sql)
 
-One SQL file supplies the 12 built-in site, user, security, and log settings. It inserts missing keys and preserves existing names, values, and deletion status. First-install SQL also initializes menus, APIs, and role bindings. The installer hashes the generated or configured administrator password with bcrypt before inserting it. [Initial settings](apps/migrate/internal/migration/sql/common/data/0003_runtime_settings.sql) · [First-install SQL](apps/migrate/internal/migration/sql/common/bootstrap)
+Settings, dictionaries, and dictionary items start empty. Create them in Admin as needed. To change the panel name, enable a string setting named `site.name` and reload the panel.
 
 If your old Compose installation still uses the `server` container, keep the same project name and volumes. Before the cutover, run `docker compose stop server` with the old Compose file to free port `8080`. Route `/api/*` to the API and `/admin/*`, admin pages, and frontend assets to Admin in any existing reverse proxy.
 

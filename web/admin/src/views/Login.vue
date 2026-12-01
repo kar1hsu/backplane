@@ -1,7 +1,7 @@
 <template>
   <div class="login-container">
     <div class="login-card">
-      <h2 class="login-title">Backplane Admin</h2>
+      <h2 class="login-title">{{ siteName }}</h2>
       <p class="login-subtitle">后台管理系统</p>
       <el-form ref="formRef" :model="form" :rules="rules" @keyup.enter="handleLogin">
         <el-form-item prop="username">
@@ -29,6 +29,7 @@
 </template>
 
 <script setup lang="ts">
+import { siteName } from '@/site'
 import { ref, reactive } from 'vue'
 import { useRouter } from 'vue-router'
 import { User, Lock } from '@element-plus/icons-vue'

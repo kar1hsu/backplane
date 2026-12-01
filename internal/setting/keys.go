@@ -1,6 +1,7 @@
 package setting
 
 const (
+	SiteNameKey          = "site.name"
 	ResourceDomainKey    = "site.resource_domain"
 	LoginFailLimitKey    = "security.login_fail_limit"
 	LoginLockMinutesKey  = "security.login_lock_minutes"

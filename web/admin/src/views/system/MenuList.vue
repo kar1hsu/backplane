@@ -117,6 +117,8 @@ import { getMenuTree, createMenu, updateMenu, deleteMenu } from '@/api/menu'
 import { useUserStore } from '@/store/user'
 import { resolveIcon } from '@/utils/icons'
 
+defineOptions({ name: 'SystemMenu' })
+
 const userStore = useUserStore()
 
 const loading = ref(false)

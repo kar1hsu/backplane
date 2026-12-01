@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 
+	"github.com/casbin/casbin/v2"
+
 	"github.com/kar1hsu/backplane/apps/admin/internal/repository"
 	"github.com/kar1hsu/backplane/internal/model"
 	sharedrepo "github.com/kar1hsu/backplane/internal/repository"
@@ -133,25 +135,23 @@ func (s *RoleService) Update(ctx context.Context, op Operator, id uint, req *Upd
 }
 
 func (s *RoleService) Delete(ctx context.Context, op Operator, id uint) error {
-	role, err := s.roleRepo.GetByID(ctx, id)
-	if err != nil {
-		return notFoundOr(err, "角色不存在")
-	}
-	if role.Code == model.SuperAdminRoleCode {
-		return forbidden("系统内置超级管理员角色不可删除")
-	}
-	if err := checkRoleWritable(op, role); err != nil {
-		return err
-	}
+	return s.policies.update(ctx, func(ctx context.Context, enforcer *casbin.Enforcer) error {
+		role, err := s.roleRepo.GetByID(ctx, id)
+		if err != nil {
+			return notFoundOr(err, "角色不存在")
+		}
+		if role.Code == model.SuperAdminRoleCode {
+			return forbidden("系统内置超级管理员角色不可删除")
+		}
+		if err := checkRoleWritable(op, role); err != nil {
+			return err
+		}
 
-	if err := s.roleRepo.Delete(ctx, id); err != nil {
-		return err
-	}
-	if _, err := s.policies.enforcer.RemoveFilteredPolicy(0, role.Code); err != nil {
-		return s.policies.reloadPolicyError("清除角色权限策略失败", err)
-	}
-	s.policies.cache.ClearAllPermissionCache()
-	return nil
+		if err := s.roleRepo.Delete(ctx, id); err != nil {
+			return err
+		}
+		return replaceRolePolicies(enforcer, role.Code, rolePolicies{})
+	})
 }
 
 func (s *RoleService) List(ctx context.Context, page, pageSize int) ([]model.SysRole, int64, error) {
@@ -171,40 +171,42 @@ func (s *RoleService) ListAll(ctx context.Context) ([]model.SysRole, error) {
 // A non-super admin may only grant menus they hold themselves, so the "edit
 // role" permission cannot be used to hand out more than the operator has.
 func (s *RoleService) SetMenus(ctx context.Context, op Operator, roleID uint, menuIDs []uint) error {
-	role, err := s.roleRepo.GetByID(ctx, roleID)
-	if err != nil {
-		return notFoundOr(err, "角色不存在")
-	}
-	if err := checkRoleWritable(op, role); err != nil {
-		return err
-	}
-	if !op.IsSuperAdmin() {
-		owned, err := s.roleRepo.GetMenuIDsByCodes(ctx, op.RoleCodes)
+	return s.policies.update(ctx, func(ctx context.Context, enforcer *casbin.Enforcer) error {
+		role, err := s.roleRepo.GetByID(ctx, roleID)
 		if err != nil {
+			return notFoundOr(err, "角色不存在")
+		}
+		if err := checkRoleWritable(op, role); err != nil {
 			return err
 		}
-		ownedSet := make(map[uint]struct{}, len(owned))
-		for _, id := range owned {
-			ownedSet[id] = struct{}{}
-		}
-		for _, id := range menuIDs {
-			if _, ok := ownedSet[id]; !ok {
-				return forbidden("只能分配自己拥有的菜单权限")
+		if !op.IsSuperAdmin() {
+			owned, err := s.roleRepo.GetMenuIDsByCodes(ctx, op.RoleCodes)
+			if err != nil {
+				return err
+			}
+			ownedSet := make(map[uint]struct{}, len(owned))
+			for _, id := range owned {
+				ownedSet[id] = struct{}{}
+			}
+			for _, id := range menuIDs {
+				if _, ok := ownedSet[id]; !ok {
+					return forbidden("只能分配自己拥有的菜单权限")
+				}
 			}
 		}
-	}
 
-	menuIDs = uniqueIDs(menuIDs)
-	if n, err := s.menuRepo.CountIDs(ctx, menuIDs); err != nil {
-		return err
-	} else if n != int64(len(menuIDs)) {
-		return errors.New("菜单不存在")
-	}
+		menuIDs = uniqueIDs(menuIDs)
+		if n, err := s.menuRepo.CountIDs(ctx, menuIDs); err != nil {
+			return err
+		} else if n != int64(len(menuIDs)) {
+			return errors.New("菜单不存在")
+		}
 
-	if err := s.roleRepo.SetMenus(ctx, roleID, menuIDs); err != nil {
-		return err
-	}
-	return s.policies.rebuildRolePolicies(ctx, []model.SysRole{*role})
+		if err := s.roleRepo.SetMenus(ctx, roleID, menuIDs); err != nil {
+			return err
+		}
+		return s.policies.rebuildRolePolicies(ctx, enforcer, []model.SysRole{*role})
+	})
 }
 
 // SetAPIs grants raw API rules, bypassing menus, so it is super-admin only.
@@ -212,31 +214,23 @@ func (s *RoleService) SetAPIs(ctx context.Context, op Operator, roleID uint, api
 	if err := requireSuperAdmin(op, "只有超级管理员可以直接配置角色的 API 权限"); err != nil {
 		return err
 	}
-	role, err := s.roleRepo.GetByID(ctx, roleID)
-	if err != nil {
-		return notFoundOr(err, "角色不存在")
-	}
-
-	if _, err := s.policies.enforcer.RemoveFilteredPolicy(0, role.Code); err != nil {
-		return s.policies.reloadPolicyError("清除旧权限策略失败", err)
-	}
-	var policies rolePolicies
-	for _, api := range apis {
-		policies.add(role.Code, api.Path, api.Method)
-	}
-	if len(policies.rules) > 0 {
-		if _, err := s.policies.enforcer.AddPolicies(policies.rules); err != nil {
-			return s.policies.reloadPolicyError("写入权限策略失败", err)
+	return s.policies.update(ctx, func(ctx context.Context, enforcer *casbin.Enforcer) error {
+		role, err := s.roleRepo.GetByID(ctx, roleID)
+		if err != nil {
+			return notFoundOr(err, "角色不存在")
 		}
-	}
-	s.policies.cache.ClearAllPermissionCache()
-	return nil
+
+		var policies rolePolicies
+		for _, api := range apis {
+			policies.add(role.Code, api.Path, api.Method)
+		}
+		return replaceRolePolicies(enforcer, role.Code, policies)
+	})
 }
 
 // rolePolicies collects (role, path, method) rules without duplicates. Menus
 // often share an API (用户详情 and 编辑用户 both grant GET /admin/users/:id),
-// and casbin_rule has a unique index, so one duplicate fails the whole batch
-// insert after the role's old rules were already removed.
+// and casbin_rule has a unique index on the rule fields.
 type rolePolicies struct {
 	rules [][]string
 	seen  map[[3]string]struct{}

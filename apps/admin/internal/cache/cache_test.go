@@ -85,11 +85,11 @@ func TestLoginLimiterAndTokenBlacklist(t *testing.T) {
 	if err := sessions.BlacklistToken("signed-token", time.Minute); err != nil {
 		t.Fatalf("BlacklistToken() error = %v", err)
 	}
-	if !sessions.IsTokenBlacklisted("signed-token") {
+	if revoked, err := sessions.IsTokenBlacklisted("signed-token"); err != nil || !revoked {
 		t.Fatal("blacklisted token was not found")
 	}
 	server.FastForward(time.Minute + time.Second)
-	if sessions.IsTokenBlacklisted("signed-token") {
+	if revoked, err := sessions.IsTokenBlacklisted("signed-token"); err != nil || revoked {
 		t.Fatal("blacklisted token remained after its TTL expired")
 	}
 }

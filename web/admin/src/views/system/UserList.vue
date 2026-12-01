@@ -91,6 +91,8 @@ import { getUserList, createUser, updateUser, deleteUser } from '@/api/user'
 import { getAllRoles } from '@/api/role'
 import { useUserStore } from '@/store/user'
 
+defineOptions({ name: 'SystemUser' })
+
 const userStore = useUserStore()
 
 const loading = ref(false)

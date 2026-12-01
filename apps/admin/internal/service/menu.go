@@ -4,7 +4,8 @@ import (
 	"context"
 	"errors"
 
-	"github.com/kar1hsu/backplane/apps/admin/internal/cache"
+	"github.com/casbin/casbin/v2"
+
 	"github.com/kar1hsu/backplane/apps/admin/internal/repository"
 	"github.com/kar1hsu/backplane/internal/model"
 )
@@ -15,17 +16,15 @@ type MenuService struct {
 	apiRepo  *repository.ApiRepo
 	userRepo *repository.UserRepo
 	policies *PolicyService
-	cache    *cache.Cache
 }
 
-func NewMenuService(menuRepo *repository.MenuRepo, roleRepo *repository.RoleRepo, apiRepo *repository.ApiRepo, userRepo *repository.UserRepo, policies *PolicyService, cache *cache.Cache) *MenuService {
+func NewMenuService(menuRepo *repository.MenuRepo, roleRepo *repository.RoleRepo, apiRepo *repository.ApiRepo, userRepo *repository.UserRepo, policies *PolicyService) *MenuService {
 	return &MenuService{
 		menuRepo: menuRepo,
 		roleRepo: roleRepo,
 		apiRepo:  apiRepo,
 		userRepo: userRepo,
 		policies: policies,
-		cache:    cache,
 	}
 }
 
@@ -122,91 +121,89 @@ func (s *MenuService) GetByID(ctx context.Context, id uint) (*model.SysMenu, err
 // Update edits a menu. When its APIs or status change, the Casbin rules of
 // every role holding it are rebuilt so the change takes effect immediately.
 func (s *MenuService) Update(ctx context.Context, op Operator, id uint, req *UpdateMenuRequest) error {
-	menu, err := s.menuRepo.GetByID(ctx, id)
-	if err != nil {
-		return notFoundOr(err, "菜单不存在")
-	}
-
-	var apiIDs []uint
-	apisChanged := false
-	if req.APIIDs != nil {
-		currentIDs := make([]uint, 0, len(menu.APIs))
-		for _, a := range menu.APIs {
-			currentIDs = append(currentIDs, a.ID)
+	return s.policies.update(ctx, func(ctx context.Context, enforcer *casbin.Enforcer) error {
+		menu, err := s.menuRepo.GetByID(ctx, id)
+		if err != nil {
+			return notFoundOr(err, "菜单不存在")
 		}
-		if apisChanged = !sameIDs(currentIDs, *req.APIIDs); apisChanged {
-			if err := requireSuperAdmin(op, menuAPIsForbiddenMsg); err != nil {
+
+		var apiIDs []uint
+		apisChanged := false
+		if req.APIIDs != nil {
+			currentIDs := make([]uint, 0, len(menu.APIs))
+			for _, a := range menu.APIs {
+				currentIDs = append(currentIDs, a.ID)
+			}
+			if apisChanged = !sameIDs(currentIDs, *req.APIIDs); apisChanged {
+				if err := requireSuperAdmin(op, menuAPIsForbiddenMsg); err != nil {
+					return err
+				}
+				if apiIDs, err = s.checkAPIIDs(ctx, *req.APIIDs); err != nil {
+					return err
+				}
+			}
+		}
+		if req.ParentID != nil {
+			if err := s.validateParent(ctx, id, *req.ParentID); err != nil {
 				return err
 			}
-			if apiIDs, err = s.checkAPIIDs(ctx, *req.APIIDs); err != nil {
-				return err
-			}
+			menu.ParentID = *req.ParentID
 		}
-	}
-	if req.ParentID != nil {
-		if err := s.validateParent(ctx, id, *req.ParentID); err != nil {
-			return err
+
+		setString(&menu.Name, req.Name)
+		setString(&menu.Path, req.Path)
+		setString(&menu.Component, req.Component)
+		setString(&menu.Icon, req.Icon)
+		setString(&menu.Permission, req.Permission)
+		if req.Sort != nil {
+			menu.Sort = *req.Sort
 		}
-		menu.ParentID = *req.ParentID
-	}
+		if req.Type != nil {
+			menu.Type = *req.Type
+		}
+		if req.Visible != nil {
+			menu.Visible = *req.Visible
+		}
+		statusChanged := req.Status != nil && *req.Status != menu.Status
+		if req.Status != nil {
+			menu.Status = *req.Status
+		}
 
-	setString(&menu.Name, req.Name)
-	setString(&menu.Path, req.Path)
-	setString(&menu.Component, req.Component)
-	setString(&menu.Icon, req.Icon)
-	setString(&menu.Permission, req.Permission)
-	if req.Sort != nil {
-		menu.Sort = *req.Sort
-	}
-	if req.Type != nil {
-		menu.Type = *req.Type
-	}
-	if req.Visible != nil {
-		menu.Visible = *req.Visible
-	}
-	statusChanged := req.Status != nil && *req.Status != menu.Status
-	if req.Status != nil {
-		menu.Status = *req.Status
-	}
-
-	if err := s.menuRepo.Transaction(ctx, func(ctx context.Context) error {
 		if err := s.menuRepo.Update(ctx, menu); err != nil {
 			return err
 		}
 		if apisChanged {
-			return s.menuRepo.SetAPIs(ctx, id, apiIDs)
+			if err := s.menuRepo.SetAPIs(ctx, id, apiIDs); err != nil {
+				return err
+			}
+		}
+		if apisChanged || statusChanged {
+			return s.policies.rebuildPoliciesForMenus(ctx, enforcer, []uint{id})
 		}
 		return nil
-	}); err != nil {
-		return err
-	}
-
-	if apisChanged || statusChanged {
-		return s.policies.rebuildPoliciesForMenus(ctx, []uint{id})
-	}
-	// Name, path, permission or visibility may have changed.
-	s.cache.ClearAllPermissionCache()
-	return nil
+	})
 }
 
 // Delete removes a leaf menu, revokes it from every role and rebuilds those
 // roles' Casbin rules.
 func (s *MenuService) Delete(ctx context.Context, id uint) error {
-	has, err := s.menuRepo.HasChildren(ctx, id)
-	if err != nil {
-		return err
-	}
-	if has {
-		return errors.New("存在子菜单，无法删除")
-	}
-	roles, err := s.roleRepo.ListByMenuIDs(ctx, []uint{id})
-	if err != nil {
-		return err
-	}
-	if err := s.menuRepo.Delete(ctx, id); err != nil {
-		return err
-	}
-	return s.policies.rebuildRolePolicies(ctx, roles)
+	return s.policies.update(ctx, func(ctx context.Context, enforcer *casbin.Enforcer) error {
+		has, err := s.menuRepo.HasChildren(ctx, id)
+		if err != nil {
+			return err
+		}
+		if has {
+			return errors.New("存在子菜单，无法删除")
+		}
+		roles, err := s.roleRepo.ListByMenuIDs(ctx, []uint{id})
+		if err != nil {
+			return err
+		}
+		if err := s.menuRepo.Delete(ctx, id); err != nil {
+			return err
+		}
+		return s.policies.rebuildRolePolicies(ctx, enforcer, roles)
+	})
 }
 
 // validateParent: the parent must be the root (0) or an existing directory or

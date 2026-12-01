@@ -97,6 +97,8 @@ import { getRoleList, createRole, updateRole, deleteRole, setRoleMenus, getRoleB
 import { getMenuTree } from '@/api/menu'
 import { useUserStore } from '@/store/user'
 
+defineOptions({ name: 'SystemRole' })
+
 const userStore = useUserStore()
 
 const loading = ref(false)

@@ -6,6 +6,8 @@ import { deleteDictionary, getDictionary, listDictionaries, type DictionaryDetai
 import { messageOf } from './form'
 import DictionaryDrawer from './DictionaryDrawer.vue'
 
+defineOptions({ name: 'SystemDictionary' })
+
 const user = useUserStore()
 const canRead = computed(() => user.hasPermission('system:dictionary:list'))
 const canAdd = computed(() => user.hasPermission('system:dictionary:add'))

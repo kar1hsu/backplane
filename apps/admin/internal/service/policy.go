@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/casbin/casbin/v2"
+	gormadapter "github.com/casbin/gorm-adapter/v3"
 
 	"github.com/kar1hsu/backplane/apps/admin/internal/cache"
 	"github.com/kar1hsu/backplane/apps/admin/internal/repository"
@@ -22,16 +23,46 @@ func NewPolicyService(roleRepo *repository.RoleRepo, menuRepo *repository.MenuRe
 	return &PolicyService{roleRepo: roleRepo, menuRepo: menuRepo, enforcer: enforcer, cache: cache}
 }
 
-// rebuildRolePolicies recomputes each role's Casbin rules from the APIs of its
-// enabled menus. Menus are the source of truth, so rules granted directly with
-// SetAPIs are replaced as well. Call it after any change that affects what a
-// role's menus grant: menu assignment, a menu's APIs or status, or an API's
-// path or method.
-//
-// The enforcer auto-saves each change to the DB. It cannot join the caller's
-// DB transaction, so call this after committing; on error the in-memory policy
-// is reloaded from the DB to stay consistent.
-func (s *PolicyService) rebuildRolePolicies(ctx context.Context, roles []model.SysRole) error {
+// update keeps the role/menu changes and Casbin's auto-saved rules on the same
+// database transaction. Only publish the staged enforcer after commit, so a
+// failed write (including commit) leaves both storage and authorization intact.
+func (s *PolicyService) update(ctx context.Context, change func(context.Context, *casbin.Enforcer) error) error {
+	if err := s.commit(ctx, change); err != nil {
+		return err
+	}
+	s.cache.ClearAllPermissionCache()
+	return nil
+}
+
+func (s *PolicyService) commit(ctx context.Context, change func(context.Context, *casbin.Enforcer) error) error {
+	lock := s.enforcer.GetLock()
+	lock.Lock()
+	defer lock.Unlock()
+
+	var next *casbin.Enforcer
+	err := s.roleRepo.Transaction(ctx, func(ctx context.Context) error {
+		tx := s.roleRepo.DB(ctx)
+		gormadapter.TurnOffAutoMigrate(tx)
+		adapter, err := gormadapter.NewAdapterByDB(tx)
+		if err != nil {
+			return err
+		}
+		next, err = casbin.NewEnforcer(s.enforcer.GetModel().Copy(), adapter)
+		if err != nil {
+			return err
+		}
+		return change(ctx, next)
+	})
+	if err != nil {
+		return err
+	}
+	next.SetAdapter(s.enforcer.GetAdapter())
+	s.enforcer.Enforcer = next
+	return nil
+}
+
+// Rebuilding a role from its enabled menus also replaces its direct API grants.
+func (s *PolicyService) rebuildRolePolicies(ctx context.Context, enforcer *casbin.Enforcer, roles []model.SysRole) error {
 	for _, role := range roles {
 		menus, err := s.roleRepo.GetMenusByRoleID(ctx, role.ID)
 		if err != nil {
@@ -56,31 +87,30 @@ func (s *PolicyService) rebuildRolePolicies(ctx context.Context, roles []model.S
 			}
 		}
 
-		if _, err := s.enforcer.RemoveFilteredPolicy(0, role.Code); err != nil {
-			return s.reloadPolicyError("清除旧权限策略失败", err)
-		}
-		if len(policies.rules) > 0 {
-			if _, err := s.enforcer.AddPolicies(policies.rules); err != nil {
-				return s.reloadPolicyError("写入权限策略失败", err)
-			}
+		if err := replaceRolePolicies(enforcer, role.Code, policies); err != nil {
+			return err
 		}
 	}
-	s.cache.ClearAllPermissionCache()
+	return nil
+}
+
+func replaceRolePolicies(enforcer *casbin.Enforcer, code string, policies rolePolicies) error {
+	if _, err := enforcer.RemoveFilteredPolicy(0, code); err != nil {
+		return fmt.Errorf("清除旧权限策略失败: %w", err)
+	}
+	if len(policies.rules) > 0 {
+		if _, err := enforcer.AddPolicies(policies.rules); err != nil {
+			return fmt.Errorf("写入权限策略失败: %w", err)
+		}
+	}
 	return nil
 }
 
 // rebuildPoliciesForMenus re-syncs every role holding one of menuIDs.
-func (s *PolicyService) rebuildPoliciesForMenus(ctx context.Context, menuIDs []uint) error {
+func (s *PolicyService) rebuildPoliciesForMenus(ctx context.Context, enforcer *casbin.Enforcer, menuIDs []uint) error {
 	roles, err := s.roleRepo.ListByMenuIDs(ctx, menuIDs)
 	if err != nil {
 		return err
 	}
-	return s.rebuildRolePolicies(ctx, roles)
-}
-
-func (s *PolicyService) reloadPolicyError(operation string, cause error) error {
-	if err := s.enforcer.LoadPolicy(); err != nil {
-		return fmt.Errorf("%s: %w; 回滚内存策略失败: %v", operation, cause, err)
-	}
-	return fmt.Errorf("%s: %w", operation, cause)
+	return s.rebuildRolePolicies(ctx, enforcer, roles)
 }

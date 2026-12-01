@@ -3,7 +3,7 @@
     <el-aside :width="isCollapse ? '64px' : '220px'" class="layout-aside">
       <div class="logo">
         <el-icon :size="24"><Monitor /></el-icon>
-        <span v-show="!isCollapse" class="logo-text">Backplane Admin</span>
+        <span v-show="!isCollapse" class="logo-text">{{ siteName }}</span>
       </div>
       <el-menu
         :default-active="route.path"
@@ -46,8 +46,8 @@
       <TabBar ref="tabBarRef" @refresh="handleRefresh" />
       <el-main class="layout-main">
         <router-view v-slot="{ Component }">
-          <keep-alive :include="tabStore.cachedNames()">
-            <component :is="Component" v-if="showPage" :key="route.path" />
+          <keep-alive :include="cachedNames">
+            <component :is="Component" v-if="route.name !== refreshing" :key="route.path" />
           </keep-alive>
         </router-view>
       </el-main>
@@ -56,7 +56,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, nextTick, onMounted } from 'vue'
+import { siteName } from '@/site'
+import { ref, computed, nextTick, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '@/store/user'
 import { useTabStore } from '@/store/tab'
@@ -68,13 +69,14 @@ const router = useRouter()
 const userStore = useUserStore()
 const tabStore = useTabStore()
 const isCollapse = ref(false)
-const showPage = ref(true)
+const refreshing = ref<string>()
+const cachedNames = computed(() => tabStore.cachedNames().filter(name => name !== refreshing.value))
 const tabBarRef = ref()
 
-async function handleRefresh() {
-  showPage.value = false
+async function handleRefresh(name: string) {
+  refreshing.value = name
   await nextTick()
-  showPage.value = true
+  refreshing.value = undefined
 }
 
 onMounted(async () => {

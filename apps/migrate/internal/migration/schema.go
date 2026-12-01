@@ -93,7 +93,7 @@ func (m appliedMigration) matches(version int, filename, checksum string) bool {
 	}
 	// Pre-release installations may already have run these catalog scripts.
 	// Only accept their exact original and corrected digests. Replaying the
-	// scripts could overwrite menu and role assignments made since installation.
+	// scripts could overwrite administrator edits made since installation.
 	switch filename {
 	case "sql/common/data/0001_dictionary_apis.sql":
 		return m.Checksum == "3d4423eb2b030340a86e50f9987406f06568f22daf8b308e0359d67053afd246" &&
@@ -101,6 +101,9 @@ func (m appliedMigration) matches(version int, filename, checksum string) bool {
 	case "sql/common/data/0002_dictionary_resources.sql":
 		return m.Checksum == "73a9d2e1e3ee46015e9137fa49bcbf3beafd88d8151a42db9f2a1ebc6cd75421" &&
 			checksum == "ffcbe66106b18a04fb2458fad6756d0b33854ef61f809e71ef4348aa98c1d64c"
+	case "sql/common/data/0003_runtime_settings.sql":
+		return m.Checksum == "333a08d6054ca854e9afc69ef554128ffbcc632d779805464a4b36f7eb93dabe" &&
+			checksum == "ad87457fd02ae9c3ce96fd41c0e32f815adeb2573f2fbacde3526cda15a75b91"
 	}
 	return false
 }

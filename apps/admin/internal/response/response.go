@@ -29,3 +29,8 @@ func NotFound(c *gin.Context, message string) {
 	response.JSON(c, http.StatusNotFound, http.StatusNotFound, message, nil)
 	c.Abort()
 }
+
+func Unavailable(c *gin.Context, message string) {
+	response.JSON(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, message, nil)
+	c.Abort()
+}

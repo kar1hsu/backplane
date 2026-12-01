@@ -50,7 +50,7 @@ import { useTabStore, type TabItem } from '@/store/tab'
 const router = useRouter()
 const tabStore = useTabStore()
 
-const emit = defineEmits<{ refresh: [] }>()
+const emit = defineEmits<{ refresh: [name: string] }>()
 
 function switchTab(path: string) {
   tabStore.activeTab = path
@@ -81,7 +81,7 @@ function hideCtxMenu() {
 
 function refreshTab() {
   hideCtxMenu()
-  emit('refresh')
+  if (ctxTab.value) emit('refresh', ctxTab.value.name)
 }
 
 function closeCurrent() {
