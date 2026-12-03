@@ -53,6 +53,79 @@ func TestReadEnvOverrides(t *testing.T) {
 	}
 }
 
+func TestReadDatabaseDefaults(t *testing.T) {
+	for _, key := range []string{"DATABASE_DRIVER", "DATABASE_PORT", "DATABASE_USERNAME"} {
+		t.Setenv(key, "")
+	}
+	for _, tt := range []struct {
+		name     string
+		yaml     string
+		env      map[string]string
+		driver   string
+		port     int
+		username string
+	}{
+		{
+			name:     "defaults to postgres",
+			yaml:     "database:\n  dbname: backplane\n",
+			driver:   "postgres",
+			port:     5432,
+			username: "backplane",
+		},
+		{
+			name:   "uses mysql port for explicit mysql",
+			yaml:   "database:\n  driver: mysql\n",
+			driver: "mysql",
+			port:   3306,
+		},
+		{
+			name:   "uses mysql port for environment driver",
+			yaml:   "database:\n  driver: postgres\n",
+			env:    map[string]string{"DATABASE_DRIVER": "mysql"},
+			driver: "mysql",
+			port:   3306,
+		},
+		{
+			name:     "preserves explicit connection fields",
+			yaml:     "database:\n  port: 15432\n  username: local_user\n",
+			driver:   "postgres",
+			port:     15432,
+			username: "local_user",
+		},
+		{
+			name:     "honors environment connection fields",
+			yaml:     "database:\n  driver: mysql\n  port: 3307\n  username: local_user\n",
+			env:      map[string]string{"DATABASE_PORT": "13306", "DATABASE_USERNAME": "remote_user"},
+			driver:   "mysql",
+			port:     13306,
+			username: "remote_user",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			for key, value := range tt.env {
+				t.Setenv(key, value)
+			}
+			cfgFile := filepath.Join(t.TempDir(), "config.yaml")
+			if err := os.WriteFile(cfgFile, []byte(tt.yaml), 0600); err != nil {
+				t.Fatal(err)
+			}
+			v, err := Read(cfgFile, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var cfg Config
+			if err := v.Unmarshal(&cfg); err != nil {
+				t.Fatal(err)
+			}
+			db := cfg.Database
+			if db.Driver != tt.driver || db.Port != tt.port || db.Username != tt.username {
+				t.Fatalf("database driver, port, username = %q, %d, %q; want %q, %d, %q",
+					db.Driver, db.Port, db.Username, tt.driver, tt.port, tt.username)
+			}
+		})
+	}
+}
+
 func TestDatabaseRequiresDriverAndName(t *testing.T) {
 	for _, cfg := range []DatabaseConfig{{Driver: "mysql"}, {DBName: "backplane"}} {
 		if err := cfg.Validate(); err == nil {

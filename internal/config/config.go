@@ -103,6 +103,11 @@ func Read(cfgFile string, defaults func(*viper.Viper)) (*viper.Viper, error) {
 	if err := v.ReadInConfig(); err != nil {
 		return nil, fmt.Errorf("read config failed: %w", err)
 	}
+	// Select connection defaults after YAML and environment overrides resolve the driver.
+	if v.GetString("database.driver") == "postgres" {
+		v.SetDefault("database.port", 5432)
+		v.SetDefault("database.username", "backplane")
+	}
 	return v, nil
 }
 
@@ -112,7 +117,7 @@ func setConfigDefaults(v *viper.Viper) {
 	v.SetDefault("server.trusted_proxies", []string{})
 	// Register nested keys so they can also be supplied by the environment
 	// when omitted from the YAML file.
-	v.SetDefault("database.driver", "")
+	v.SetDefault("database.driver", "postgres")
 	v.SetDefault("database.host", "127.0.0.1")
 	v.SetDefault("database.port", 3306)
 	v.SetDefault("database.username", "")

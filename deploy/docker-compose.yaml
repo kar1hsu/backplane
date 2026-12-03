@@ -1,16 +1,16 @@
-# Single-host deployment. Only the queue worker runs multiple replicas.
+# Single-host deployment. Worker and Scheduler support multiple replicas.
 name: ${GROUP_NAME:-backplane}
 
-# Default to the bundled MySQL and Redis. Set connection overrides for external services.
+# Default to the bundled PostgreSQL and Redis. Set connection overrides for external services.
 x-app-environment: &app-environment
   SERVER_MODE: ${SERVER_MODE:-release}
   LOG_DIRECTORY: /app/logs
-  DATABASE_DRIVER: ${DATABASE_DRIVER:-}
-  DATABASE_HOST: ${DATABASE_HOST:-mysql}
-  DATABASE_PORT: ${DATABASE_PORT:-}
-  DATABASE_USERNAME: ${DATABASE_USERNAME:-root}
-  DATABASE_PASSWORD: ${DATABASE_PASSWORD:-${MYSQL_ROOT_PASSWORD:-${POSTGRES_PASSWORD:?set the selected database password in deploy/.env}}}
-  DATABASE_DBNAME: ${DATABASE_DBNAME:-${MYSQL_DATABASE:-backplane}}
+  DATABASE_DRIVER: ${DATABASE_DRIVER:-postgres}
+  DATABASE_HOST: ${DATABASE_HOST:-pgsql}
+  DATABASE_PORT: ${DATABASE_PORT:-5432}
+  DATABASE_USERNAME: ${DATABASE_USERNAME:-${POSTGRES_USER:-backplane}}
+  DATABASE_PASSWORD: ${DATABASE_PASSWORD:-${POSTGRES_PASSWORD:-}}
+  DATABASE_DBNAME: ${DATABASE_DBNAME:-${POSTGRES_DB:-backplane}}
   REDIS_HOST: ${REDIS_HOST:-redis}
   REDIS_PORT: ${REDIS_PORT:-}
   REDIS_PASSWORD: ${REDIS_PASSWORD:?set in deploy/.env}
@@ -37,21 +37,24 @@ x-app: &app
     - app_logs:/app/logs
 
 services:
-  mysql:
-    image: mysql:8.0
+  pgsql:
+    image: postgres:18-alpine
     environment:
-      MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:-}"
-      MYSQL_DATABASE: "${MYSQL_DATABASE:-backplane}"
+      POSTGRES_USER: "${POSTGRES_USER:-backplane}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-}"
+      POSTGRES_DB: "${POSTGRES_DB:-backplane}"
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8"
     ports:
-      - "127.0.0.1:13306:3306" # 仅本机调试用；Docker 发布的端口会绕过 ufw 等防火墙
+      - "127.0.0.1:15432:5432"
     volumes:
-      - mysql_data:/var/lib/mysql
-    command: --default-authentication-plugin=mysql_native_password --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+      - pgsql_data:/var/lib/postgresql
+    command: ["postgres", "-c", "timezone=${TZ:-Asia/Shanghai}"]
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"]
+      test: ["CMD-SHELL", 'pg_isready -h 127.0.0.1 -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
       interval: 10s
       timeout: 5s
       retries: 5
+      start_period: 10s
 
   redis:
     image: redis:7-alpine
@@ -73,7 +76,7 @@ services:
       target: migrate
     restart: "no"
     depends_on:
-      mysql:
+      pgsql:
         condition: service_healthy
     environment:
       <<: *app-environment
@@ -136,15 +139,16 @@ services:
     # Each container rotates its own worker.log on the shared volume.
     command: ["/bin/sh", "-c", 'LOG_DIRECTORY="$${LOG_DIRECTORY}/worker/$${HOSTNAME}" exec ./worker']
 
-  # 定时任务调度器：必须单实例，切勿 scale > 1（asynq.Scheduler 无选主）
   scheduler:
     <<: *app
+    scale: ${SCHEDULER_REPLICAS:-1}
     build:
       <<: *app-build
       target: scheduler
     environment: *app-environment
+    command: ["/bin/sh", "-c", 'LOG_DIRECTORY="$${LOG_DIRECTORY}/scheduler/$${HOSTNAME}" exec ./scheduler']
 
 volumes:
-  mysql_data:
+  pgsql_data:
   redis_data:
   app_logs:

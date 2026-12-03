@@ -44,25 +44,37 @@ jobs:
             go -C "$src" test "./apps/$service/..."
           done
 
-      - name: Validate single-host Compose configuration and Worker scaling
+      - name: Validate single-host Compose defaults and replica scaling
         env:
           REDIS_PASSWORD: ci-redis
+          POSTGRES_PASSWORD: ci-postgres
         run: |
-          docker compose --env-file deploy/.env.example -f deploy/docker-compose.yaml config --quiet
-          WORKER_REPLICAS=3 docker compose --env-file deploy/.env.example -f deploy/docker-compose.yaml config --format json |
-            jq -e '.services | (.worker.scale == 3) and ([.api, .admin, .scheduler, .migrate] | all((.scale // .deploy.replicas // 1) == 1))'
+          compose=(docker compose --env-file deploy/.env.example -f deploy/docker-compose.yaml)
+          WORKER_REPLICAS= SCHEDULER_REPLICAS= "${compose[@]}" config --format json |
+            jq -e '.services | ([.api, .admin, .worker, .scheduler, .migrate] | all((.scale // .deploy.replicas // 1) == 1))'
+          WORKER_REPLICAS=3 SCHEDULER_REPLICAS=2 "${compose[@]}" config --format json |
+            jq -e '.services | (.worker.scale == 3) and (.scheduler.scale == 2) and
+              ([.api, .admin, .migrate] | all((.scale // .deploy.replicas // 1) == 1)) and
+              (.scheduler.command[2] | contains("/scheduler/") and contains("{HOSTNAME}") and endswith("exec ./scheduler"))'
 
       - name: Check bundled database dependencies and connection settings
         # Both database variants inherit the HTTP probes from the base file.
         env:
           REDIS_PASSWORD: ci-redis
           POSTGRES_PASSWORD: ci-postgres
+          MYSQL_ROOT_PASSWORD: ci-mysql
         run: |
-          for db in mysql pgsql; do
+          for db in pgsql mysql; do
             files=(-f deploy/docker-compose.yaml)
-            if [[ "$db" == pgsql ]]; then files+=(-f deploy/docker-compose.postgres.yaml); fi
+            driver=postgres
+            port=5432
+            if [[ "$db" == mysql ]]; then
+              files+=(-f deploy/docker-compose.mysql.yaml)
+              driver=mysql
+              port=3306
+            fi
             docker compose --env-file deploy/.env.example "${files[@]}" config --format json |
-              jq -e --arg db "$db" '.services |
+              jq -e --arg db "$db" --arg driver "$driver" --arg port "$port" '.services |
                 (.migrate.depends_on | keys == [$db]) and
                 (.migrate.depends_on[$db].condition == "service_healthy") and
                 (.api.healthcheck.test[-1] == "http://127.0.0.1:8080/api/ready") and
@@ -71,7 +83,8 @@ jobs:
                   .healthcheck.timeout == "5s" and .healthcheck.retries == 3)) and
                 ([.api,.admin,.worker,.scheduler] | all(.depends_on.redis.condition == "service_healthy" and
                   .depends_on.migrate.condition == "service_completed_successfully")) and
-                ([.api,.admin,.worker,.scheduler,.migrate] | all(.environment.DATABASE_HOST == $db)) and
+                ([.api,.admin,.worker,.scheduler,.migrate] | all(.environment.DATABASE_HOST == $db and
+                  .environment.DATABASE_DRIVER == $driver and .environment.DATABASE_PORT == $port)) and
                 (if $db == "pgsql" then .mysql == null else .pgsql == null end)'
           done
 
@@ -86,11 +99,16 @@ jobs:
           REDIS_HOST: redis.example.internal
           REDIS_PORT: "6379"
           REDIS_PASSWORD: ci-redis
-        run: docker compose --env-file /dev/null -f deploy/docker-compose.yaml config --quiet
+        run: |
+          docker compose --env-file /dev/null -f deploy/docker-compose.yaml config --format json |
+            jq -e '.services | [.api,.admin,.worker,.scheduler,.migrate] |
+              all(.environment.DATABASE_HOST == "postgres.example.internal" and
+                .environment.DATABASE_PASSWORD == "ci-db" and .environment.REDIS_HOST == "redis.example.internal")'
 
       - name: Validate explicit upload opt-in
         env:
           REDIS_PASSWORD: ci-redis
+          POSTGRES_PASSWORD: ci-postgres
         run: |
           docker compose --env-file deploy/.env.example -f deploy/docker-compose.yaml config --format json |
             jq -e '(.services.api.environment.API_UPLOAD_ENABLED // "") == ""'
@@ -102,7 +120,7 @@ jobs:
           mkdir -p web/admin/dist
           printf '<!doctype html><title>CI placeholder</title>\n' > web/admin/dist/index.html
 
-      - name: Verify fresh installs and 9a900db upgrades on MySQL and PostgreSQL
+      - name: Verify dual-database installs and upgrades and Redis scheduling
         env:
           MYSQL_ROOT_PASSWORD: ci-mysql
           POSTGRES_PASSWORD: ci-postgres
@@ -110,9 +128,11 @@ jobs:
           SEED_ADMIN_PASSWORD: ci-migration-password
           DATABASE_LOG_LEVEL: error
         run: |
-          compose=(docker compose -p backplane-ci-migrations --env-file deploy/.env.example -f deploy/docker-compose.yaml -f deploy/docker-compose.postgres.yaml --profile mysql)
+          compose=(docker compose -p backplane-ci-migrations --env-file deploy/.env.example -f deploy/docker-compose.yaml -f deploy/docker-compose.mysql.yaml --profile pgsql)
           trap '"${compose[@]}" down --volumes' EXIT
-          "${compose[@]}" up -d --wait mysql pgsql
+          "${compose[@]}" up -d --wait mysql pgsql redis
+          BACKPLANE_SCHEDULER_TEST_REDIS_ADDR=127.0.0.1:16379 BACKPLANE_SCHEDULER_TEST_REDIS_PASSWORD="$REDIS_PASSWORD" \
+            go test ./apps/scheduler/internal/schedule -run '^TestSchedulerWithRealRedis$' -count=1 -v
           cp config/config.yaml.example "$RUNNER_TEMP/migration.yaml"
           for pass in 1 2; do
             DATABASE_DRIVER=mysql DATABASE_PORT=13306 DATABASE_USERNAME=root DATABASE_PASSWORD="$MYSQL_ROOT_PASSWORD" \

@@ -48,7 +48,7 @@ Backplane 是一个可以直接用于业务开发的 Go 模块化后台管理框
 - **系统管理**支持用户、角色、菜单、API 和数据字典管理。字典按分类维护选项的存储值、显示标签、排序和启停状态。
 - **操作审计**：记录操作人、模块、请求与响应、执行结果、来源 IP 和耗时，支持检索与清理。
 - **系统配置**支持按分组、关键词和启停状态筛选，支持单项和批量编辑。配置键和值类型在创建时确定。Admin 刷新 Redis 中已启用的配置，业务服务按键读取。
-- **任务系统**：基于 Asynq 的即时、延迟、唯一任务与 Cron 定时任务。
+- **任务系统**：Asynq 队列支持即时、延迟和唯一任务，独立调度器按 Cron 计划投递定时任务。
 - **文件上传**：本地文件存储、日期目录、随机文件名、大小与 MIME 双重校验。上传演示默认关闭，可按需显式启用。[开始写业务](#开始写业务)
 - **交付与部署**：前端嵌入 Go 二进制，支持 MySQL / PostgreSQL 和 Docker Compose。
 
@@ -62,7 +62,7 @@ Backplane 是一个可以直接用于业务开发的 Go 模块化后台管理框
 
 ### Docker Compose
 
-API、Admin 和 Scheduler 各运行一个容器。只有消费队列的 Worker 支持在同一台服务器上扩容，默认一个容器。首次安装或升级时，应用等待一次性任务 `migrate` 成功后启动。
+默认使用内置 PostgreSQL 和 Redis。API 和 Admin 各运行一个容器，Worker 和 Scheduler 可在同一台服务器上扩容，默认各一个容器。首次安装或升级时，应用等待一次性任务 `migrate` 成功后启动。
 
 安装 Git 和 Docker 后，执行以下命令完成首次安装。已有仓库可用 `git fetch origin` 和 `git switch 2.0.0` 切换到本版，升级步骤见下文。
 
@@ -72,7 +72,7 @@ cd backplane/deploy
 
 cp .env.example .env
 cp ../config/config.yaml.example config.yaml
-# 编辑 .env：填写 REDIS_PASSWORD，并把 openssl rand -hex 32 的输出填入 JWT_SECRET
+# 编辑 .env，填写 POSTGRES_PASSWORD 和 REDIS_PASSWORD。用 openssl rand -hex 32 生成 JWT_SECRET。
 docker compose up -d --build api admin worker scheduler
 ```
 
@@ -80,7 +80,7 @@ Admin 默认在 `127.0.0.1:8081` 提供 Vue 后台和 `/admin/*` 管理接口。
 
 API 的 `/api/ready` 和 Admin 的 `/admin/ready` 无需登录，会在 2 秒内检查各自的数据库与 Redis 连接池。依赖正常返回 HTTP 200，故障返回 HTTP 503，`data.checks` 分别显示 `database` 和 `redis` 的 `up` / `down`。`/api/health` 可用于检查 API 进程是否响应。Compose 设置了 10 秒启动宽限期，正常运行后每 10 秒执行一次就绪探针，连续失败 3 次标记为 `unhealthy`，恢复后的首次成功会标记为 `healthy`。可用 `docker compose ps` 查看状态，容器健康标记本身不会触发自动重启。
 
-使用内置 PostgreSQL 时，需要支持 `!override` 的 Docker Compose。在 `deploy/.env` 设置 `COMPOSE_FILE=docker-compose.yaml:docker-compose.postgres.yaml` 和 `POSTGRES_PASSWORD`，然后使用上面的启动命令。迁移会等待 PostgreSQL 就绪。[Compose 覆盖规则](https://docs.docker.com/reference/compose-file/merge/#replace-value)
+如需使用内置 MySQL，在 `deploy/.env` 中设置 `COMPOSE_FILE=docker-compose.yaml:docker-compose.mysql.yaml` 和 `MYSQL_ROOT_PASSWORD`，然后使用相同的启动命令。该组合需要 Docker Compose 2.24.4 或更高版本。迁移会等待所选的数据库就绪。[Compose 覆盖规则](https://docs.docker.com/reference/compose-file/merge/#replace-value)
 
 API 和 Admin 共用数据库和 Redis。当前版本已完成迁移且依赖正在运行时，可在 `deploy` 目录选择对应命令更新 API 或 Admin。
 
@@ -95,7 +95,9 @@ docker compose up -d --build --no-deps admin
 
 从 `9a900db` 升级时，已发布的建表 SQL 和校验和保持有效。新增 Schema 迁移引入 `dictionary_id` 和外键，独立的数据迁移将可确定映射的旧 `select` 选项转换为字典。原配置值、选项标签、启停状态和 `options` 字段保留，后续可在兼容窗口结束后移除旧字段。字典选项接口按已有配置菜单绑定与有效查看权限补齐授权，自定义菜单和策略继续生效。
 
-升级前备份数据库。在 `deploy` 目录构建镜像，停止旧版应用写入后执行迁移，成功后启动新版服务。Compose 继续检查迁移退出状态。
+升级前备份数据库，保留原 Compose 项目名和数据卷。现有内置 MySQL 部署需先设置 MySQL 的 `COMPOSE_FILE`，以继续使用原库。现有内置 PostgreSQL 部署如果配置了 `docker-compose.postgres.yaml`，从 `.env` 删除这条 `COMPOSE_FILE` 配置即可使用已包含 PostgreSQL 的默认文件。在 `deploy` 目录构建镜像，停止旧版应用写入后执行迁移，成功后启动新版服务。Compose 继续检查迁移退出状态。
+
+首次切换到新的 Scheduler 时，避开配置时区的 `02:00`，确认旧 Scheduler 停止后再启动新 Scheduler。新版从进程启动时刻起调度。
 
 ```bash
 docker compose build
@@ -139,23 +141,26 @@ docker compose run --rm --build --no-deps migrate && \
 
 API 和 Admin 在各自的 `internal/middleware/cors.go` 中定义跨域策略。用 `api.cors.allow_origins`、`admin.cors.allow_origins` 分别设置允许的来源，也可在 `.env` 中用 `API_CORS_ALLOW_ORIGINS`、`ADMIN_CORS_ALLOW_ORIGINS` 覆盖，多项用逗号分隔。省略某一端的配置时，该端沿用旧的 `server.allow_origins`。显式空列表或所有来源配置均缺省时允许 `*`。
 
-### Worker 扩容
+### Worker 和 Scheduler 扩容
 
-在 `deploy/.env` 中设置 `WORKER_REPLICAS`，默认值为 `1`。以下示例在同一台服务器上运行三个 Worker 容器。
+在 `deploy/.env` 中设置 `WORKER_REPLICAS` 和 `SCHEDULER_REPLICAS`，默认均为 `1`。以下示例在同一台服务器上运行三个 Worker 和两个 Scheduler。
 
 ```dotenv
 WORKER_REPLICAS=3
+SCHEDULER_REPLICAS=2
 ```
 
-在已经运行的部署中修改副本数后，从 `deploy` 目录执行以下命令，只调整 Worker。
+在已经运行的部署中修改副本数后，从 `deploy` 目录执行以下命令。只需调整一个服务时，可只指定该服务名。
 
 ```bash
-docker compose up -d --no-deps worker
+docker compose up -d --no-deps worker scheduler
 ```
 
-`config.yaml` 中的 `task.concurrency` 控制单个 Worker 容器的并发数。
+`config.yaml` 中的 `task.concurrency` 控制单个 Worker 容器的并发数。`task.queues` 默认按 `critical`、`default`、`low` 的顺序分配消费权重。
 
-Compose 将共享的 `app_logs` 卷挂载到 `/app/logs/`。每个 Worker 在 `worker/<容器主机名>/worker.log` 中独立写入和轮转日志。容器重建后，旧目录保留在卷中。原先采集 `/app/logs/worker.log` 的规则应改为匹配 `/app/logs/worker/*/worker.log`。其他应用在 `/app/logs/` 下分别写入 `api.log`、`admin.log`、`scheduler.log` 和 `migrate.log`。
+Scheduler 每天按配置时区在 `02:00` 将操作日志清理投到 `low` 队列。共用 Redis 和时区配置的副本对同一任务名和计划时刻使用相同的 Asynq TaskID，Worker 成功处理后保留任务记录 24 小时。Scheduler 每秒检查到期任务，单次入队超时最长 2 秒，失败时用相同 ID 补投，截止时间为计划时刻后 5 分钟。如果到点时所有副本都停机，或全部重启时仍有计划待补投，新进程会跳过这些计划。Worker 仍可按 Asynq 的机制重试，业务处理函数应支持安全重跑。
+
+Compose 将共享的 `app_logs` 卷挂载到 `/app/logs/`。Worker 和 Scheduler 分别在 `worker/<容器主机名>/worker.log` 和 `scheduler/<容器主机名>/scheduler.log` 写入和轮转日志。容器重建后，旧目录保留在卷中。若此前采集固定日志路径，请改为 `/app/logs/worker/*/worker.log` 和 `/app/logs/scheduler/*/scheduler.log`。API、Admin 和 Migrate 的日志仍位于 `/app/logs/` 下。
 
 ### 本地开发
 
@@ -266,7 +271,7 @@ backplane/
     ├── migrate/            # 版本化 SQL 迁移与首次初始化
     ├── scheduler/
     │   ├── main.go
-    │   └── internal/       # app 启停调度器，handler 定义定时任务、队列与去重时间
+    │   └── internal/       # app 启停调度器，schedule 调度和补投，handler 注册定时任务
     └── worker/
         ├── main.go
         └── internal/       # app 启停消费者，handler 执行邮件和操作日志清理任务
@@ -274,7 +279,7 @@ backplane/
 
 ## 质量检查
 
-向 `2.0.0` 或 `master` 推送提交，或向这两个分支发起或更新 PR，都会触发 GitHub Actions CI。工作流独立构建并测试五个服务，检查 Compose 配置，并在 MySQL 和 PostgreSQL 上验证空库安装和带旧数据的 `9a900db` 升级，每种情况连续执行两次新版迁移。Admin 的 HTTP 验收复用生产装配，检查普通角色的允许与拒绝访问、审计入库及 Gin 路由和 `sys_api` 的一致性。只有 Admin 构建需要 `web/admin` 的前端产物。可在仓库根目录运行以下命令检查前端和 Go 代码。
+向 `2.0.0` 或 `master` 推送提交，或向这两个分支发起或更新 PR，都会触发 GitHub Actions CI。工作流独立构建并测试五个服务，检查 Compose 配置，并在 MySQL 和 PostgreSQL 上验证空库安装和带旧数据的 `9a900db` 升级，每种情况连续执行两次新版迁移。Admin 的 HTTP 验收复用生产装配，检查普通角色的允许与拒绝访问、审计入库及 Gin 路由和 `sys_api` 的一致性。调度集成测试使用真实 Redis 验证并发投递、完成后重复投递和次日计划。只有 Admin 构建需要 `web/admin` 的前端产物。可在仓库根目录运行以下命令检查前端和 Go 代码。
 
 ```bash
 npm ci --prefix web/admin

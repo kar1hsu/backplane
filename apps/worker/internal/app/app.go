@@ -19,23 +19,35 @@ import (
 
 const defaultConcurrency = 10
 
-func Run(ctx context.Context, cfgFile string) error {
+var defaultQueues = []string{"critical", "default", "low"}
+
+type workerConfig struct {
+	config.Config `mapstructure:",squash"`
+	Task          struct {
+		Concurrency int      `mapstructure:"concurrency"`
+		Queues      []string `mapstructure:"queues"`
+	} `mapstructure:"task"`
+}
+
+func readConfig(cfgFile string) (workerConfig, error) {
+	var cfg workerConfig
 	v, err := config.Read(cfgFile, func(v *viper.Viper) {
 		v.SetDefault("task.concurrency", defaultConcurrency)
-		v.SetDefault("task.queues", []string{"default"})
+		v.SetDefault("task.queues", defaultQueues)
 	})
 	if err != nil {
-		return err
-	}
-	var cfg struct {
-		config.Config `mapstructure:",squash"`
-		Task          struct {
-			Concurrency int      `mapstructure:"concurrency"`
-			Queues      []string `mapstructure:"queues"`
-		} `mapstructure:"task"`
+		return cfg, err
 	}
 	if err := v.Unmarshal(&cfg); err != nil {
-		return fmt.Errorf("decode worker config: %w", err)
+		return cfg, fmt.Errorf("decode worker config: %w", err)
+	}
+	return cfg, nil
+}
+
+func Run(ctx context.Context, cfgFile string) error {
+	cfg, err := readConfig(cfgFile)
+	if err != nil {
+		return err
 	}
 	if err := cfg.Database.Validate(); err != nil {
 		return err
@@ -83,7 +95,7 @@ func serverConfig(concurrency int, queueNames []string, log *zap.SugaredLogger) 
 		concurrency = defaultConcurrency
 	}
 	if len(queueNames) == 0 {
-		queueNames = []string{"default"}
+		queueNames = defaultQueues
 	}
 	queues := make(map[string]int, len(queueNames))
 	for i, name := range queueNames {

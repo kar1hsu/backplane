@@ -48,7 +48,7 @@ The screenshots show a fresh installation with sample users, roles, settings, an
 - **System management** covers users, roles, menus, APIs, and data dictionaries. Each dictionary groups options with a stored value, display label, sort order, and enabled status.
 - **Operation auditing:** operator, module, request, response, result, source IP, and latency with search and cleanup.
 - **Runtime settings** support group, keyword, and status filters, plus individual and bulk edits. Each setting keeps its original key and value type. Admin publishes enabled settings to Redis for services to read by key.
-- **Task system:** immediate, delayed, unique, and cron tasks powered by Asynq.
+- **Task system:** Asynq queues support immediate, delayed, and unique tasks. A dedicated scheduler enqueues cron tasks.
 - **File uploads** support local storage, date folders, randomized filenames, size limits, and MIME validation. The upload demo is disabled by default and can be enabled explicitly. [Build Your Business Module](#build-your-business-module)
 - **Delivery and deployment:** embedded frontend, MySQL / PostgreSQL support, and Docker Compose.
 
@@ -62,7 +62,7 @@ The screenshots show a fresh installation with sample users, roles, settings, an
 
 ### Docker Compose
 
-API, Admin, and Scheduler each run in one container. The queue worker is the only application that supports multiple replicas on the same server. It defaults to one container. On first installation or upgrade, the applications start after the one-off `migrate` job succeeds.
+The default deployment uses bundled PostgreSQL and Redis. API and Admin each run in one container. Worker and Scheduler support multiple replicas on the same server and default to one container each. On first installation or upgrade, the applications start after the one-off `migrate` job succeeds.
 
 Install Git and Docker, then run the following commands for a first installation. For an existing checkout, run `git fetch origin` and `git switch 2.0.0` to switch to this version, then follow the upgrade steps below.
 
@@ -72,7 +72,7 @@ cd backplane/deploy
 
 cp .env.example .env
 cp ../config/config.yaml.example config.yaml
-# Edit .env: set REDIS_PASSWORD, and set JWT_SECRET to the output of openssl rand -hex 32
+# Set POSTGRES_PASSWORD and REDIS_PASSWORD in .env. Generate JWT_SECRET with openssl rand -hex 32.
 docker compose up -d --build api admin worker scheduler
 ```
 
@@ -80,7 +80,7 @@ Admin serves the Vue panel and `/admin/*` at `127.0.0.1:8081` by default. The AP
 
 The unauthenticated `/api/ready` and `/admin/ready` endpoints check each application's database and Redis pools within 2 seconds. Healthy dependencies return HTTP 200, and failures return HTTP 503. `data.checks` reports `database` and `redis` as `up` or `down`. `/api/health` checks whether the API process responds. Compose allows a 10-second startup grace period. During normal operation it runs readiness probes every 10 seconds, marks a container `unhealthy` after 3 consecutive failures, and restores `healthy` after its next successful check. Inspect these states with `docker compose ps`. Health status alone does not trigger an automatic restart.
 
-For bundled PostgreSQL, use a Docker Compose version that supports `!override`. Set `COMPOSE_FILE=docker-compose.yaml:docker-compose.postgres.yaml` and `POSTGRES_PASSWORD` in `deploy/.env`, then use the startup command above. Migration waits for PostgreSQL to become healthy. [Compose override rules](https://docs.docker.com/reference/compose-file/merge/#replace-value)
+To use bundled MySQL, set `COMPOSE_FILE=docker-compose.yaml:docker-compose.mysql.yaml` and `MYSQL_ROOT_PASSWORD` in `deploy/.env`, then use the same startup command. This combination requires Docker Compose 2.24.4 or later. Migration waits for the selected database to become healthy. [Compose override rules](https://docs.docker.com/reference/compose-file/merge/#replace-value)
 
 API and Admin share a database and Redis instance. Once the current version's migration has completed and its dependencies are running, use the corresponding command from `deploy` to update either service.
 
@@ -95,7 +95,9 @@ The `migrate` job runs versioned SQL for MySQL or PostgreSQL and seeds permissio
 
 Upgrades from `9a900db` preserve the published schema files and their checksums. A new schema migration adds `dictionary_id` and its foreign key, and a separate data migration converts unambiguous legacy `select` options into dictionaries. Stored values, option labels, enabled states and the original `options` column are retained through the compatibility window. Access to the dictionary choices endpoint inherits the existing configuration menu binding and effective list permission. Custom menus and policies are preserved.
 
-Back up the database before upgrading. From `deploy`, build the images, stop application writes, run the migrator, and start the new applications after it succeeds. Compose also checks the migration exit status.
+Back up the database before upgrading and keep the existing Compose project name and volumes. For an existing bundled MySQL deployment, set the MySQL `COMPOSE_FILE` before upgrading to keep using that database. If an existing PostgreSQL deployment references `docker-compose.postgres.yaml`, remove that `COMPOSE_FILE` setting from `.env` to use the base file, which now includes PostgreSQL. From `deploy`, build the images, stop application writes, run the migrator, and start the new applications after it succeeds. Compose also checks the migration exit status.
+
+For the first upgrade to the new Scheduler, avoid the `02:00` run in the configured time zone. Stop the old Scheduler before starting the new one. The new Scheduler considers scheduled times from its process start onward.
 
 ```bash
 docker compose build
@@ -139,23 +141,26 @@ docker compose run --rm --build --no-deps migrate && \
 
 API and Admin define their CORS policies in their respective `internal/middleware/cors.go` files. Set allowed origins with `api.cors.allow_origins` and `admin.cors.allow_origins`, or override each list in `.env` with `API_CORS_ALLOW_ORIGINS` and `ADMIN_CORS_ALLOW_ORIGINS`. Separate multiple origins with commas. A service without its own setting inherits the legacy `server.allow_origins`. An explicit empty list or no origin settings allows `*`.
 
-### Scaling Worker
+### Scaling Worker and Scheduler
 
-Set `WORKER_REPLICAS` in `deploy/.env`. It defaults to `1`. The following example runs three Worker containers on one server.
+Set `WORKER_REPLICAS` and `SCHEDULER_REPLICAS` in `deploy/.env`. Both default to `1`. The following example runs three Worker and two Scheduler containers on one server.
 
 ```dotenv
 WORKER_REPLICAS=3
+SCHEDULER_REPLICAS=2
 ```
 
-After changing the replica count in a running deployment, run this command from `deploy` to scale Worker independently.
+After changing the replica counts in a running deployment, run this command from `deploy`. To scale a single service, specify only that service.
 
 ```bash
-docker compose up -d --no-deps worker
+docker compose up -d --no-deps worker scheduler
 ```
 
-`task.concurrency` in `config.yaml` controls concurrency per Worker container.
+`task.concurrency` in `config.yaml` controls concurrency per Worker container. By default, `task.queues` assigns descending weights to `critical`, `default`, and `low`.
 
-Compose mounts the shared `app_logs` volume at `/app/logs/`. Each Worker writes and rotates its own `worker/<container-hostname>/worker.log`. Its old directory stays in the volume when the container is recreated. Update collectors that follow `/app/logs/worker.log` to match `/app/logs/worker/*/worker.log`. The other applications write `api.log`, `admin.log`, `scheduler.log`, and `migrate.log` directly under `/app/logs/`.
+Scheduler enqueues operation log cleanup on `low` every day at `02:00` in the configured time zone. Replicas that share Redis and the same time zone use the same Asynq TaskID for each job name and scheduled time. Asynq retains the task record for 24 hours after successful processing. Scheduler checks for due jobs every second and retries failed enqueue attempts with the same ID for up to five minutes after the scheduled time. Each attempt has a timeout of up to two seconds. New processes skip occurrences that fell due while all replicas were down or were still waiting for enqueue confirmation when all replicas restarted. Asynq can still retry task execution, so handlers should be safe to rerun.
+
+Compose mounts the shared `app_logs` volume at `/app/logs/`. Worker and Scheduler write and rotate their logs at `worker/<container-hostname>/worker.log` and `scheduler/<container-hostname>/scheduler.log` respectively. Old directories stay in the volume when containers are recreated. For log collection, use `/app/logs/worker/*/worker.log` and `/app/logs/scheduler/*/scheduler.log`. API, Admin, and Migrate write directly under `/app/logs/`.
 
 ### Local Development
 
@@ -266,7 +271,7 @@ backplane/
     ├── migrate/            # versioned SQL migrations and initial bootstrap
     ├── scheduler/
     │   ├── main.go
-    │   └── internal/       # app starts the scheduler, handler defines schedules, queues and deduplication
+    │   └── internal/       # app starts the scheduler, schedule dispatches and retries, handler registers jobs
     └── worker/
         ├── main.go
         └── internal/       # app starts the consumer, handler processes email and audit log cleanup
@@ -274,7 +279,7 @@ backplane/
 
 ## Quality Checks
 
-GitHub Actions runs CI on pushes to `2.0.0` and `master`, and on pull requests targeting either branch. The workflow builds and tests each application independently, checks Compose, and verifies fresh installs and upgrades from `9a900db` with legacy data on both MySQL and PostgreSQL. Each scenario runs the current migrator twice. Admin HTTP acceptance tests share production assembly and check ordinary-role access, denied requests, persisted audit records, and agreement between Gin routes and `sys_api`. Only Admin requires the frontend built from `web/admin`. Run the frontend and Go checks from the repository root.
+GitHub Actions runs CI on pushes to `2.0.0` and `master`, and on pull requests targeting either branch. The workflow builds and tests each application independently, checks Compose, and verifies fresh installs and upgrades from `9a900db` with legacy data on both MySQL and PostgreSQL. Each scenario runs the current migrator twice. Admin HTTP acceptance tests share production assembly and check ordinary-role access, denied requests, persisted audit records, and agreement between Gin routes and `sys_api`. Scheduler integration tests use real Redis to verify concurrent submissions, late retries after completion, and the next day's occurrence. Only Admin requires the frontend built from `web/admin`. Run the frontend and Go checks from the repository root.
 
 ```bash
 npm ci --prefix web/admin

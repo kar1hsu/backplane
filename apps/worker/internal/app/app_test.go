@@ -2,22 +2,56 @@ package app
 
 import (
 	"maps"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"go.uber.org/zap"
 )
 
-func TestServerConfigQueueWeights(t *testing.T) {
-	log := zap.NewNop().Sugar()
-	cfg := serverConfig(4, []string{"critical", "default", "low"}, log)
-	want := map[string]int{"critical": 3, "default": 2, "low": 1}
-	if cfg.Concurrency != 4 || !maps.Equal(cfg.Queues, want) {
-		t.Fatalf("configuration = %d, %v; want 4, %v", cfg.Concurrency, cfg.Queues, want)
-	}
+func TestWorkerQueueConfig(t *testing.T) {
+	t.Setenv("TASK_CONCURRENCY", "")
+	t.Setenv("TASK_QUEUES", "")
 
-	cfg = serverConfig(0, nil, log)
-	want = map[string]int{"default": 1}
-	if cfg.Concurrency != 10 || !maps.Equal(cfg.Queues, want) {
-		t.Fatalf("fallback configuration = %d, %v; want 10, %v", cfg.Concurrency, cfg.Queues, want)
+	defaultWeights := map[string]int{"critical": 3, "default": 2, "low": 1}
+	for _, tt := range []struct {
+		name        string
+		yaml        string
+		concurrency int
+		queues      map[string]int
+	}{
+		{
+			name:        "omitted",
+			yaml:        "task:\n  concurrency: 4\n",
+			concurrency: 4,
+			queues:      defaultWeights,
+		},
+		{
+			name:        "empty",
+			yaml:        "task:\n  concurrency: 0\n  queues: []\n",
+			concurrency: 10,
+			queues:      defaultWeights,
+		},
+		{
+			name:        "explicit",
+			yaml:        "task:\n  queues: [low, custom]\n",
+			concurrency: 10,
+			queues:      map[string]int{"low": 2, "custom": 1},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfgFile := filepath.Join(t.TempDir(), "config.yaml")
+			if err := os.WriteFile(cfgFile, []byte(tt.yaml), 0600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := readConfig(cfgFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			worker := serverConfig(cfg.Task.Concurrency, cfg.Task.Queues, zap.NewNop().Sugar())
+			if worker.Concurrency != tt.concurrency || !maps.Equal(worker.Queues, tt.queues) {
+				t.Fatalf("configuration = %d, %v; want %d, %v", worker.Concurrency, worker.Queues, tt.concurrency, tt.queues)
+			}
+		})
 	}
 }

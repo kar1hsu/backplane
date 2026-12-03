@@ -24,13 +24,13 @@ api:
 #     allow_origins: ["https://admin.example.com"]
 
 database:
-  driver: mysql # mysql | postgres
+  driver: postgres # postgres | mysql
   host: 127.0.0.1
-  port: 3306
-  username: root
-  password: root
+  port: 5432
+  username: backplane
+  password: ""
   dbname: backplane
-  charset: utf8mb4
+  charset: utf8mb4 # MySQL 使用
   max_idle_conns: 10
   max_open_conns: 100
   log_level: info # silent | error | warn | info
