@@ -55,9 +55,7 @@ func TestLoadRejectsInvalidTrustedProxies(t *testing.T) {
 }
 
 func TestLoadUsesOnlyAPICORS(t *testing.T) {
-	const yaml = `server:
-  allow_origins: [https://legacy.example.com]
-api:
+	const yaml = `api:
   cors:
     allow_origins: [https://api.example.com]
 admin:

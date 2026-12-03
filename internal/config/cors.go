@@ -8,14 +8,9 @@ import (
 	"github.com/spf13/viper"
 )
 
-// ReadCORSOrigins reads a service's origins, falling back to the shared legacy
-// key only when the service key is absent. An explicit empty list is retained.
+// ReadCORSOrigins reads the origins configured for one HTTP service.
 func ReadCORSOrigins(v *viper.Viper, key string) ([]string, error) {
 	value := v.Get(key)
-	if value == nil {
-		key = "server.allow_origins"
-		value = v.Get(key)
-	}
 
 	var origins []string
 	switch values := value.(type) {

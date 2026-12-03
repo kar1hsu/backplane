@@ -250,8 +250,8 @@ func TestRefreshConfigRemovesOnlyConfirmedMissingKeys(t *testing.T) {
 func TestConfigValueValidation(t *testing.T) {
 	f := setupServiceFixture(t)
 	ctx := context.Background()
-	retain := model.SysConfig{Key: "log.operation_retain_days", Name: "保留天数", Type: "int", Value: "30", Editable: true, Builtin: true}
-	locked := model.SysConfig{Key: "site.locked", Name: "锁定", Type: "string", Value: "a", Editable: true}
+	retain := model.SysConfig{Key: "log.operation_retain_days", Name: "保留天数", Type: "int", Value: "30", Enabled: true, Editable: true, Builtin: true}
+	locked := model.SysConfig{Key: "site.locked", Name: "锁定", Type: "string", Value: "a", Enabled: true, Editable: true}
 	f.mustCreate(t, &retain)
 	f.mustCreate(t, &locked)
 	if err := f.db.Model(&locked).Update("editable", false).Error; err != nil {
@@ -265,22 +265,22 @@ func TestConfigValueValidation(t *testing.T) {
 		wantErr bool
 	}{
 		{name: "int config with text", wantErr: true, run: func() error {
-			return svc.BatchUpdate(ctx, []ConfigItem{{Key: retain.Key, Value: "30天"}})
+			return svc.BatchUpdate(ctx, []ConfigItem{{Key: retain.Key, Value: "30天", Revision: retain.Revision}})
 		}},
 		{name: "unknown key", wantErr: true, run: func() error {
-			return svc.BatchUpdate(ctx, []ConfigItem{{Key: "no.such.key", Value: "1"}})
+			return svc.BatchUpdate(ctx, []ConfigItem{{Key: "no.such.key", Value: "1", Revision: 1}})
 		}},
 		{name: "non-editable config", wantErr: true, run: func() error {
-			return svc.BatchUpdate(ctx, []ConfigItem{{Key: locked.Key, Value: "b"}})
+			return svc.BatchUpdate(ctx, []ConfigItem{{Key: locked.Key, Value: "b", Revision: locked.Revision}})
 		}},
 		{name: "builtin type change", wantErr: true, run: func() error {
-			return svc.Update(ctx, retain.ID, &UpdateConfigRequest{Name: "保留天数", Type: "string", Value: "30"})
+			return svc.Update(ctx, retain.ID, &UpdateConfigRequest{Name: "保留天数", Type: "string", Value: "30", Revision: retain.Revision})
 		}},
 		{name: "re-saving a non-editable value", run: func() error {
-			return svc.BatchUpdate(ctx, []ConfigItem{{Key: locked.Key, Value: "a"}})
+			return svc.BatchUpdate(ctx, []ConfigItem{{Key: locked.Key, Value: "a", Revision: locked.Revision}})
 		}},
 		{name: "valid int without type keeps type", run: func() error {
-			return svc.Update(ctx, retain.ID, &UpdateConfigRequest{Name: "保留天数", Value: "7"})
+			return svc.Update(ctx, retain.ID, &UpdateConfigRequest{Name: "保留天数", Value: "7", Revision: retain.Revision})
 		}},
 	}
 	for _, tt := range tests {
@@ -299,7 +299,7 @@ func TestConfigValueValidation(t *testing.T) {
 	if value, ok := svc.cache.Get(retain.Key); !ok || value != "7" {
 		t.Fatalf("cached retain config after update = %q, present %v, want 7", value, ok)
 	}
-	if err := svc.BatchUpdate(ctx, []ConfigItem{{Key: retain.Key, Value: "14"}}); err != nil {
+	if err := svc.BatchUpdate(ctx, []ConfigItem{{Key: retain.Key, Value: "14", Revision: got.Revision}}); err != nil {
 		t.Fatal(err)
 	}
 	if value, ok := svc.cache.Get(retain.Key); !ok || value != "14" {

@@ -29,7 +29,17 @@ func NewConfigService(repo *repository.ConfigRepo, cache *setting.Cache) *Config
 	return &ConfigService{repo: repo, cache: cache}
 }
 
-var configKeyPattern = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$`)
+var (
+	configKeyPattern  = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$`)
+	errConfigRevision = errors.New("配置版本须为正整数")
+)
+
+func validateConfigKey(key string) error {
+	if len(key) > 128 || !configKeyPattern.MatchString(key) {
+		return errors.New("配置键应为小写标识，可用点分段，最长 128 个字符")
+	}
+	return nil
+}
 
 func validateConfigMetadata(name, group, remark string) error {
 	if strings.TrimSpace(name) == "" || utf8.RuneCountInString(name) > 128 {
@@ -99,9 +109,9 @@ func (s *ConfigService) List(ctx context.Context, group string) ([]model.SysConf
 }
 
 type ConfigItem struct {
-	Key      string  `json:"key" binding:"required"`
-	Value    string  `json:"value"`
-	Revision *uint64 `json:"revision"`
+	Key      string `json:"key" binding:"required"`
+	Value    string `json:"value"`
+	Revision int64  `json:"revision" binding:"gte=1"`
 }
 
 // BatchUpdate writes many values in one transaction, then re-syncs the cache.
@@ -112,6 +122,12 @@ func (s *ConfigService) BatchUpdate(ctx context.Context, items []ConfigItem) err
 	}
 	keys := make([]string, 0, len(items))
 	for _, it := range items {
+		if it.Revision < 1 {
+			return errConfigRevision
+		}
+		if err := validateConfigKey(it.Key); err != nil {
+			return err
+		}
 		keys = append(keys, it.Key)
 	}
 	existing, err := s.repo.ListByKeys(ctx, keys)
@@ -129,7 +145,7 @@ func (s *ConfigService) BatchUpdate(ctx context.Context, items []ConfigItem) err
 				return fmt.Errorf("配置不存在或重复: %s", it.Key)
 			}
 			delete(byKey, it.Key)
-			if it.Revision != nil && *it.Revision != c.Revision {
+			if it.Revision != c.Revision {
 				return repository.ErrConfigChanged
 			}
 			if err := s.checkConfigEdit(ctx, &c, it.Value, c.DictionaryID, false); err != nil {
@@ -159,8 +175,8 @@ type CreateConfigRequest struct {
 }
 
 func (s *ConfigService) Create(ctx context.Context, req *CreateConfigRequest) error {
-	if len(req.Key) > 128 || !configKeyPattern.MatchString(req.Key) {
-		return errors.New("配置键应为小写标识，可用点分段，最长 128 个字符")
+	if err := validateConfigKey(req.Key); err != nil {
+		return err
 	}
 	if err := validateConfigMetadata(req.Name, req.Group, req.Remark); err != nil {
 		return err
@@ -187,7 +203,7 @@ func (s *ConfigService) Create(ctx context.Context, req *CreateConfigRequest) er
 		if err := s.validateConfigValue(ctx, typ, req.Value, req.DictionaryID); err != nil {
 			return err
 		}
-		return s.repo.CreateConfig(ctx, c)
+		return s.repo.Create(ctx, c)
 	}); err != nil {
 		if errors.Is(err, gorm.ErrDuplicatedKey) {
 			return errors.New("配置键已存在")
@@ -205,7 +221,7 @@ type UpdateConfigRequest struct {
 	DictionaryID *uint   `json:"dictionary_id"`
 	Enabled      *bool   `json:"enabled"`
 	Key          *string `json:"key"`
-	Revision     *uint64 `json:"revision"`
+	Revision     int64   `json:"revision" binding:"gte=1"`
 	Remark       string  `json:"remark"`
 	Sort         int     `json:"sort"`
 }
@@ -213,12 +229,18 @@ type UpdateConfigRequest struct {
 // Update edits a config's metadata and value (the key is immutable), then
 // refreshes the cache for that key.
 func (s *ConfigService) Update(ctx context.Context, id uint, req *UpdateConfigRequest) error {
+	if req.Revision < 1 {
+		return errConfigRevision
+	}
 	c, err := s.repo.GetByID(ctx, id)
 	if err != nil {
 		return notFoundOr(err, "配置不存在")
 	}
-	if req.Revision != nil && *req.Revision != c.Revision {
+	if req.Revision != c.Revision {
 		return repository.ErrConfigChanged
+	}
+	if err := validateConfigKey(c.Key); err != nil {
+		return err
 	}
 	if err := validateConfigMetadata(req.Name, req.Group, req.Remark); err != nil {
 		return err
@@ -231,7 +253,7 @@ func (s *ConfigService) Update(ctx context.Context, id uint, req *UpdateConfigRe
 		dictionaryID = req.DictionaryID
 	}
 	disabling := req.Enabled != nil && !*req.Enabled
-	if c.Builtin && ((c.Enabled && disabling) || (c.DictionaryID != nil && !sameDictionary(dictionaryID, c.DictionaryID))) {
+	if c.Builtin && ((c.Enabled && disabling) || !sameDictionary(dictionaryID, c.DictionaryID)) {
 		return errors.New("内置配置不可停用或更换字典")
 	}
 	fields := map[string]any{"group": req.Group, "name": req.Name, "value": req.Value,
@@ -256,17 +278,11 @@ func sameDictionary(a, b *uint) bool {
 
 func (s *ConfigService) checkConfigEdit(ctx context.Context, c *model.SysConfig, value string, dictionaryID *uint, disabling bool) error {
 	unchanged := value == c.Value && sameDictionary(c.DictionaryID, dictionaryID)
-	initialBinding := c.Type == "select" && c.DictionaryID == nil && dictionaryID != nil && value == c.Value
-	if !c.Editable && !unchanged && !initialBinding {
+	if !c.Editable && !unchanged {
 		return fmt.Errorf("配置不允许修改: %s", c.Key)
 	}
-	// Unresolved legacy selections stay readable and allow metadata edits.
-	// A read-only setting's first binding must contain its exact stored value.
-	if unchanged && c.Type == "select" && c.DictionaryID == nil {
-		return nil
-	}
 	// An obsolete selection can still be retired without choosing a new value.
-	if unchanged && (c.Type != "select" || disabling) {
+	if unchanged && disabling && c.Type == "select" && dictionaryID != nil && *dictionaryID > 0 {
 		return nil
 	}
 	if err := s.validateConfigValue(ctx, c.Type, value, dictionaryID); err != nil {
@@ -275,7 +291,10 @@ func (s *ConfigService) checkConfigEdit(ctx context.Context, c *model.SysConfig,
 	return nil
 }
 
-func (s *ConfigService) Delete(ctx context.Context, id uint, revision *uint64) error {
+func (s *ConfigService) Delete(ctx context.Context, id uint, revision int64) error {
+	if revision < 1 {
+		return errConfigRevision
+	}
 	c, err := s.repo.GetByID(ctx, id)
 	if err != nil {
 		return notFoundOr(err, "配置不存在")
@@ -283,7 +302,7 @@ func (s *ConfigService) Delete(ctx context.Context, id uint, revision *uint64) e
 	if c.Builtin {
 		return errors.New("内置配置不可删除")
 	}
-	if revision != nil && *revision != c.Revision {
+	if revision != c.Revision {
 		return repository.ErrConfigChanged
 	}
 	if c.Enabled {

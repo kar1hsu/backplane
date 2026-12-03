@@ -11,15 +11,12 @@ type SysConfig struct {
 	Value        string `json:"value" gorm:"type:text;comment:值(统一字符串存储)"`
 	Type         string `json:"type" gorm:"size:16;default:string;comment:string/int/bool/float/json/text/select"`
 	DictionaryID *uint  `json:"dictionary_id"`
-	// Retain original select metadata during the upgrade window. New writes
-	// use DictionaryID; legacy options are available for manual reconciliation.
-	Options  string `json:"-" gorm:"type:text"`
-	Enabled  bool   `json:"enabled" gorm:"not null;default:true"`
-	Revision uint64 `json:"revision" gorm:"not null;default:1"`
-	Editable bool   `json:"editable" gorm:"default:true;comment:是否允许后台编辑"`
-	Builtin  bool   `json:"builtin" gorm:"default:false;comment:内置(不可删除)"`
-	Sort     int    `json:"sort" gorm:"default:0"`
-	Remark   string `json:"remark" gorm:"size:255"`
+	Enabled      bool   `json:"enabled" gorm:"not null"`
+	Revision     int64  `json:"revision" gorm:"not null;default:1"`
+	Editable     bool   `json:"editable" gorm:"default:true;comment:是否允许后台编辑"`
+	Builtin      bool   `json:"builtin" gorm:"default:false;comment:内置(不可删除)"`
+	Sort         int    `json:"sort" gorm:"default:0"`
+	Remark       string `json:"remark" gorm:"size:255"`
 	BaseModel
 }
 

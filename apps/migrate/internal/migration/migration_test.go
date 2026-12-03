@@ -50,7 +50,7 @@ func TestSeedDataGeneratesAdminPassword(t *testing.T) {
 	}
 
 	output.Reset()
-	if err := applySQLMigrations(db, "schema"); err != nil {
+	if err := applySQLMigrations(db); err != nil {
 		t.Fatalf("retry schema migration error = %v", err)
 	}
 	if err := seedData(db, log, &output, "different-password"); err != nil {
@@ -78,7 +78,7 @@ func TestSeedDataUsesConfiguredAdminPassword(t *testing.T) {
 
 func TestMigrationRetainsCasbinPolicy(t *testing.T) {
 	db := setupMigrationTestDB(t)
-	if err := applySQLMigrations(db, "schema"); err != nil {
+	if err := applySQLMigrations(db); err != nil {
 		t.Fatal(err)
 	}
 	if !db.Migrator().HasIndex(&gormadapter.CasbinRule{}, "idx_casbin_rule") {
@@ -88,7 +88,7 @@ func TestMigrationRetainsCasbinPolicy(t *testing.T) {
 	if err := db.Create(&rule).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := applySQLMigrations(db, "schema"); err != nil {
+	if err := applySQLMigrations(db); err != nil {
 		t.Fatal(err)
 	}
 	var stored gormadapter.CasbinRule
@@ -101,7 +101,7 @@ func setupSeedTest(t *testing.T) *gorm.DB {
 	t.Helper()
 
 	db := setupMigrationTestDB(t)
-	if err := applySQLMigrations(db, "schema"); err != nil {
+	if err := applySQLMigrations(db); err != nil {
 		t.Fatalf("schema migration error = %v", err)
 	}
 	return db

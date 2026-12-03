@@ -26,20 +26,6 @@ func (d *ConfigRepo) GetByKey(ctx context.Context, key string) (*model.SysConfig
 
 var ErrConfigChanged = errors.New("配置已被其他操作修改，请重新加载")
 
-func (d *ConfigRepo) CreateConfig(ctx context.Context, cfg *model.SysConfig) error {
-	if cfg.Enabled {
-		return d.Create(ctx, cfg)
-	}
-	// The legacy-compatible database default is true. GORM uses that default
-	// when inserting a false bool, so publish a disabled record atomically.
-	return d.Transaction(ctx, func(ctx context.Context) error {
-		if err := d.Create(ctx, cfg); err != nil {
-			return err
-		}
-		return d.DB(ctx).Model(cfg).UpdateColumn("enabled", false).Error
-	})
-}
-
 func (d *ConfigRepo) UpdateAtRevision(ctx context.Context, cfg *model.SysConfig, fields map[string]any) error {
 	fields["revision"] = gorm.Expr("revision + 1")
 	res := d.DB(ctx).Model(cfg).Where("revision = ?", cfg.Revision).Updates(fields)

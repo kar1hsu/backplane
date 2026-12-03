@@ -150,7 +150,7 @@ func TestUserCreatePrivilegeAndPasswordPolicy(t *testing.T) {
 		t.Fatalf("Create(super admin role) error = %v, want forbidden", err)
 	}
 
-	f.mustCreate(t, &model.SysConfig{Key: setting.PasswordMinLengthKey, Value: "10", Type: "int"})
+	f.mustCreate(t, &model.SysConfig{Key: setting.PasswordMinLengthKey, Value: "10", Type: "int", Enabled: true})
 	if err := svc.Create(ctx, f.rootOp(), &CreateUserRequest{Username: "carol", Password: "short-pw"}); err == nil {
 		t.Fatal("Create() accepted a password shorter than security.password_min_length")
 	}

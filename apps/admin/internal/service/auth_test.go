@@ -59,7 +59,7 @@ func TestLoginDoesNotRevealWhichUsernamesExist(t *testing.T) {
 func TestLoginLockoutFollowsSettings(t *testing.T) {
 	f := setupLoginTest(t)
 	svc := f.auth
-	f.mustCreate(t, &model.SysConfig{Key: setting.LoginFailLimitKey, Value: "3", Type: "int"})
+	f.mustCreate(t, &model.SysConfig{Key: setting.LoginFailLimitKey, Value: "3", Type: "int", Enabled: true})
 
 	for i := 1; i <= 3; i++ {
 		// Case and padding variants count against the same budget.

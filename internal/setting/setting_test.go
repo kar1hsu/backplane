@@ -23,8 +23,8 @@ func TestSettingReaderAndCacheRefresh(t *testing.T) {
 		t.Fatalf("missing setting fallback = %q", got)
 	}
 	rows := []model.SysConfig{
-		{Key: "site.name", Value: "Stored"},
-		{Key: "log.operation_retain_days", Value: "17"},
+		{Key: "site.name", Value: "Stored", Enabled: true},
+		{Key: "log.operation_retain_days", Value: "17", Enabled: true},
 	}
 	if err := db.Create(&rows).Error; err != nil {
 		t.Fatal(err)
@@ -53,7 +53,7 @@ func TestSettingReaderAndCacheRefresh(t *testing.T) {
 	if _, exists := cfgCache.Get("deleted.setting"); exists {
 		t.Fatal("a full refresh retained a deleted setting")
 	}
-	if err := cfgCache.Set("user.allow_register", "1"); err != nil {
+	if err := cfgCache.Set("user.allow_register", "true"); err != nil {
 		t.Fatal(err)
 	}
 	if !reader.GetBool(ctx, "user.allow_register") || reader.GetInt64(ctx, "log.operation_retain_days") != 17 {
@@ -76,9 +76,9 @@ func TestReaderInactiveAndUnavailableSettings(t *testing.T) {
 	cfgCache := testCache(t, server, "reader:")
 	reader := NewReader(db, cfgCache)
 	rows := []model.SysConfig{
-		{Key: LoginFailLimitKey, Value: "19"},
-		{Key: PasswordMinLengthKey, Value: "14"},
-		{Key: LoginLockMinutesKey, Value: "31"},
+		{Key: LoginFailLimitKey, Value: "19", Enabled: true},
+		{Key: PasswordMinLengthKey, Value: "14", Enabled: true},
+		{Key: LoginLockMinutesKey, Value: "31", Enabled: true},
 	}
 	if err := db.Create(&rows).Error; err != nil {
 		t.Fatal(err)

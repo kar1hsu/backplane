@@ -1,11 +1,6 @@
 import { ApiError } from '@/utils/request'
 import type { ConfigOption, ConfigType, DictionaryItem } from './api'
 
-export function editorValue(type: ConfigType, value: string): string {
-  if (type === 'bool') return value === 'true' || value === '1' ? 'true' : 'false'
-  return value
-}
-
 export function validateValue(type: ConfigType, value: string, options: ConfigOption[]) {
   if (new TextEncoder().encode(value).length > 4096) return '配置值不能超过 4096 字节'
   if (type === 'int') {

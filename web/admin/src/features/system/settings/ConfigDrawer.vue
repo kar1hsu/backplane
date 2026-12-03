@@ -3,7 +3,7 @@ import { computed, reactive, ref } from 'vue'
 import { ElMessage, type FormInstance } from 'element-plus'
 import { ApiError } from '@/utils/request'
 import { configTypes, configTypeLabel, createConfig, type ConfigDictionary, updateConfig, type ConfigRecord, type ConfigType } from './api'
-import { editorValue, messageOf, validateValue } from './form'
+import { messageOf, validateValue } from './form'
 import ConfigValueInput from './ConfigValueInput.vue'
 
 const props = defineProps<{ record?: ConfigRecord; writable: boolean; dictionaries: ConfigDictionary[] }>()
@@ -13,12 +13,11 @@ const type = source?.type ?? 'string'
 const form = reactive({
   key: source?.key ?? '', name: source?.name ?? '', group: source?.group ?? '',
   dictionary_id: source?.dictionary_id ?? null,
-  type, value: editorValue(type, source?.value ?? ''), sort: source?.sort ?? 0,
+  type, value: source?.value ?? '', sort: source?.sort ?? 0,
   remark: source?.remark ?? '', enabled: source?.enabled ?? true,
 })
 const dictionary = computed(() => props.dictionaries.find(row => row.id === form.dictionary_id))
 const validOptions = computed(() => dictionary.value?.items ?? [])
-const pendingBinding = source?.type === 'select' && source.dictionary_id === null
 const formRef = ref<FormInstance>()
 const saving = ref(false)
 const error = ref('')
@@ -36,8 +35,9 @@ function changeType(next: ConfigType) {
 async function save() {
   if (!props.writable || saving.value || versionConflict.value || !(await formRef.value?.validate().catch(() => false))) return
   error.value = ''
-  const unchanged = source && form.dictionary_id === source.dictionary_id && form.value === editorValue(source.type, source.value)
-  if (!(unchanged && pendingBinding) && (!unchanged || (form.type === 'select' && form.enabled))) {
+  const retiringSelection = source && form.type === 'select' && !form.enabled && source.dictionary_id === form.dictionary_id &&
+    form.dictionary_id !== null && form.value === source.value
+  if (!retiringSelection) {
     if (form.type === 'select' && !dictionary.value) {
       error.value = '请选择已启用的数据字典'
       return
@@ -46,11 +46,10 @@ async function save() {
     if (error.value) return
   }
   const { key, ...fields } = form
-  const body = { ...fields, value: unchanged ? source.value : form.value }
   saving.value = true
   try {
-    if (source) await updateConfig(source.id, { ...body, revision: source.revision })
-    else await createConfig({ ...body, key: key.trim() })
+    if (source) await updateConfig(source.id, { ...fields, revision: source.revision })
+    else await createConfig({ ...fields, key: key.trim() })
     ElMessage.success('配置已保存')
     emit('saved')
   } catch (cause) {
@@ -80,14 +79,12 @@ async function save() {
       </div>
       <el-form-item v-if="form.type === 'select'" label="数据字典" required>
         <el-select v-model="form.dictionary_id" filterable placeholder="选择数据字典" aria-label="数据字典"
-          no-data-text="暂无启用的数据字典" :disabled="!pendingBinding && (source?.builtin || source?.editable === false)"
-          @change="form.value = pendingBinding ? source?.value ?? '' : ''">
+          no-data-text="暂无启用的数据字典" :disabled="source?.builtin || source?.editable === false"
+          @change="form.value = ''">
           <el-option v-if="form.dictionary_id && !dictionary" :value="form.dictionary_id" label="原字典不可选" disabled />
           <el-option v-for="dict in dictionaries" :key="dict.id" :value="dict.id" :label="dict.name + '（' + dict.code + '）'" />
         </el-select>
       </el-form-item>
-      <el-alert v-if="pendingBinding && !form.dictionary_id" title="旧配置待绑定字典，原配置值已保留。请确认原选项后选择对应字典。"
-        type="warning" :closable="false" show-icon />
       <el-form-item label="配置值">
         <ConfigValueInput v-model="form.value" :type="form.type" :options="validOptions" :disabled="!writable || source?.editable === false" />
       </el-form-item>

@@ -1,5 +1,4 @@
--- Adopt the existing GORM schema in place, or create it on a fresh installation.
-CREATE TABLE IF NOT EXISTS sys_user (
+CREATE TABLE sys_user (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     username VARCHAR(64) NOT NULL,
     password VARCHAR(128) NOT NULL,
@@ -8,13 +7,23 @@ CREATE TABLE IF NOT EXISTS sys_user (
     email VARCHAR(128),
     phone VARCHAR(20),
     status INTEGER DEFAULT 1,
+    token_version INTEGER DEFAULT 0,
     created_at DATETIME,
     updated_at DATETIME,
     deleted_at DATETIME
 );
 
 -- +statement
-CREATE TABLE IF NOT EXISTS sys_role (
+CREATE INDEX idx_sys_user_created_at ON sys_user (created_at);
+
+-- +statement
+CREATE INDEX idx_sys_user_deleted_at ON sys_user (deleted_at);
+
+-- +statement
+CREATE UNIQUE INDEX idx_sys_user_username ON sys_user (username);
+
+-- +statement
+CREATE TABLE sys_role (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name VARCHAR(64) NOT NULL,
     code VARCHAR(64) NOT NULL,
@@ -27,7 +36,16 @@ CREATE TABLE IF NOT EXISTS sys_role (
 );
 
 -- +statement
-CREATE TABLE IF NOT EXISTS sys_menu (
+CREATE INDEX idx_sys_role_created_at ON sys_role (created_at);
+
+-- +statement
+CREATE INDEX idx_sys_role_deleted_at ON sys_role (deleted_at);
+
+-- +statement
+CREATE UNIQUE INDEX idx_sys_role_code ON sys_role (code);
+
+-- +statement
+CREATE TABLE sys_menu (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     parent_id INTEGER DEFAULT 0,
     name VARCHAR(64) NOT NULL,
@@ -45,7 +63,13 @@ CREATE TABLE IF NOT EXISTS sys_menu (
 );
 
 -- +statement
-CREATE TABLE IF NOT EXISTS sys_api (
+CREATE INDEX idx_sys_menu_created_at ON sys_menu (created_at);
+
+-- +statement
+CREATE INDEX idx_sys_menu_deleted_at ON sys_menu (deleted_at);
+
+-- +statement
+CREATE TABLE sys_api (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     path VARCHAR(255) NOT NULL,
     method VARCHAR(16) NOT NULL,
@@ -57,26 +81,75 @@ CREATE TABLE IF NOT EXISTS sys_api (
 );
 
 -- +statement
-CREATE TABLE IF NOT EXISTS sys_config (
+CREATE INDEX idx_sys_api_created_at ON sys_api (created_at);
+
+-- +statement
+CREATE INDEX idx_sys_api_deleted_at ON sys_api (deleted_at);
+
+-- +statement
+CREATE TABLE sys_dictionary (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code VARCHAR(64) NOT NULL,
+    name VARCHAR(64) NOT NULL,
+    description VARCHAR(256) NOT NULL,
+    enabled BOOLEAN NOT NULL,
+    revision BIGINT NOT NULL DEFAULT 1,
+    created_at DATETIME,
+    updated_at DATETIME
+);
+
+-- +statement
+CREATE UNIQUE INDEX idx_sys_dictionary_code ON sys_dictionary (code);
+
+-- +statement
+CREATE TABLE sys_dictionary_item (
+    dictionary_id INTEGER NOT NULL,
+    value TEXT COLLATE BINARY NOT NULL,
+    label VARCHAR(64) NOT NULL,
+    sort INTEGER NOT NULL,
+    enabled BOOLEAN NOT NULL,
+    PRIMARY KEY (dictionary_id, value),
+    CONSTRAINT fk_sys_dictionary_items FOREIGN KEY (dictionary_id) REFERENCES sys_dictionary (id) ON DELETE CASCADE
+);
+
+-- +statement
+CREATE TABLE sys_config (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     "group" VARCHAR(64),
     "key" VARCHAR(128) NOT NULL,
     name VARCHAR(128),
     value TEXT,
     type VARCHAR(16) DEFAULT 'string',
-    options TEXT,
-    is_public BOOLEAN DEFAULT FALSE,
+    dictionary_id INTEGER,
+    enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    revision BIGINT NOT NULL DEFAULT 1,
     editable BOOLEAN DEFAULT TRUE,
     builtin BOOLEAN DEFAULT FALSE,
     sort INTEGER DEFAULT 0,
     remark VARCHAR(255),
     created_at DATETIME,
     updated_at DATETIME,
-    deleted_at DATETIME
+    deleted_at DATETIME,
+    CONSTRAINT fk_config_dictionary FOREIGN KEY (dictionary_id) REFERENCES sys_dictionary (id) ON DELETE RESTRICT
 );
 
 -- +statement
-CREATE TABLE IF NOT EXISTS sys_operation_log (
+CREATE INDEX idx_sys_config_created_at ON sys_config (created_at);
+
+-- +statement
+CREATE INDEX idx_sys_config_deleted_at ON sys_config (deleted_at);
+
+-- +statement
+CREATE INDEX idx_sys_config_group ON sys_config ("group");
+
+-- +statement
+CREATE UNIQUE INDEX idx_sys_config_key ON sys_config ("key");
+
+-- +statement
+CREATE INDEX idx_sys_config_dictionary ON sys_config (dictionary_id);
+
+-- +statement
+CREATE TABLE sys_operation_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     trace_id VARCHAR(32),
     user_id INTEGER,
@@ -89,6 +162,7 @@ CREATE TABLE IF NOT EXISTS sys_operation_log (
     path VARCHAR(255),
     target_id VARCHAR(64),
     req_params TEXT,
+    resp_params TEXT,
     status INTEGER,
     biz_code INTEGER,
     success BOOLEAN,
@@ -102,7 +176,25 @@ CREATE TABLE IF NOT EXISTS sys_operation_log (
 );
 
 -- +statement
-CREATE TABLE IF NOT EXISTS sys_user_role (
+CREATE INDEX idx_sys_operation_log_created_at ON sys_operation_log (created_at);
+
+-- +statement
+CREATE INDEX idx_sys_operation_log_deleted_at ON sys_operation_log (deleted_at);
+
+-- +statement
+CREATE INDEX idx_sys_operation_log_user_id ON sys_operation_log (user_id);
+
+-- +statement
+CREATE INDEX idx_sys_operation_log_module ON sys_operation_log (module);
+
+-- +statement
+CREATE INDEX idx_sys_operation_log_success ON sys_operation_log (success);
+
+-- +statement
+CREATE INDEX idx_sys_operation_log_client_ip ON sys_operation_log (client_ip);
+
+-- +statement
+CREATE TABLE sys_user_role (
     sys_user_id INTEGER NOT NULL,
     sys_role_id INTEGER NOT NULL,
     PRIMARY KEY (sys_user_id, sys_role_id),
@@ -111,7 +203,7 @@ CREATE TABLE IF NOT EXISTS sys_user_role (
 );
 
 -- +statement
-CREATE TABLE IF NOT EXISTS sys_role_menu (
+CREATE TABLE sys_role_menu (
     sys_role_id INTEGER NOT NULL,
     sys_menu_id INTEGER NOT NULL,
     PRIMARY KEY (sys_role_id, sys_menu_id),
@@ -120,7 +212,7 @@ CREATE TABLE IF NOT EXISTS sys_role_menu (
 );
 
 -- +statement
-CREATE TABLE IF NOT EXISTS sys_menu_api (
+CREATE TABLE sys_menu_api (
     sys_menu_id INTEGER NOT NULL,
     sys_api_id INTEGER NOT NULL,
     PRIMARY KEY (sys_menu_id, sys_api_id),
@@ -129,7 +221,7 @@ CREATE TABLE IF NOT EXISTS sys_menu_api (
 );
 
 -- +statement
-CREATE TABLE IF NOT EXISTS casbin_rule (
+CREATE TABLE casbin_rule (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ptype VARCHAR(100),
     v0 VARCHAR(100),
@@ -141,72 +233,4 @@ CREATE TABLE IF NOT EXISTS casbin_rule (
 );
 
 -- +statement
--- +if-missing column sys_user token_version
-ALTER TABLE sys_user ADD COLUMN token_version INTEGER DEFAULT 0;
-
--- +statement
--- +if-missing column sys_operation_log resp_params
-ALTER TABLE sys_operation_log ADD COLUMN resp_params TEXT;
-
--- +statement
-CREATE INDEX IF NOT EXISTS idx_sys_user_created_at ON sys_user (created_at);
-
--- +statement
-CREATE INDEX IF NOT EXISTS idx_sys_user_deleted_at ON sys_user (deleted_at);
-
--- +statement
-CREATE UNIQUE INDEX IF NOT EXISTS idx_sys_user_username ON sys_user (username);
-
--- +statement
-CREATE INDEX IF NOT EXISTS idx_sys_role_created_at ON sys_role (created_at);
-
--- +statement
-CREATE INDEX IF NOT EXISTS idx_sys_role_deleted_at ON sys_role (deleted_at);
-
--- +statement
-CREATE UNIQUE INDEX IF NOT EXISTS idx_sys_role_code ON sys_role (code);
-
--- +statement
-CREATE INDEX IF NOT EXISTS idx_sys_menu_created_at ON sys_menu (created_at);
-
--- +statement
-CREATE INDEX IF NOT EXISTS idx_sys_menu_deleted_at ON sys_menu (deleted_at);
-
--- +statement
-CREATE INDEX IF NOT EXISTS idx_sys_api_created_at ON sys_api (created_at);
-
--- +statement
-CREATE INDEX IF NOT EXISTS idx_sys_api_deleted_at ON sys_api (deleted_at);
-
--- +statement
-CREATE INDEX IF NOT EXISTS idx_sys_config_created_at ON sys_config (created_at);
-
--- +statement
-CREATE INDEX IF NOT EXISTS idx_sys_config_deleted_at ON sys_config (deleted_at);
-
--- +statement
-CREATE INDEX IF NOT EXISTS idx_sys_config_group ON sys_config ("group");
-
--- +statement
-CREATE UNIQUE INDEX IF NOT EXISTS idx_sys_config_key ON sys_config ("key");
-
--- +statement
-CREATE INDEX IF NOT EXISTS idx_sys_operation_log_created_at ON sys_operation_log (created_at);
-
--- +statement
-CREATE INDEX IF NOT EXISTS idx_sys_operation_log_deleted_at ON sys_operation_log (deleted_at);
-
--- +statement
-CREATE INDEX IF NOT EXISTS idx_sys_operation_log_user_id ON sys_operation_log (user_id);
-
--- +statement
-CREATE INDEX IF NOT EXISTS idx_sys_operation_log_module ON sys_operation_log (module);
-
--- +statement
-CREATE INDEX IF NOT EXISTS idx_sys_operation_log_success ON sys_operation_log (success);
-
--- +statement
-CREATE INDEX IF NOT EXISTS idx_sys_operation_log_client_ip ON sys_operation_log (client_ip);
-
--- +statement
-CREATE UNIQUE INDEX IF NOT EXISTS idx_casbin_rule ON casbin_rule (ptype, v0, v1, v2, v3, v4, v5);
+CREATE UNIQUE INDEX idx_casbin_rule ON casbin_rule (ptype, v0, v1, v2, v3, v4, v5);

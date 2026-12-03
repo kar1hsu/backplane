@@ -60,7 +60,7 @@ func (h *ConfigHandler) Create(c *gin.Context) {
 }
 
 type batchUpdateConfigReq struct {
-	Items []service.ConfigItem `json:"items" binding:"required"`
+	Items []service.ConfigItem `json:"items" binding:"required,dive"`
 }
 
 func (h *ConfigHandler) BatchUpdate(c *gin.Context) {
@@ -100,14 +100,10 @@ func (h *ConfigHandler) Delete(c *gin.Context) {
 		response.Fail(c, errcode.ErrParam, "参数错误")
 		return
 	}
-	var revision *uint64
-	if raw, ok := c.GetQuery("revision"); ok {
-		n, err := strconv.ParseUint(raw, 10, 64)
-		if err != nil || n == 0 {
-			response.Fail(c, errcode.ErrParam, "配置版本无效")
-			return
-		}
-		revision = &n
+	revision, err := strconv.ParseInt(c.Query("revision"), 10, 64)
+	if err != nil || revision < 1 {
+		response.Fail(c, errcode.ErrParam, "配置版本须为正整数")
+		return
 	}
 	if err := h.svc.Delete(c.Request.Context(), uint(id), revision); err != nil {
 		configFailure(c, err)

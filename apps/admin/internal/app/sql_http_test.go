@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
-	gormadapter "github.com/casbin/gorm-adapter/v3"
 	"github.com/gin-gonic/gin"
 	"github.com/kar1hsu/backplane/apps/admin/internal/repository"
 	"github.com/kar1hsu/backplane/internal/database"
@@ -37,11 +36,10 @@ const (
 func TestAdminSQLMigrationsAndHTTP(t *testing.T) {
 	configFile := os.Getenv("BACKPLANE_ADMIN_INTEGRATION_CONFIG")
 	migrator := os.Getenv("BACKPLANE_ADMIN_INTEGRATION_MIGRATOR")
-	baseline := os.Getenv("BACKPLANE_ADMIN_INTEGRATION_BASELINE_MIGRATOR")
-	if configFile == "" && migrator == "" && baseline == "" {
+	if configFile == "" && migrator == "" {
 		t.Skip("set BACKPLANE_ADMIN_INTEGRATION_CONFIG and BACKPLANE_ADMIN_INTEGRATION_MIGRATOR to test a dedicated empty database")
 	}
-	if !filepath.IsAbs(configFile) || !filepath.IsAbs(migrator) || (baseline != "" && !filepath.IsAbs(baseline)) {
+	if !filepath.IsAbs(configFile) || !filepath.IsAbs(migrator) {
 		t.Fatal("integration config and migrator paths must be absolute")
 	}
 
@@ -62,31 +60,19 @@ func TestAdminSQLMigrationsAndHTTP(t *testing.T) {
 	t.Cleanup(func() { _ = database.Close(db) })
 	requireEmptyAdminDatabase(t, db)
 
-	var viewer, editor, ungranted, menuOnly adminFixture
-	if baseline != "" {
-		runAdminMigrator(t, baseline, configFile)
-		viewer, editor, ungranted = createAdminFixtures(t, db)
-		menuOnly = createAdminFixture(t, db, "config_menu_only", viewer.user.Password)
-		grantBaselineConfigPermissions(t, db, viewer, editor, menuOnly)
-		seedAdminDictionary(t, db)
-		seedLegacyAdminConfigs(t, db)
-	}
-
 	for range 2 {
 		runAdminMigrator(t, migrator, configFile)
 	}
 
-	if baseline == "" {
-		for _, table := range []string{"sys_config", "sys_dictionary", "sys_dictionary_item"} {
-			var count int64
-			checkAdminSQL(t, "count "+table, db.Table(table).Count(&count))
-			if count != 0 {
-				t.Fatalf("fresh %s has %d rows, want 0", table, count)
-			}
+	for _, table := range []string{"sys_config", "sys_dictionary", "sys_dictionary_item"} {
+		var count int64
+		checkAdminSQL(t, "count "+table, db.Table(table).Count(&count))
+		if count != 0 {
+			t.Fatalf("fresh %s has %d rows, want 0", table, count)
 		}
-		viewer, editor, ungranted = createAdminFixtures(t, db)
-		seedAdminDictionary(t, db)
 	}
+	viewer, editor, ungranted := createAdminFixtures(t, db)
+	seedAdminDictionary(t, db)
 
 	mini := miniredis.RunT(t)
 	redisClient := redis.NewClient(&redis.Options{Addr: mini.Addr(), ContextTimeoutEnabled: true})
@@ -98,13 +84,11 @@ func TestAdminSQLMigrationsAndHTTP(t *testing.T) {
 	server := httptest.NewServer(r)
 	t.Cleanup(server.Close)
 
-	if baseline == "" {
-		adminToken := loginAdminIntegration(t, server, "admin")
-		viewerMenus := []uint{adminMenuID(t, db, "system:config:list")}
-		editorMenus := append(slices.Clone(viewerMenus), adminMenuID(t, db, "system:config:edit"))
-		grantAdminMenus(t, server, adminToken, viewer.role.ID, viewerMenus)
-		grantAdminMenus(t, server, adminToken, editor.role.ID, editorMenus)
-	}
+	adminToken := loginAdminIntegration(t, server, "admin")
+	viewerMenus := []uint{adminMenuID(t, db, "system:config:list")}
+	editorMenus := append(slices.Clone(viewerMenus), adminMenuID(t, db, "system:config:edit"))
+	grantAdminMenus(t, server, adminToken, viewer.role.ID, viewerMenus)
+	grantAdminMenus(t, server, adminToken, editor.role.ID, editorMenus)
 
 	ungrantedToken := loginAdminIntegration(t, server, ungranted.user.Username)
 	t.Run("configuration dictionary authorization", func(t *testing.T) {
@@ -113,12 +97,6 @@ func TestAdminSQLMigrationsAndHTTP(t *testing.T) {
 		viewerToken := loginAdminIntegration(t, server, viewer.user.Username)
 		requireAdminResponse(t, adminIntegrationRequest(t, server, http.MethodGet, "/admin/dictionaries", viewerToken, ""), http.StatusForbidden, http.StatusForbidden)
 		checkAdminDictionaryChoices(t, server, viewerToken)
-		if baseline != "" {
-			menuOnlyToken := loginAdminIntegration(t, server, menuOnly.user.Username)
-			requireAdminResponse(t, adminIntegrationRequest(t, server, http.MethodGet, dictionaryChoices, menuOnlyToken, ""), http.StatusForbidden, http.StatusForbidden)
-			checkUpgradedAdminConfigPermissions(t, db, server, viewerToken)
-			checkUpgradedAdminConfigs(t, db, server, viewerToken)
-		}
 	})
 	t.Run("operation audit", func(t *testing.T) {
 		checkAdminLoginAudit(t, db, ungranted)
@@ -226,21 +204,6 @@ func adminMenuID(t *testing.T, db *gorm.DB, permission string) uint {
 	var menu model.SysMenu
 	checkAdminSQL(t, "load menu "+permission, db.Where("permission = ?", permission).First(&menu))
 	return menu.ID
-}
-
-func grantBaselineConfigPermissions(t *testing.T, db *gorm.DB, viewer, editor, menuOnly adminFixture) {
-	t.Helper()
-	listID := adminMenuID(t, db, "system:config:list")
-	editID := adminMenuID(t, db, "system:config:edit")
-	for _, user := range []adminFixture{viewer, editor, menuOnly} {
-		checkAdminSQL(t, "assign configuration list menu", db.Exec("INSERT INTO sys_role_menu (sys_role_id, sys_menu_id) VALUES (?, ?)", user.role.ID, listID))
-	}
-	for _, user := range []adminFixture{viewer, editor} {
-		checkAdminSQL(t, "grant old configuration list API", db.Create(&gormadapter.CasbinRule{Ptype: "p", V0: user.role.Code, V1: configList, V2: http.MethodGet}))
-	}
-	checkAdminSQL(t, "assign configuration edit menu", db.Exec("INSERT INTO sys_role_menu (sys_role_id, sys_menu_id) VALUES (?, ?)", editor.role.ID, editID))
-	checkAdminSQL(t, "grant old configuration refresh API", db.Create(&gormadapter.CasbinRule{Ptype: "p", V0: editor.role.Code, V1: refreshConfigs, V2: http.MethodPost}))
-	seedCustomAdminPermissions(t, db, viewer)
 }
 
 func seedAdminDictionary(t *testing.T, db *gorm.DB) {

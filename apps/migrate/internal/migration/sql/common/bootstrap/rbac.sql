@@ -33,7 +33,18 @@ VALUES
     (26, '/admin/operation-logs', 'GET', '操作日志', '日志列表', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
     (27, '/admin/operation-logs/:id', 'GET', '操作日志', '日志详情', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
     (28, '/admin/operation-logs/:id', 'DELETE', '操作日志', '删除日志', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-    (29, '/admin/operation-logs', 'DELETE', '操作日志', '清空日志', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+    (29, '/admin/operation-logs', 'DELETE', '操作日志', '清空日志', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+    (30, '/admin/dictionaries', 'GET', '数据字典', '字典列表', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+    (31, '/admin/dictionaries/:id', 'GET', '数据字典', '字典详情', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+    (32, '/admin/dictionaries', 'POST', '数据字典', '新增字典', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+    (33, '/admin/dictionaries/:id', 'PUT', '数据字典', '编辑字典', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+    (34, '/admin/dictionaries/:id', 'DELETE', '数据字典', '删除字典', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+    (35, '/admin/configs/dictionaries', 'GET', '系统配置', '配置字典选项', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+    (36, '/admin/roles/:id/apis', 'GET', '角色管理', '查看角色 API 权限', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+    (37, '/admin/roles/:id/apis', 'PUT', '角色管理', '配置角色 API 权限', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+    (38, '/admin/apis/:id', 'GET', 'API管理', 'API详情', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+    (39, '/admin/tasks', 'GET', '任务运维', '查看计划和队列状态', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+    (40, '/admin/tasks/failures', 'GET', '任务运维', '查看失败任务', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
 
 -- +statement
 INSERT INTO sys_menu (id, parent_id, name, path, component, icon, sort, type, permission, visible, status, created_at, updated_at)
@@ -58,17 +69,14 @@ VALUES
     (50, 5, '保存配置', '', '', '', 1, 2, 'system:config:edit', 1, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
     (51, 5, '新增配置', '', '', '', 2, 2, 'system:config:add', 1, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
     (52, 5, '删除配置', '', '', '', 3, 2, 'system:config:delete', 1, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+    (62, 1, '数据字典', '/system/dictionary', 'system/dictionary/index', 'Collection', 5, 1, 'system:dictionary:list', 1, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+    (63, 62, '新增字典', '', '', '', 1, 2, 'system:dictionary:add', 1, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+    (64, 62, '编辑字典', '', '', '', 2, 2, 'system:dictionary:edit', 1, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+    (65, 62, '删除字典', '', '', '', 3, 2, 'system:dictionary:delete', 1, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
     (6, 1, '操作日志', '/system/operlog', 'system/operlog/index', 'Document', 6, 1, 'system:operlog:list', 1, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
     (60, 6, '删除日志', '', '', '', 1, 2, 'system:operlog:delete', 1, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-    (61, 6, '清空日志', '', '', '', 2, 2, 'system:operlog:clear', 1, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
-
--- +statement
--- Place the page before operation logs on fresh installs. The dictionary
--- resource SQL adds its buttons and grants by permission, independently of ID.
-INSERT INTO sys_menu (id, parent_id, name, path, component, icon, sort, type, permission, visible, status, created_at, updated_at)
-SELECT available.next_id, 1, '数据字典', '/system/dictionary', 'system/dictionary/index', 'Collection', 5, 1, 'system:dictionary:list', 1, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
-FROM (SELECT MAX(id) + 1 AS next_id FROM sys_menu) AS available
-WHERE NOT EXISTS (SELECT 1 FROM sys_menu WHERE permission = 'system:dictionary:list' AND deleted_at IS NULL);
+    (61, 6, '清空日志', '', '', '', 2, 2, 'system:operlog:clear', 1, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+    (66, 0, '任务运维', '/ops/tasks', 'ops/tasks/index', 'Monitor', 30, 1, 'ops:task:read', 1, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
 
 -- +statement
 INSERT INTO sys_menu_api (sys_menu_id, sys_api_id)
@@ -87,23 +95,27 @@ VALUES
     (41, 12),
     (42, 13), (42, 14),
     (43, 15),
-    (5, 20),
+    (5, 20), (5, 35),
     (50, 22), (50, 24), (50, 25),
     (51, 21),
     (52, 23),
+    (62, 30), (62, 31),
+    (63, 32),
+    (64, 33),
+    (65, 34),
     (6, 26), (6, 27),
     (60, 28),
-    (61, 29);
+    (61, 29),
+    (66, 39), (66, 40);
 
 -- +statement
 INSERT INTO sys_user_role (sys_user_id, sys_role_id)
 SELECT u.id, r.id FROM sys_user u CROSS JOIN sys_role r
-WHERE u.username = 'admin' AND r.code = 'admin'
-  AND u.deleted_at IS NULL AND r.deleted_at IS NULL;
+WHERE u.username = 'admin' AND r.code = 'admin';
 
 -- +statement
 -- Grant only the menus introduced by this bootstrap, including its buttons.
 INSERT INTO sys_role_menu (sys_role_id, sys_menu_id)
 SELECT r.id, m.id FROM sys_role r CROSS JOIN sys_menu m
-WHERE r.code = 'admin' AND r.deleted_at IS NULL
-  AND m.id IN (1, 2, 3, 4, 5, 6, 20, 21, 22, 23, 30, 31, 32, 33, 40, 41, 42, 43, 50, 51, 52, 60, 61);
+WHERE r.code = 'admin'
+  AND m.id IN (1, 2, 3, 4, 5, 6, 20, 21, 22, 23, 30, 31, 32, 33, 40, 41, 42, 43, 50, 51, 52, 60, 61, 62, 63, 64, 65, 66);

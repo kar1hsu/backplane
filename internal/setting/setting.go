@@ -44,8 +44,7 @@ func (r *Reader) GetInt64(ctx context.Context, key string) int64 {
 }
 
 func (r *Reader) GetBool(ctx context.Context, key string) bool {
-	v := r.Get(ctx, key)
-	return v == "true" || v == "1"
+	return r.Get(ctx, key) == "true"
 }
 
 func (r *Reader) GetFloat(ctx context.Context, key string) float64 {

@@ -93,28 +93,15 @@ To build an image separately, run `docker compose build api` or `docker compose 
 
 The `migrate` job runs versioned SQL for MySQL or PostgreSQL and seeds permissions and the `admin` account. Its initial password comes from `ADMIN_PASSWORD`. If the value is empty, retrieve the generated password with `docker compose logs migrate` after the first migration. Change it after signing in.
 
-Upgrades from `9a900db` preserve the published schema files and their checksums. A new schema migration adds `dictionary_id` and its foreign key, and a separate data migration converts unambiguous legacy `select` options into dictionaries. Stored values, option labels, enabled states and the original `options` column are retained through the compatibility window. Access to the dictionary choices endpoint inherits the existing configuration menu binding and effective list permission. Custom menus and policies are preserved.
+This version is under development. SQL initializes the current structure directly; it does not upgrade earlier development databases. Each dialect has one `0001_init.sql`, and the complete API catalog, menus, buttons, and role bindings live in the [RBAC bootstrap SQL](apps/migrate/internal/migration/sql/common/bootstrap/rbac.sql). The migration ledger records filenames and checksums. Repeated runs preserve existing accounts and application data. Use an empty database when switching to this initialization layout; export any development data you need to keep first.
 
-Back up the database before upgrading and keep the existing Compose project name and volumes. For an existing bundled MySQL deployment, set the MySQL `COMPOSE_FILE` before upgrading to keep using that database. If an existing PostgreSQL deployment references `docker-compose.postgres.yaml`, remove that `COMPOSE_FILE` setting from `.env` to use the base file, which now includes PostgreSQL. From `deploy`, build the images, stop application writes, run the migrator, and start the new applications after it succeeds. Compose also checks the migration exit status.
-
-For the first upgrade to the new Scheduler, avoid the `02:00` run in the configured time zone. Stop the old Scheduler before starting the new one. The new Scheduler considers scheduled times from its process start onward.
-
-```bash
-docker compose build
-docker compose stop api admin worker scheduler
-docker compose run --rm migrate
-docker compose up -d
-```
-
-Ambiguous options, values outside dictionary constraints and occupied migration dictionary codes keep their original values. Migration logs report each pending configuration ID, key and reason. The panel marks these settings as awaiting a dictionary binding for manual review. Read-only settings must retain their stored value when bound. Values exceeding the dictionary's 64-character limit or containing surrounding whitespace need a separate business decision. Repeated migrations skip completed versions and preserve subsequent manual changes.
-
-On a fresh installation, the System Management group lists Runtime Settings, Data Dictionaries, and Operation Logs in that order. The installer grants dictionary management to the `admin` role. Assign other roles access in Role Management. The former `GET /api/configs/public` endpoint has been removed. [Dictionary and permission migration SQL](apps/migrate/internal/migration/sql/common/data/0002_dictionary_resources.sql)
+The System Management group lists Runtime Settings, Data Dictionaries, and Operation Logs in that order. Built-in management access is assigned to `admin`; grant other roles access through Role Management.
 
 Settings, dictionaries, and dictionary items start empty. Create them in Admin as needed. To change the panel name, enable a string setting named `site.name` and reload the panel.
 
 A select setting references one dictionary and stores the selected item value. Individual and bulk edits use enabled items from enabled dictionaries. Retired selections remain visible until the setting is reassigned or disabled.
 
-If your old Compose installation still uses the `server` container, keep the same project name and volumes. Before the cutover, run `docker compose stop server` with the old Compose file to free port `8080`. Route `/api/*` to the API and `/admin/*`, admin pages, and frontend assets to Admin in any existing reverse proxy.
+Route `/api/*` to API and `/admin/*`, admin pages, and frontend assets to Admin in your reverse proxy.
 
 ### Database, Redis, and CORS Settings
 
@@ -139,7 +126,7 @@ docker compose run --rm --build --no-deps migrate && \
   docker compose up -d --build --no-deps api admin worker scheduler
 ```
 
-API and Admin define their CORS policies in their respective `internal/middleware/cors.go` files. Set allowed origins with `api.cors.allow_origins` and `admin.cors.allow_origins`, or override each list in `.env` with `API_CORS_ALLOW_ORIGINS` and `ADMIN_CORS_ALLOW_ORIGINS`. Separate multiple origins with commas. A service without its own setting inherits the legacy `server.allow_origins`. An explicit empty list or no origin settings allows `*`.
+API and Admin define their CORS policies in their respective `internal/middleware/cors.go` files. Set allowed origins with `api.cors.allow_origins` and `admin.cors.allow_origins`, or override each list in `.env` with `API_CORS_ALLOW_ORIGINS` and `ADMIN_CORS_ALLOW_ORIGINS`. Separate multiple origins with commas. Each service reads only its own setting. An absent or explicitly empty list allows `*` for that service.
 
 ### Scaling Worker and Scheduler
 
@@ -203,7 +190,7 @@ npm run build --prefix web/admin
 go run ./apps/admin
 ```
 
-The Vue build writes to `web/admin/dist`, which Admin embeds at compile time. Go code that previously used `backplane.AdminDist` can import `github.com/kar1hsu/backplane/web/admin` and use `admin.Dist()` to read `index.html` at the filesystem root.
+The Vue build writes to `web/admin/dist`, which Admin embeds at compile time. Import `github.com/kar1hsu/backplane/web/admin` and use `admin.Dist()` to read `index.html` at the filesystem root.
 
 The API reads `server.port` and Admin reads `server.admin_port`. For the first local login, use `seed.admin_password` or the random password printed by the migration command. Running `npm run dev` in `web/admin` proxies `/api` to port `8080` and `/admin` to port `8081`. [Admin login](http://127.0.0.1:8081/#/login) · [Frontend development server](http://localhost:5173/#/login)
 
@@ -247,12 +234,9 @@ Recommended workflow:
 
 1. Register routes in `apps/api` or `apps/admin`. Add handlers and business logic under that service's `internal/handler` and `internal/service`.
 2. Place service-specific queries in its `internal/repository`. Keep shared table models and queries in the repository-level `internal/model` and `internal/repository`.
-3. Add a versioned SQL file under `apps/migrate/internal/migration/sql`. Put schema changes in `<dialect>/schema` and data upgrades in `<dialect>/data` or `common/data`. Number each stage consecutively from `0001`, with common and dialect-specific files sharing that sequence. Separate statements with a line containing `-- +statement`. The `backplane_schema_migrations` table records applied filenames and checksums. Use a new version for subsequent changes.
-
+3. Define the database schema in `apps/migrate/internal/migration/sql/<dialect>/schema/0001_init.sql` and built-in permissions in `common/bootstrap/rbac.sql`. During development, maintain these complete definitions and verify them against an empty database. The ledger records versions and checksums, so rebuild development databases after changing initialization files. Separate SQL statements with a line containing `-- +statement`.
 4. Add the admin page, route, menu, and permission identifiers.
 5. Link APIs to menus so role assignment can synchronize Casbin policies automatically.
-
-Legacy option conversion preserves JSON numbers at their original precision through the separately versioned `0004_config_dictionaries.go` data migration. It shares the data SQL version sequence and transaction handling. Its complete source is embedded and checksummed, so later corrections also require a new version.
 
 ### Typed Requests and Task Operations
 
@@ -306,7 +290,7 @@ backplane/
 
 ## Quality Checks
 
-GitHub Actions runs CI on pushes to `2.0.0` and `master`, and on pull requests targeting either branch. The workflow builds and tests each application independently, checks Compose, and verifies fresh installs and upgrades from `9a900db` with legacy data on both MySQL and PostgreSQL. Each scenario runs the current migrator twice. Admin HTTP acceptance tests share production assembly and check ordinary-role access, denied requests, persisted audit records, and agreement between Gin routes and `sys_api`. Scheduler integration tests use real Redis to verify concurrent submissions, late retries after completion, and the next day's occurrence. Only Admin requires the frontend built from `web/admin`. Run the frontend and Go checks from the repository root.
+GitHub Actions runs CI on pushes to `2.0.0` and `master`, and on pull requests targeting either branch. The workflow builds and tests each application independently, checks Compose, and verifies empty-database initialization, repeated migration runs, and the complete permission catalog on both MySQL and PostgreSQL. Admin HTTP acceptance tests share production assembly and check ordinary-role access, denied requests, persisted audit records, and agreement between Gin routes and `sys_api`. Scheduler integration tests use real Redis to verify concurrent submissions, late retries after completion, and the next day's occurrence. Only Admin requires the frontend built from `web/admin`. Run the frontend and Go checks from the repository root.
 
 ```bash
 npm ci --prefix web/admin

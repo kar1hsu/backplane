@@ -18,12 +18,12 @@ export interface ConfigRecord extends ConfigFields {
   key: string
   builtin: boolean
   editable: boolean
-  revision?: number
+  revision: number
 }
 export interface ConfigChange {
   key: string
   value: string
-  revision?: number
+  revision: number
 }
 
 export type ConfigOption = Pick<DictionaryItem, 'value' | 'label'>
@@ -41,7 +41,7 @@ const inlineError = { suppressErrorToast: true }
 export const listConfigDictionaries = () => request.get<ConfigDictionary[]>(`${configs}/dictionaries`, inlineError)
 export const listConfigs = () => request.get<ConfigRecord[]>(configs, inlineError)
 export const createConfig = (body: ConfigFields & { key: string }) => request.post<null>(configs, body, inlineError)
-export const updateConfig = (id: number, body: ConfigFields & { revision?: number }) =>
+export const updateConfig = (id: number, body: ConfigFields & { revision: number }) =>
   request.put<null>(`${configs}/${id}`, body, inlineError)
 export const batchUpdateConfigs = (items: ConfigChange[]) => request.put<null>(configs, { items }, inlineError)
 export const deleteConfig = (record: ConfigRecord) =>

@@ -43,27 +43,11 @@ func Run(cfgFile string) error {
 	defer func() { _ = database.Close(db) }()
 	log.Info("database connected")
 	if err := withMigrationLock(db, func(db *gorm.DB) error {
-		if err := applySQLMigrations(db, "schema"); err != nil {
+		if err := applySQLMigrations(db); err != nil {
 			return fmt.Errorf("migrate database schema: %w", err)
 		}
 		if err := seedData(db, log, os.Stdout, adminPassword); err != nil {
 			return fmt.Errorf("seed admin and RBAC data: %w", err)
-		}
-		if err := applySQLMigrations(db, "data"); err != nil {
-			return fmt.Errorf("migrate built-in data: %w", err)
-		}
-		var pending []legacyConfigV4
-		if err := db.Table("sys_config").
-			Where("type = ? AND LENGTH(REPLACE(type, ?, '')) = 0 AND dictionary_id IS NULL AND deleted_at IS NULL", "select", "select").
-			Order("id").Find(&pending).Error; err != nil {
-			return fmt.Errorf("check unresolved config selections: %w", err)
-		}
-		for _, cfg := range pending {
-			reason := "该配置需要人工确认后绑定字典，请检查迁移字典编码是否已被占用"
-			if _, err := legacyChoicesV4(cfg.Options, cfg.Value); err != nil {
-				reason = err.Error()
-			}
-			log.Warnw("配置选项待人工确认，原配置值和 options 已保留", "config_id", cfg.ID, "config_key", cfg.Key, "reason", reason)
 		}
 		return nil
 	}); err != nil {

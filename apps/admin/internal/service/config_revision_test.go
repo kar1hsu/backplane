@@ -27,7 +27,7 @@ func TestConfigLifecycleAndRuntimeReads(t *testing.T) {
 	if got := reader.Get(ctx, key); got != "" {
 		t.Fatalf("disabled setting resolved to %q", got)
 	}
-	change := UpdateConfigRequest{Name: "标题", Value: "live", Enabled: ptr(true), Revision: &record.Revision}
+	change := UpdateConfigRequest{Name: "标题", Value: "live", Enabled: ptr(true), Revision: record.Revision}
 	if err := svc.Update(ctx, record.ID, &change); err != nil {
 		t.Fatal(err)
 	}
@@ -37,10 +37,10 @@ func TestConfigLifecycleAndRuntimeReads(t *testing.T) {
 	if err := svc.Update(ctx, record.ID, &change); !errors.Is(err, repository.ErrConfigChanged) {
 		t.Fatalf("stale edit returned %v", err)
 	}
-	if err := svc.Delete(ctx, record.ID, ptr(uint64(2))); err == nil {
+	if err := svc.Delete(ctx, record.ID, 2); err == nil {
 		t.Fatal("deleted an enabled setting")
 	}
-	change.Revision, change.Enabled = ptr(uint64(2)), ptr(false)
+	change.Revision, change.Enabled = 2, ptr(false)
 	if err := svc.Update(ctx, record.ID, &change); err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func TestConfigLifecycleAndRuntimeReads(t *testing.T) {
 	if _, hit := svc.cache.Get(key); hit {
 		t.Fatal("disabled setting is present in Redis")
 	}
-	if err := svc.Delete(ctx, record.ID, ptr(uint64(3))); err != nil {
+	if err := svc.Delete(ctx, record.ID, 3); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.repo.GetByKey(ctx, key); !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -67,36 +67,45 @@ func TestConfigLifecycleAndRuntimeReads(t *testing.T) {
 	}
 }
 
-func TestLegacyReadOnlyConfigCanConfirmItsFirstDictionary(t *testing.T) {
+func TestBuiltinReadOnlyConfigAllowsMetadataEdits(t *testing.T) {
 	f := setupServiceFixture(t)
 	ctx := t.Context()
-	record := model.SysConfig{Key: "legacy.pending", Name: "Pending", Type: "select", Value: "preserved", Options: "invalid legacy JSON", Builtin: true}
-	if err := f.db.Create(&record).Error; err != nil {
+	dictionary := model.SysDictionary{Code: "choices", Name: "Choices", Enabled: true, Items: []model.SysDictionaryItem{
+		{Value: "original", Label: "Original", Enabled: true}, {Value: "changed", Label: "Changed", Enabled: true},
+	}}
+	f.mustCreate(t, &dictionary)
+	other := model.SysDictionary{Code: "other", Name: "Other", Enabled: true, Items: []model.SysDictionaryItem{{Value: "original", Label: "Original", Enabled: true}}}
+	f.mustCreate(t, &other)
+	record := model.SysConfig{Key: "builtin.choice", Name: "Choice", Type: "select", Value: "original",
+		DictionaryID: &dictionary.ID, Enabled: true, Builtin: true}
+	f.mustCreate(t, &record)
+	if err := f.db.Model(&record).Update("editable", false).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := f.db.Model(&record).Updates(map[string]any{"enabled": false, "editable": false}).Error; err != nil {
-		t.Fatal(err)
-	}
-	dictionary := model.SysDictionary{Code: "confirmed", Name: "Confirmed", Enabled: true,
-		Items: []model.SysDictionaryItem{{Value: "preserved", Label: "Original", Enabled: true}, {Value: "changed", Label: "Changed", Enabled: true}}}
-	if err := f.db.Create(&dictionary).Error; err != nil {
-		t.Fatal(err)
-	}
-	update := UpdateConfigRequest{Name: "Confirmed", Value: "changed", DictionaryID: &dictionary.ID, Enabled: ptr(false)}
+	update := UpdateConfigRequest{Name: "Updated", Value: "changed", Revision: record.Revision}
 	if err := f.configs.Update(ctx, record.ID, &update); err == nil {
-		t.Fatal("changed a read-only legacy value during its first dictionary binding")
+		t.Fatal("changed a read-only value")
 	}
 	update.Value = record.Value
+	update.DictionaryID = &other.ID
+	if err := f.configs.Update(ctx, record.ID, &update); err == nil {
+		t.Fatal("replaced a built-in dictionary")
+	}
+	update.DictionaryID, update.Enabled = &dictionary.ID, ptr(false)
+	if err := f.configs.Update(ctx, record.ID, &update); err == nil {
+		t.Fatal("disabled a built-in setting")
+	}
+	if err := f.configs.Delete(ctx, record.ID, record.Revision); err == nil {
+		t.Fatal("deleted a built-in setting")
+	}
+	update.Enabled = ptr(true)
 	if err := f.configs.Update(ctx, record.ID, &update); err != nil {
-		t.Fatalf("confirm dictionary for a disabled built-in legacy setting: %v", err)
+		t.Fatalf("edit metadata for read-only built-in setting: %v", err)
 	}
 	stored, err := f.configs.repo.GetByID(ctx, record.ID)
-	if err != nil || stored.DictionaryID == nil || *stored.DictionaryID != dictionary.ID || stored.Enabled || stored.Editable || stored.Options != record.Options || stored.Value != record.Value {
-		t.Fatalf("confirmed record = %+v, error %v", stored, err)
-	}
-	update.DictionaryID = ptr(dictionary.ID + 1)
-	if err := f.configs.Update(ctx, record.ID, &update); err == nil {
-		t.Fatal("replaced an already bound built-in dictionary")
+	if err != nil || stored.DictionaryID == nil || *stored.DictionaryID != dictionary.ID || !stored.Enabled || stored.Editable ||
+		stored.Value != record.Value || stored.Name != update.Name || stored.Revision != record.Revision+1 {
+		t.Fatalf("updated record = %+v, error %v", stored, err)
 	}
 }
 
@@ -107,12 +116,11 @@ func TestBatchConfigConflictRollsBackAllValuesAndCache(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// A legacy client can omit the revision. Its commit invalidates the open form.
-	if err := svc.BatchUpdate(ctx, []ConfigItem{{Key: "prices.high", Value: "20"}}); err != nil {
+	if err := svc.BatchUpdate(ctx, []ConfigItem{{Key: "prices.high", Value: "20", Revision: 1}}); err != nil {
 		t.Fatal(err)
 	}
-	first := ConfigItem{Key: "prices.low", Value: "5", Revision: ptr(uint64(1))}
-	stale := ConfigItem{Key: "prices.high", Value: "30", Revision: ptr(uint64(1))}
+	first := ConfigItem{Key: "prices.low", Value: "5", Revision: 1}
+	stale := ConfigItem{Key: "prices.high", Value: "30", Revision: 1}
 	if err := svc.BatchUpdate(ctx, []ConfigItem{first, stale}); !errors.Is(err, repository.ErrConfigChanged) {
 		t.Fatalf("stale batch returned %v", err)
 	}
@@ -121,7 +129,7 @@ func TestBatchConfigConflictRollsBackAllValuesAndCache(t *testing.T) {
 	}
 	for _, want := range []struct {
 		key, value string
-		revision   uint64
+		revision   int64
 	}{{"prices.low", "10", 1}, {"prices.high", "20", 2}} {
 		record, err := svc.repo.GetByKey(ctx, want.key)
 		if err != nil || record.Value != want.value || record.Revision != want.revision {
@@ -133,7 +141,7 @@ func TestBatchConfigConflictRollsBackAllValuesAndCache(t *testing.T) {
 	}
 }
 
-func TestConfigDefinitionsAndLegacyMetadataEdits(t *testing.T) {
+func TestConfigDefinitionsAndMetadataValidation(t *testing.T) {
 	f := setupServiceFixture(t)
 	svc, ctx := f.configs, t.Context()
 	bad := []CreateConfigRequest{
@@ -161,24 +169,13 @@ func TestConfigDefinitionsAndLegacyMetadataEdits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	edit := UpdateConfigRequest{Name: req.Name, Value: req.Value, Key: ptr("other")}
+	edit := UpdateConfigRequest{Name: req.Name, Value: req.Value, Key: ptr("other"), Revision: c.Revision}
 	if err := svc.Update(ctx, c.ID, &edit); err == nil {
 		t.Fatal("changed a stable key")
 	}
 	edit.Key, edit.Type = nil, "select"
 	if err := svc.Update(ctx, c.ID, &edit); err == nil {
 		t.Fatal("changed an existing type")
-	}
-
-	legacy := model.SysConfig{Key: "OLD-Key", Name: "旧配置", Value: "1", Type: "bool", Builtin: true}
-	f.mustCreate(t, &legacy)
-	meta := UpdateConfigRequest{Name: "可辨识的名称", Value: "1"}
-	if err := svc.Update(ctx, legacy.ID, &meta); err != nil {
-		t.Fatalf("metadata-only edit rejected a historical stored key or value: %v", err)
-	}
-	meta.Enabled = ptr(false)
-	if err := svc.Update(ctx, legacy.ID, &meta); err == nil {
-		t.Fatal("disabled a built-in setting")
 	}
 }
 
@@ -216,14 +213,14 @@ func TestSelectUsesEnabledDictionaryItems(t *testing.T) {
 	if err != nil || c.DictionaryID == nil || *c.DictionaryID != d.ID {
 		t.Fatalf("stored config %+v, %v", c, err)
 	}
-	edit := UpdateConfigRequest{Name: req.Name, Value: "de", DictionaryID: &other.ID}
+	edit := UpdateConfigRequest{Name: req.Name, Value: "de", DictionaryID: &other.ID, Revision: c.Revision}
 	if err := svc.Update(ctx, c.ID, &edit); err == nil {
 		t.Fatal("rebound to disabled dictionary")
 	}
-	if err := svc.BatchUpdate(ctx, []ConfigItem{{Key: c.Key, Value: "de"}}); err == nil {
+	if err := svc.BatchUpdate(ctx, []ConfigItem{{Key: c.Key, Value: "de", Revision: c.Revision}}); err == nil {
 		t.Fatal("batch selected a disabled item")
 	}
-	if err := svc.BatchUpdate(ctx, []ConfigItem{{Key: c.Key, Value: "en"}}); err != nil {
+	if err := svc.BatchUpdate(ctx, []ConfigItem{{Key: c.Key, Value: "en", Revision: c.Revision}}); err != nil {
 		t.Fatal(err)
 	}
 	if got, ok := svc.cache.Get(c.Key); !ok || got != "en" {
@@ -232,12 +229,14 @@ func TestSelectUsesEnabledDictionaryItems(t *testing.T) {
 	if err := f.db.Model(&other).Update("enabled", true).Error; err != nil {
 		t.Fatal(err)
 	}
+	edit.Revision++
 	if err := svc.Update(ctx, c.ID, &edit); err != nil {
 		t.Fatalf("rebind: %v", err)
 	}
 	if err := f.db.Model(&other).Update("enabled", false).Error; err != nil {
 		t.Fatal(err)
 	}
+	edit.Revision++
 	if err := svc.Update(ctx, c.ID, &edit); err == nil {
 		t.Fatal("saved an active setting with a retired choice")
 	}

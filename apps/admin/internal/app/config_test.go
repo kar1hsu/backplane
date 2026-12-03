@@ -49,8 +49,8 @@ func TestLoadConfigAdminPortAndEnvOverrides(t *testing.T) {
 	}
 	t.Setenv("JWT_SECRET", strings.Repeat("s", minJWTSecretLen))
 
-	legacyFile := writeTestConfig(t, "server:\n  port: 9000\n")
-	cfg, err := LoadConfig(legacyFile)
+	defaultFile := writeTestConfig(t, "server:\n  port: 9000\n")
+	cfg, err := LoadConfig(defaultFile)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,9 +83,7 @@ func TestLoadConfigAdminPortAndEnvOverrides(t *testing.T) {
 }
 
 func TestLoadConfigUsesOnlyAdminCORS(t *testing.T) {
-	const yaml = `server:
-  allow_origins: [https://legacy.example.com]
-api:
+	const yaml = `api:
   cors:
     allow_origins: {}
 admin:

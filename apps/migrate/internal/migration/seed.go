@@ -20,11 +20,10 @@ var bootstrapRBACSQL string
 //go:embed sql/postgres/bootstrap/sequences.sql
 var bootstrapSequencesSQL string
 
-// Fresh-install SQL and the hashed credential commit together. Existing
-// installations receive catalog changes exclusively through versioned data SQL.
+// The administrator and built-in RBAC resources commit together.
 func seedData(db *gorm.DB, log *zap.SugaredLogger, passwordOutput io.Writer, adminPassword string) error {
 	var count int64
-	if err := db.Model(&model.SysRole{}).Where("code = ?", model.SuperAdminRoleCode).Count(&count).Error; err != nil {
+	if err := db.Unscoped().Model(&model.SysRole{}).Where("code = ?", model.SuperAdminRoleCode).Count(&count).Error; err != nil {
 		return fmt.Errorf("check existing admin role: %w", err)
 	}
 	if count > 0 {

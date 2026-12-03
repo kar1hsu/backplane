@@ -4,7 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/store/user'
 import { ApiError } from '@/utils/request'
 import { batchUpdateConfigs, configTypeLabel, deleteConfig, listConfigDictionaries, listConfigs, refreshConfig, type ConfigDictionary, type ConfigRecord } from './api'
-import { editorValue, messageOf, validateValue } from './form'
+import { messageOf, validateValue } from './form'
 import { formatSettingJson } from './format-json'
 import ConfigDrawer from './ConfigDrawer.vue'
 import ConfigValueInput from './ConfigValueInput.vue'
@@ -42,7 +42,7 @@ async function load() {
   try {
     const { data } = await listConfigs()
     if (sequence !== listSequence) return
-    rows.value = (data ?? []).map(row => ({ ...row, enabled: row.enabled ?? true }))
+    rows.value = data
     canRead.value = true
     forbidden.value = false
   } catch (cause) {
@@ -67,7 +67,6 @@ function open(row?: ConfigRecord) {
 const preview = ref<ConfigRecord>()
 const jsonText = computed(() => {
   const raw = preview.value?.value ?? ''
-  // Historical data may contain invalid JSON. Keep it inspectable.
   try { JSON.parse(raw); return formatSettingJson(raw) } catch { return raw }
 })
 
@@ -77,7 +76,7 @@ const saving = ref(false)
 const batchError = ref('')
 const batchConflict = ref(false)
 const changes = computed(() => batch.value ? rows.value.filter(row =>
-  row.editable !== false && drafts.value[row.id] !== editorValue(row.type, row.value)) : [])
+  row.editable && drafts.value[row.id] !== row.value) : [])
 const dictionaries = ref<ConfigDictionary[]>([])
 const dictionaryError = ref('')
 let dictionarySequence = 0
@@ -99,12 +98,11 @@ function rowOptions(row: ConfigRecord) {
   return row.dictionary_id ? byDictionary.value.get(row.dictionary_id)?.items ?? [] : []
 }
 function displayValue(row: ConfigRecord) {
-  if (row.type === 'select' && row.dictionary_id === null) return row.value + '（待绑定字典）'
   if (row.type === 'select') return rowOptions(row).find(item => item.value === row.value)?.label ?? row.value + '（已不可选）'
   return row.value || '—'
 }
 function startBatch() {
-  drafts.value = Object.fromEntries(rows.value.map(row => [row.id, editorValue(row.type, row.value)]))
+  drafts.value = Object.fromEntries(rows.value.map(row => [row.id, row.value]))
   batchError.value = ''
   batch.value = true
 }
@@ -220,7 +218,7 @@ onBeforeUnmount(() => { ++listSequence; ++dictionarySequence })
       <el-table-column label="类型" width="95"><template #default="{ row }">{{ configTypeLabel(row.type) }}</template></el-table-column>
       <el-table-column label="配置值" min-width="175">
         <template #default="{ row }">
-          <ConfigValueInput v-if="batch && row.editable !== false" v-model="drafts[row.id]" compact
+          <ConfigValueInput v-if="batch && row.editable" v-model="drafts[row.id]" compact
             :disabled="saving || !canEdit" :type="row.type" :options="rowOptions(row)" />
           <el-button v-else-if="row.type === 'json' && row.value" link type="primary" @click="preview = row">查看 JSON</el-button>
           <span v-else class="value-text">{{ displayValue(row) }}</span>

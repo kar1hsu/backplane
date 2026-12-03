@@ -8,11 +8,9 @@ import (
 	"testing"
 )
 
-func TestReadCORSOriginsPrecedence(t *testing.T) {
+func TestReadCORSOriginsServiceIsolation(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	const yaml = `server:
-  allow_origins: [https://legacy.example.com]
-api:
+	const yaml = `api:
   cors:
     allow_origins: [https://api.example.com]
 admin:
@@ -23,30 +21,27 @@ admin:
 		t.Fatal(err)
 	}
 	for _, tt := range []struct {
-		name      string
-		key       string
-		apiEnv    string
-		legacyEnv string
-		want      []string
+		name   string
+		key    string
+		apiEnv string
+		want   []string
 	}{
-		{name: "service YAML wins over legacy environment", key: "api", legacyEnv: "https://legacy-env.example.com", want: []string{"https://api.example.com"}},
-		{name: "explicit empty list overrides legacy", key: "admin", want: []string{}},
-		{name: "service environment wins and trims comma-separated values", key: "api", apiEnv: " https://a.example.com, https://b.example.com  ", want: []string{"https://a.example.com", "https://b.example.com"}},
-		{name: "legacy YAML fallback", key: "probe", want: []string{"https://legacy.example.com"}},
-		{name: "legacy environment fallback", key: "probe", legacyEnv: "https://legacy-env.example.com", want: []string{"https://legacy-env.example.com"}},
+		{name: "service YAML", key: "api", want: []string{"https://api.example.com"}},
+		{name: "explicit empty list", key: "admin", want: []string{}},
+		{name: "service environment overrides YAML", key: "api", apiEnv: " https://a.example.com, https://b.example.com  ", want: []string{"https://a.example.com", "https://b.example.com"}},
+		{name: "absent service origins", key: "probe"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			for _, key := range []string{"API_CORS_ALLOW_ORIGINS", "ADMIN_CORS_ALLOW_ORIGINS", "PROBE_CORS_ALLOW_ORIGINS", "SERVER_ALLOW_ORIGINS"} {
+			for _, key := range []string{"API_CORS_ALLOW_ORIGINS", "ADMIN_CORS_ALLOW_ORIGINS", "PROBE_CORS_ALLOW_ORIGINS"} {
 				t.Setenv(key, "")
 			}
 			t.Setenv("API_CORS_ALLOW_ORIGINS", tt.apiEnv)
-			t.Setenv("SERVER_ALLOW_ORIGINS", tt.legacyEnv)
 			v, err := Read(file, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
 			got, err := ReadCORSOrigins(v, tt.key+".cors.allow_origins")
-			if err != nil || got == nil || !slices.Equal(got, tt.want) {
+			if err != nil || !slices.Equal(got, tt.want) {
 				t.Fatalf("ReadCORSOrigins() = %#v, %v, want %#v", got, err, tt.want)
 			}
 		})

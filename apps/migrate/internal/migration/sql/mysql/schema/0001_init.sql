@@ -1,4 +1,3 @@
--- Adopt the existing GORM schema in place, or create it on a fresh installation.
 CREATE TABLE IF NOT EXISTS sys_user (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     username VARCHAR(64) NOT NULL,
@@ -8,9 +7,13 @@ CREATE TABLE IF NOT EXISTS sys_user (
     email VARCHAR(128),
     phone VARCHAR(20),
     status TINYINT DEFAULT 1,
+    token_version BIGINT DEFAULT 0,
     created_at DATETIME(3),
     updated_at DATETIME(3),
-    deleted_at DATETIME(3)
+    deleted_at DATETIME(3),
+    KEY idx_sys_user_created_at (created_at),
+    KEY idx_sys_user_deleted_at (deleted_at),
+    UNIQUE KEY idx_sys_user_username (username)
 ) ENGINE=InnoDB;
 
 -- +statement
@@ -23,7 +26,10 @@ CREATE TABLE IF NOT EXISTS sys_role (
     remark VARCHAR(255),
     created_at DATETIME(3),
     updated_at DATETIME(3),
-    deleted_at DATETIME(3)
+    deleted_at DATETIME(3),
+    KEY idx_sys_role_created_at (created_at),
+    KEY idx_sys_role_deleted_at (deleted_at),
+    UNIQUE KEY idx_sys_role_code (code)
 ) ENGINE=InnoDB;
 
 -- +statement
@@ -41,7 +47,9 @@ CREATE TABLE IF NOT EXISTS sys_menu (
     status TINYINT DEFAULT 1,
     created_at DATETIME(3),
     updated_at DATETIME(3),
-    deleted_at DATETIME(3)
+    deleted_at DATETIME(3),
+    KEY idx_sys_menu_created_at (created_at),
+    KEY idx_sys_menu_deleted_at (deleted_at)
 ) ENGINE=InnoDB;
 
 -- +statement
@@ -53,7 +61,33 @@ CREATE TABLE IF NOT EXISTS sys_api (
     description VARCHAR(255),
     created_at DATETIME(3),
     updated_at DATETIME(3),
-    deleted_at DATETIME(3)
+    deleted_at DATETIME(3),
+    KEY idx_sys_api_created_at (created_at),
+    KEY idx_sys_api_deleted_at (deleted_at)
+) ENGINE=InnoDB;
+
+-- +statement
+CREATE TABLE IF NOT EXISTS sys_dictionary (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    code VARCHAR(64) NOT NULL,
+    name VARCHAR(64) NOT NULL,
+    description VARCHAR(256) NOT NULL,
+    enabled BOOLEAN NOT NULL,
+    revision BIGINT NOT NULL DEFAULT 1,
+    created_at DATETIME(3),
+    updated_at DATETIME(3),
+    UNIQUE KEY idx_sys_dictionary_code (code)
+) ENGINE=InnoDB;
+
+-- +statement
+CREATE TABLE IF NOT EXISTS sys_dictionary_item (
+    dictionary_id BIGINT UNSIGNED NOT NULL,
+    value VARBINARY(256) NOT NULL,
+    label VARCHAR(64) NOT NULL,
+    sort INTEGER NOT NULL,
+    enabled BOOLEAN NOT NULL,
+    PRIMARY KEY (dictionary_id, value),
+    CONSTRAINT fk_sys_dictionary_items FOREIGN KEY (dictionary_id) REFERENCES sys_dictionary (id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
 -- +statement
@@ -64,15 +98,22 @@ CREATE TABLE IF NOT EXISTS sys_config (
     name VARCHAR(128),
     value TEXT,
     type VARCHAR(16) DEFAULT 'string',
-    options TEXT,
-    is_public BOOLEAN DEFAULT FALSE,
+    dictionary_id BIGINT UNSIGNED,
+    enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    revision BIGINT NOT NULL DEFAULT 1,
     editable BOOLEAN DEFAULT TRUE,
     builtin BOOLEAN DEFAULT FALSE,
     sort BIGINT DEFAULT 0,
     remark VARCHAR(255),
     created_at DATETIME(3),
     updated_at DATETIME(3),
-    deleted_at DATETIME(3)
+    deleted_at DATETIME(3),
+    CONSTRAINT fk_config_dictionary FOREIGN KEY (dictionary_id) REFERENCES sys_dictionary (id) ON DELETE RESTRICT,
+    KEY idx_sys_config_created_at (created_at),
+    KEY idx_sys_config_deleted_at (deleted_at),
+    KEY idx_sys_config_group (`group`),
+    UNIQUE KEY idx_sys_config_key (`key`),
+    KEY idx_sys_config_dictionary (dictionary_id)
 ) ENGINE=InnoDB;
 
 -- +statement
@@ -89,6 +130,7 @@ CREATE TABLE IF NOT EXISTS sys_operation_log (
     path VARCHAR(255),
     target_id VARCHAR(64),
     req_params TEXT,
+    resp_params TEXT,
     status BIGINT,
     biz_code BIGINT,
     success BOOLEAN,
@@ -98,7 +140,13 @@ CREATE TABLE IF NOT EXISTS sys_operation_log (
     latency_ms BIGINT,
     created_at DATETIME(3),
     updated_at DATETIME(3),
-    deleted_at DATETIME(3)
+    deleted_at DATETIME(3),
+    KEY idx_sys_operation_log_created_at (created_at),
+    KEY idx_sys_operation_log_deleted_at (deleted_at),
+    KEY idx_sys_operation_log_user_id (user_id),
+    KEY idx_sys_operation_log_module (module),
+    KEY idx_sys_operation_log_success (success),
+    KEY idx_sys_operation_log_client_ip (client_ip)
 ) ENGINE=InnoDB;
 
 -- +statement
@@ -137,97 +185,6 @@ CREATE TABLE IF NOT EXISTS casbin_rule (
     v2 VARCHAR(100),
     v3 VARCHAR(100),
     v4 VARCHAR(100),
-    v5 VARCHAR(100)
+    v5 VARCHAR(100),
+    UNIQUE KEY idx_casbin_rule (ptype, v0, v1, v2, v3, v4, v5)
 ) ENGINE=InnoDB;
-
--- +statement
--- +if-missing column sys_user token_version
-ALTER TABLE sys_user ADD COLUMN token_version BIGINT DEFAULT 0;
-
--- +statement
--- +if-missing column sys_operation_log resp_params
-ALTER TABLE sys_operation_log ADD COLUMN resp_params TEXT;
-
--- +statement
--- +if-missing index sys_user idx_sys_user_created_at
-CREATE INDEX idx_sys_user_created_at ON sys_user (created_at);
-
--- +statement
--- +if-missing index sys_user idx_sys_user_deleted_at
-CREATE INDEX idx_sys_user_deleted_at ON sys_user (deleted_at);
-
--- +statement
--- +if-missing index sys_user idx_sys_user_username
-CREATE UNIQUE INDEX idx_sys_user_username ON sys_user (username);
-
--- +statement
--- +if-missing index sys_role idx_sys_role_created_at
-CREATE INDEX idx_sys_role_created_at ON sys_role (created_at);
-
--- +statement
--- +if-missing index sys_role idx_sys_role_deleted_at
-CREATE INDEX idx_sys_role_deleted_at ON sys_role (deleted_at);
-
--- +statement
--- +if-missing index sys_role idx_sys_role_code
-CREATE UNIQUE INDEX idx_sys_role_code ON sys_role (code);
-
--- +statement
--- +if-missing index sys_menu idx_sys_menu_created_at
-CREATE INDEX idx_sys_menu_created_at ON sys_menu (created_at);
-
--- +statement
--- +if-missing index sys_menu idx_sys_menu_deleted_at
-CREATE INDEX idx_sys_menu_deleted_at ON sys_menu (deleted_at);
-
--- +statement
--- +if-missing index sys_api idx_sys_api_created_at
-CREATE INDEX idx_sys_api_created_at ON sys_api (created_at);
-
--- +statement
--- +if-missing index sys_api idx_sys_api_deleted_at
-CREATE INDEX idx_sys_api_deleted_at ON sys_api (deleted_at);
-
--- +statement
--- +if-missing index sys_config idx_sys_config_created_at
-CREATE INDEX idx_sys_config_created_at ON sys_config (created_at);
-
--- +statement
--- +if-missing index sys_config idx_sys_config_deleted_at
-CREATE INDEX idx_sys_config_deleted_at ON sys_config (deleted_at);
-
--- +statement
--- +if-missing index sys_config idx_sys_config_group
-CREATE INDEX idx_sys_config_group ON sys_config (`group`);
-
--- +statement
--- +if-missing index sys_config idx_sys_config_key
-CREATE UNIQUE INDEX idx_sys_config_key ON sys_config (`key`);
-
--- +statement
--- +if-missing index sys_operation_log idx_sys_operation_log_created_at
-CREATE INDEX idx_sys_operation_log_created_at ON sys_operation_log (created_at);
-
--- +statement
--- +if-missing index sys_operation_log idx_sys_operation_log_deleted_at
-CREATE INDEX idx_sys_operation_log_deleted_at ON sys_operation_log (deleted_at);
-
--- +statement
--- +if-missing index sys_operation_log idx_sys_operation_log_user_id
-CREATE INDEX idx_sys_operation_log_user_id ON sys_operation_log (user_id);
-
--- +statement
--- +if-missing index sys_operation_log idx_sys_operation_log_module
-CREATE INDEX idx_sys_operation_log_module ON sys_operation_log (module);
-
--- +statement
--- +if-missing index sys_operation_log idx_sys_operation_log_success
-CREATE INDEX idx_sys_operation_log_success ON sys_operation_log (success);
-
--- +statement
--- +if-missing index sys_operation_log idx_sys_operation_log_client_ip
-CREATE INDEX idx_sys_operation_log_client_ip ON sys_operation_log (client_ip);
-
--- +statement
--- +if-missing index casbin_rule idx_casbin_rule
-CREATE UNIQUE INDEX idx_casbin_rule ON casbin_rule (ptype, v0, v1, v2, v3, v4, v5);

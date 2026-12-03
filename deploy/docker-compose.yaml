@@ -94,7 +94,6 @@ services:
       SERVER_PORT: "8080"
       API_CORS_ALLOW_ORIGINS: ${API_CORS_ALLOW_ORIGINS:-}
       API_UPLOAD_ENABLED: ${API_UPLOAD_ENABLED:-}
-      SERVER_ALLOW_ORIGINS: ${SERVER_ALLOW_ORIGINS:-}
     healthcheck:
       test: ["CMD", "wget", "-q", "-T", "4", "-O", "/dev/null", "http://127.0.0.1:8080/api/ready"]
       interval: 10s
@@ -120,7 +119,6 @@ services:
       SERVER_ADMIN_PORT: "8081"
       JWT_SECRET: ${JWT_SECRET:-}
       ADMIN_CORS_ALLOW_ORIGINS: ${ADMIN_CORS_ALLOW_ORIGINS:-}
-      SERVER_ALLOW_ORIGINS: ${SERVER_ALLOW_ORIGINS:-}
 
     healthcheck:
       test: ["CMD", "wget", "-q", "-T", "4", "-O", "/dev/null", "http://127.0.0.1:8081/admin/ready"]
