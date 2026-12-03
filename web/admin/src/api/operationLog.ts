@@ -35,8 +35,8 @@ export interface OperationLog {
   updated_at: string
 }
 
-export function getOperationLogList(params: OperationLogQuery) {
-  return request.get<PageResult<OperationLog>>('/admin/operation-logs', { params })
+export function getOperationLogList(params: OperationLogQuery, signal?: AbortSignal) {
+  return request.get<PageResult<OperationLog>>('/admin/operation-logs', { params, signal })
 }
 
 export function getOperationLogById(id: number) {

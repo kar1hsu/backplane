@@ -1,9 +1,14 @@
 package database
 
 import (
+	"context"
+	"database/sql"
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/kar1hsu/backplane/internal/config"
 	"go.uber.org/zap"
 	"gorm.io/driver/mysql"
@@ -36,9 +41,28 @@ func Open(cfg config.DatabaseConfig, timezone, mode string, log *zap.SugaredLogg
 	}
 
 	var dialector gorm.Dialector
+	var postgresPool *sql.DB
 	switch cfg.Driver {
 	case "postgres":
-		dialector = postgres.Open(cfg.DSN(timezone))
+		connection, err := pgx.ParseConfig(cfg.DSN(timezone))
+		if err != nil {
+			return nil, fmt.Errorf("parse postgres connection: %w", err)
+		}
+		location, err := time.LoadLocation(timezone)
+		if err != nil {
+			return nil, fmt.Errorf("load database timezone: %w", err)
+		}
+		// Supply the parsed connection directly: GORM's DSN parser overwrites
+		// URL-encoded TimeZone values with their raw text. Preserve its timestamp
+		// decoding behavior while letting pgx decode all connection fields.
+		postgresPool = stdlib.OpenDB(*connection, stdlib.OptionAfterConnect(func(_ context.Context, conn *pgx.Conn) error {
+			conn.TypeMap().RegisterType(&pgtype.Type{
+				Name: "timestamp", OID: pgtype.TimestampOID,
+				Codec: &pgtype.TimestampCodec{ScanLocation: location},
+			})
+			return nil
+		}))
+		dialector = postgres.New(postgres.Config{Conn: postgresPool})
 	case "mysql":
 		dialector = mysql.Open(cfg.DSN(timezone))
 	default:
@@ -47,7 +71,9 @@ func Open(cfg config.DatabaseConfig, timezone, mode string, log *zap.SugaredLogg
 
 	db, err := gorm.Open(dialector, gormConfig)
 	if err != nil {
-		if db != nil && db.ConnPool != nil {
+		if postgresPool != nil {
+			_ = postgresPool.Close()
+		} else if db != nil && db.ConnPool != nil {
 			_ = Close(db)
 		}
 		return nil, fmt.Errorf("connect database failed: %w", err)

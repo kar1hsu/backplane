@@ -50,7 +50,6 @@ CREATE TABLE sys_menu (
     parent_id BIGINT DEFAULT 0,
     name VARCHAR(64) NOT NULL,
     path VARCHAR(255),
-    component VARCHAR(255),
     icon VARCHAR(64),
     sort BIGINT DEFAULT 0,
     type SMALLINT,
@@ -224,9 +223,9 @@ CREATE TABLE sys_menu_api (
 CREATE TABLE casbin_rule (
     id BIGSERIAL PRIMARY KEY,
     ptype VARCHAR(100),
-    v0 VARCHAR(100),
-    v1 VARCHAR(100),
-    v2 VARCHAR(100),
+    v0 VARCHAR(64),
+    v1 VARCHAR(255),
+    v2 VARCHAR(16),
     v3 VARCHAR(100),
     v4 VARCHAR(100),
     v5 VARCHAR(100)

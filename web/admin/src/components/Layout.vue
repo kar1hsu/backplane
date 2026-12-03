@@ -43,7 +43,7 @@
           </el-dropdown>
         </div>
       </el-header>
-      <TabBar ref="tabBarRef" @refresh="handleRefresh" />
+      <TabBar @refresh="handleRefresh" />
       <el-main class="layout-main">
         <router-view v-slot="{ Component }">
           <keep-alive :include="cachedNames">
@@ -71,7 +71,6 @@ const tabStore = useTabStore()
 const isCollapse = ref(false)
 const refreshing = ref<string>()
 const cachedNames = computed(() => tabStore.cachedNames().filter(name => name !== refreshing.value))
-const tabBarRef = ref()
 
 async function handleRefresh(name: string) {
   refreshing.value = name

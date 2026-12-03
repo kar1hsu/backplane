@@ -29,12 +29,8 @@ export interface UpdateUserBody extends Partial<UserFields> {
   role_ids?: number[]
 }
 
-export function getUserList(params: PageQuery) {
-  return request.get<PageResult<UserRecord>>('/admin/users', { params })
-}
-
-export function getUserById(id: number) {
-  return request.get<UserRecord>(`/admin/users/${id}`)
+export function getUserList(params: PageQuery, signal?: AbortSignal) {
+  return request.get<PageResult<UserRecord>>('/admin/users', { params, signal })
 }
 
 export function createUser(data: CreateUserBody) {

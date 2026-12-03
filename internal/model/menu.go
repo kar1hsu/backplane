@@ -5,7 +5,6 @@ type SysMenu struct {
 	ParentID   uint       `json:"parent_id" gorm:"default:0;comment:父菜单ID"`
 	Name       string     `json:"name" gorm:"size:64;not null"`
 	Path       string     `json:"path" gorm:"size:255"`
-	Component  string     `json:"component" gorm:"size:255"`
 	Icon       string     `json:"icon" gorm:"size:64"`
 	Sort       int        `json:"sort" gorm:"default:0"`
 	Type       int8       `json:"type" gorm:"comment:0-目录 1-菜单 2-按钮"`

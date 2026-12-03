@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"slices"
 
 	"github.com/kar1hsu/backplane/internal/model"
 	sharedrepo "github.com/kar1hsu/backplane/internal/repository"
@@ -21,9 +22,11 @@ func (d *MenuRepo) GetByID(ctx context.Context, id uint) (*model.SysMenu, error)
 	return d.BaseRepo.GetByID(ctx, id, "APIs")
 }
 
-// Update writes only base columns; APIs is managed by SetAPIs.
-func (d *MenuRepo) Update(ctx context.Context, menu *model.SysMenu) error {
-	return d.BaseRepo.Update(ctx, menu, "ParentID", "Name", "Path", "Component", "Icon", "Sort", "Type", "Permission", "Visible", "Status")
+func (d *MenuRepo) UpdateColumns(ctx context.Context, id uint, values map[string]any) error {
+	if len(values) == 0 {
+		return nil
+	}
+	return d.DB(ctx).Model(&model.SysMenu{}).Where("id = ?", id).Updates(values).Error
 }
 
 // Delete removes the menu with its API and role associations (sys_menu_api,
@@ -60,6 +63,17 @@ func (d *MenuRepo) GetByIDs(ctx context.Context, ids []uint) ([]model.SysMenu, e
 		return nil, err
 	}
 	return menus, nil
+}
+
+func (d *MenuRepo) PermissionsByIDs(ctx context.Context, ids []uint) ([]string, error) {
+	permissions := []string{}
+	if len(ids) == 0 {
+		return permissions, nil
+	}
+	err := d.DB(ctx).Model(&model.SysMenu{}).
+		Where("id IN ? AND status = ?", ids, 1).
+		Order("sort ASC, id ASC").Pluck("permission", &permissions).Error
+	return slices.DeleteFunc(permissions, func(permission string) bool { return permission == "" }), err
 }
 
 func (d *MenuRepo) SetAPIs(ctx context.Context, menuID uint, apiIDs []uint) error {

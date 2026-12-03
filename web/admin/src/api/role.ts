@@ -19,13 +19,8 @@ export interface RoleRecord extends RoleFields {
 export type CreateRoleBody = Pick<RoleFields, 'name' | 'code'> & Partial<Omit<RoleFields, 'name' | 'code'>>
 export type UpdateRoleBody = Partial<Omit<RoleFields, 'code'>>
 
-export interface RoleAPIItem {
-  path: string
-  method: string
-}
-
-export function getRoleList(params: PageQuery) {
-  return request.get<PageResult<RoleRecord>>('/admin/roles', { params })
+export function getRoleList(params: PageQuery, signal?: AbortSignal) {
+  return request.get<PageResult<RoleRecord>>('/admin/roles', { params, signal })
 }
 
 export function getAllRoles() {
@@ -50,12 +45,4 @@ export function deleteRole(id: number) {
 
 export function setRoleMenus(id: number, menuIds: number[]) {
   return request.put<null>(`/admin/roles/${id}/menus`, { menu_ids: menuIds })
-}
-
-export function setRoleAPIs(id: number, apis: RoleAPIItem[]) {
-  return request.put<null>(`/admin/roles/${id}/apis`, { apis })
-}
-
-export function getRoleAPIs(id: number) {
-  return request.get<RoleAPIItem[]>(`/admin/roles/${id}/apis`)
 }

@@ -66,6 +66,22 @@ func TestAPIChangesResyncRolePolicies(t *testing.T) {
 	}
 	apis := f.apis
 
+	if err := f.db.Exec(`CREATE TRIGGER reject_api_rule BEFORE INSERT ON casbin_rule
+		BEGIN SELECT RAISE(ABORT, 'injected rule write failure'); END`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := apis.Update(ctx, superAdmin, api.ID, &UpdateAPIRequest{Path: "/admin/stats", Method: "post"}); err == nil {
+		t.Fatal("API update succeeded after the rule write failed")
+	}
+	stored, err := apis.GetByID(ctx, api.ID)
+	if err != nil || stored.Path != api.Path || stored.Method != api.Method {
+		t.Fatalf("API after rollback = %+v, error = %v", stored, err)
+	}
+	assertEnforced(t, f.enforcer, "editor", "/admin/reports", "GET", true)
+	if err := f.db.Exec("DROP TRIGGER reject_api_rule").Error; err != nil {
+		t.Fatal(err)
+	}
+
 	if err := apis.Update(ctx, superAdmin, api.ID, &UpdateAPIRequest{Path: "/admin/stats", Method: "post"}); err != nil {
 		t.Fatalf("Update() error = %v", err)
 	}

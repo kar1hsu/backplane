@@ -21,6 +21,7 @@ x-app-build: &app-build
   dockerfile: deploy/Dockerfile
 
 x-app: &app
+  restart: unless-stopped
   depends_on:
     redis:
       condition: service_healthy
@@ -39,6 +40,7 @@ x-app: &app
 services:
   pgsql:
     image: postgres:18-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_USER: "${POSTGRES_USER:-backplane}"
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-}"
@@ -58,7 +60,8 @@ services:
 
   redis:
     image: redis:7-alpine
-    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?set in deploy/.env}"]
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--requirepass", "${REDIS_PASSWORD:?set in deploy/.env}"]
     ports:
       - "127.0.0.1:16379:6379"
     volumes:

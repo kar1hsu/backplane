@@ -50,10 +50,10 @@ jwt:
   issuer: backplane
 
 casbin:
-  model_path: config/rbac_model.conf # 管理端读取的权限模型
+  model_path: "" # 留空使用 Admin 内置权限模型，也可指定自定义模型文件路径
 
 seed:
-  # migrate 首次创建超级管理员 admin 时使用的密码（至少 8 位）。
+  # migrate 首次创建超级管理员 admin 时使用的密码（至少 8 个字符，最多 72 字节）。
   # 留空则随机生成，并只在创建时打印到标准输出（docker compose logs migrate 可见）
   admin_password: ""
 

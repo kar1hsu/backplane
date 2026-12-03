@@ -37,15 +37,17 @@ func TestFreshInstallCatalog(t *testing.T) {
 	catalogCount(t, db, `SELECT COUNT(*) FROM sys_role_menu rm JOIN sys_role r ON r.id = rm.sys_role_id
 		WHERE r.code = 'admin'`, 28)
 	catalogCount(t, db, "SELECT COUNT(*) FROM casbin_rule", 0)
+	if db.Migrator().HasColumn("sys_menu", "component") {
+		t.Fatal("sys_menu still has the unused component column")
+	}
 	catalogCount(t, db, `SELECT COUNT(*) FROM sys_menu d JOIN sys_menu l ON l.parent_id = d.parent_id
-		WHERE d.permission = 'system:dictionary:list' AND d.sort = 5 AND d.path = '/system/dictionary'
-		AND d.component = 'system/dictionary/index' AND d.type = 1
+		WHERE d.permission = 'system:dictionary:list' AND d.sort = 5 AND d.path = '/system/dictionary' AND d.type = 1
 		AND l.permission = 'system:operlog:list' AND l.sort = 6`, 1)
 	catalogCount(t, db, `SELECT COUNT(*) FROM sys_menu button JOIN sys_menu page ON page.id = button.parent_id
 		WHERE page.permission = 'system:dictionary:list' AND button.type = 2
 		AND button.permission IN ('system:dictionary:add', 'system:dictionary:edit', 'system:dictionary:delete')`, 3)
 	catalogCount(t, db, `SELECT COUNT(*) FROM sys_menu WHERE parent_id = 0 AND type = 1 AND path = '/ops/tasks'
-		AND component = 'ops/tasks/index' AND permission = 'ops:task:read'`, 1)
+		AND permission = 'ops:task:read'`, 1)
 
 	for _, binding := range []struct{ permission, method, path string }{
 		{"system:config:list", "GET", "/admin/configs"},

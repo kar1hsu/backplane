@@ -17,14 +17,16 @@ import (
 	"gorm.io/gorm/logger"
 )
 
-func TestRunRejectsShortSeedPasswordBeforeConnecting(t *testing.T) {
-	t.Setenv("SEED_ADMIN_PASSWORD", "short")
+func TestRunRejectsInvalidSeedPasswordBeforeConnecting(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(file, []byte("{}"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := Run(file); err == nil || !strings.Contains(err.Error(), "seed.admin_password") {
-		t.Fatalf("Run() error = %v, want seed password validation", err)
+	for _, password := range []string{"short", "密码太短", strings.Repeat("x", 73), strings.Repeat("密", 25)} {
+		t.Setenv("SEED_ADMIN_PASSWORD", password)
+		if err := Run(file); err == nil || !strings.Contains(err.Error(), "seed.admin_password") {
+			t.Fatalf("Run() error = %v, want seed password validation", err)
+		}
 	}
 }
 
@@ -84,7 +86,7 @@ func TestMigrationRetainsCasbinPolicy(t *testing.T) {
 	if !db.Migrator().HasIndex(&gormadapter.CasbinRule{}, "idx_casbin_rule") {
 		t.Fatal("missing policy unique index")
 	}
-	rule := gormadapter.CasbinRule{Ptype: "p", V0: "editor", V1: "/admin/users/:id", V2: "GET"}
+	rule := gormadapter.CasbinRule{Ptype: "p", V0: "editor", V1: "/" + strings.Repeat("a", 254), V2: "GET"}
 	if err := db.Create(&rule).Error; err != nil {
 		t.Fatal(err)
 	}

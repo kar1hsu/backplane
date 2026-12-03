@@ -66,6 +66,8 @@ Backplane 是一个可以直接用于业务开发的 Go 模块化后台管理框
 
 默认使用内置 PostgreSQL 和 Redis。API 和 Admin 各运行一个容器，Worker 和 Scheduler 可在同一台服务器上扩容，默认各一个容器。首次安装或升级时，应用等待一次性任务 `migrate` 成功后启动。
 
+常驻容器在进程退出或 Docker 服务重启后会自动恢复，手动停止的容器除外。内置 Redis 开启 AOF，每秒同步到磁盘。已有 Redis 若只使用 RDB 快照，请先按官方流程在线切换到 AOF，再使用新配置重建容器。 [Redis 持久化文档](https://redis.io/docs/latest/management/persistence/)
+
 安装 Git 和 Docker 后，执行以下命令完成首次安装。已有仓库可用 `git fetch origin` 和 `git switch main` 切换到主分支；从旧版切换时，请使用空库初始化，具体说明见下文。
 
 ```bash
@@ -121,12 +123,20 @@ REDIS_PORT=6379
 REDIS_PASSWORD=replace-with-redis-password
 ```
 
-如果数据库和 Redis 都已单独运行，在同一台应用服务器的 `deploy` 目录执行以下命令。第一条执行迁移，成功后才启动应用。
+使用外部依赖时，从 `deploy` 目录按实际组合准备依赖。
+
+- 仅数据库外置时，执行 `docker compose up -d --wait redis`。
+- 仅 Redis 外置时，执行 `docker compose up -d --wait pgsql`。若使用内置 MySQL，配置上文的 MySQL 覆盖文件后执行 `docker compose up -d --wait mysql`。
+- 两者都外置时，确认两个外部服务均已就绪。
+
+依赖就绪后执行迁移，成功后启动应用。
 
 ```bash
 docker compose run --rm --build --no-deps migrate && \
   docker compose up -d --build --no-deps api admin worker scheduler
 ```
+
+Admin 默认使用编译进二进制的 Casbin 模型。已有配置若填写了旧默认路径 `config/rbac_model.conf`，清空 `casbin.model_path` 即可使用内置模型。需要自定义模型时，指定 Admin 可读的文件路径，容器部署时可将自定义模型挂载到该路径。
 
 API 和 Admin 在各自的 `internal/middleware/cors.go` 中定义跨域策略。用 `api.cors.allow_origins`、`admin.cors.allow_origins` 分别设置允许的来源，也可在 `.env` 中用 `API_CORS_ALLOW_ORIGINS`、`ADMIN_CORS_ALLOW_ORIGINS` 覆盖，多项用逗号分隔。两端配置独立；某一端的列表缺省或显式为空时，该端允许 `*`。
 
@@ -287,7 +297,7 @@ backplane/
     │   └── internal/       # app 启停调度器，schedule 调度和补投，handler 注册定时任务
     └── worker/
         ├── main.go
-        └── internal/       # app 启停消费者，handler 执行邮件和操作日志清理任务
+        └── internal/       # app 启停消费者，handler 执行操作日志清理任务
 ```
 
 ## 质量检查

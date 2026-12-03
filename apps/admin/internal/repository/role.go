@@ -29,9 +29,11 @@ func (d *RoleRepo) GetByCode(ctx context.Context, code string) (*model.SysRole, 
 	return &role, nil
 }
 
-// Update writes only base columns; Menus is managed by SetMenus.
-func (d *RoleRepo) Update(ctx context.Context, role *model.SysRole) error {
-	return d.BaseRepo.Update(ctx, role, "Name", "Sort", "Status", "Remark")
+func (d *RoleRepo) UpdateColumns(ctx context.Context, id uint, values map[string]any) error {
+	if len(values) == 0 {
+		return nil
+	}
+	return d.DB(ctx).Model(&model.SysRole{}).Where("id = ?", id).Updates(values).Error
 }
 
 // Delete soft-deletes the role, clears its menu and user associations
@@ -92,6 +94,16 @@ func (d *RoleRepo) GetMenuIDsByCodes(ctx context.Context, codes []string) ([]uin
 		return nil, err
 	}
 	return ids, nil
+}
+
+func (d *RoleRepo) GetMenuIDsByUserID(ctx context.Context, userID uint) ([]uint, error) {
+	var ids []uint
+	err := d.DB(ctx).Table("sys_role_menu").
+		Joins("JOIN sys_role ON sys_role.id = sys_role_menu.sys_role_id").
+		Joins("JOIN sys_user_role ON sys_user_role.sys_role_id = sys_role.id").
+		Where("sys_user_role.sys_user_id = ? AND sys_role.status = ? AND sys_role.deleted_at IS NULL", userID, 1).
+		Distinct().Pluck("sys_role_menu.sys_menu_id", &ids).Error
+	return ids, err
 }
 
 func (d *RoleRepo) ListAll(ctx context.Context) ([]model.SysRole, error) {

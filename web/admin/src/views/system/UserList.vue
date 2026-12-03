@@ -41,8 +41,7 @@
           :total="total"
           :page-sizes="[10, 20, 50]"
           layout="total, sizes, prev, pager, next"
-          @size-change="fetchData"
-          @current-change="fetchData"
+          @change="changePage"
         />
       </div>
     </el-card>
@@ -90,20 +89,17 @@ import { ElMessage, type FormInstance } from 'element-plus'
 import { getUserList, createUser, updateUser, deleteUser } from '@/api/user'
 import { getAllRoles } from '@/api/role'
 import { useUserStore } from '@/store/user'
+import { usePagedList } from '@/utils/paged-list'
 
 defineOptions({ name: 'SystemUser' })
 
 const userStore = useUserStore()
 
-const loading = ref(false)
+const { page, pageSize, tableData, total, loading, fetchData, changePage } = usePagedList(getUserList)
 const submitLoading = ref(false)
 const dialogVisible = ref(false)
 const formRef = ref<FormInstance>()
-const tableData = ref<any[]>([])
 const allRoles = ref<any[]>([])
-const page = ref(1)
-const pageSize = ref(10)
-const total = ref(0)
 
 const defaultForm = { id: 0, username: '', password: '', nickname: '', email: '', phone: '', status: 1, role_ids: [] as number[] }
 const form = reactive({ ...defaultForm })
@@ -111,17 +107,6 @@ const form = reactive({ ...defaultForm })
 const rules = {
   username: [{ required: true, message: '请输入用户名', trigger: 'blur' }],
   password: [{ required: true, message: '请输入密码', trigger: 'blur' }],
-}
-
-async function fetchData() {
-  loading.value = true
-  try {
-    const res: any = await getUserList({ page: page.value, page_size: pageSize.value })
-    tableData.value = res.data.list || []
-    total.value = res.data.total || 0
-  } finally {
-    loading.value = false
-  }
 }
 
 async function fetchRoles() {

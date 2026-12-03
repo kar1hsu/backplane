@@ -44,7 +44,7 @@ func TestAdminSQLMigrationsAndHTTP(t *testing.T) {
 	}
 
 	t.Setenv("JWT_SECRET", "admin-sql-http-test-only-jwt-secret")
-	t.Setenv("CASBIN_MODEL_PATH", filepath.Join("..", "..", "config", "rbac_model.conf"))
+	t.Setenv("CASBIN_MODEL_PATH", "")
 	t.Setenv("SERVER_MODE", gin.TestMode)
 	t.Setenv("LOG_DIRECTORY", t.TempDir())
 	t.Setenv("SEED_ADMIN_PASSWORD", integrationPassword)
@@ -62,6 +62,18 @@ func TestAdminSQLMigrationsAndHTTP(t *testing.T) {
 
 	for range 2 {
 		runAdminMigrator(t, migrator, configFile)
+	}
+	if cfg.Database.Driver == "postgres" {
+		var zone string
+		checkAdminSQL(t, "check database timezone", db.Raw("SHOW TimeZone").Scan(&zone))
+		if zone != cfg.Timezone {
+			t.Fatalf("database timezone = %q, want %q", zone, cfg.Timezone)
+		}
+		var timestamp time.Time
+		checkAdminSQL(t, "check timestamp timezone", db.Raw("SELECT TIMESTAMP '2026-01-02 03:04:05'").Scan(&timestamp))
+		if timestamp.Location().String() != cfg.Timezone || timestamp.Hour() != 3 {
+			t.Fatalf("timestamp decoded in wrong timezone: %s (%s)", timestamp, timestamp.Location())
+		}
 	}
 
 	for _, table := range []string{"sys_config", "sys_dictionary", "sys_dictionary_item"} {
@@ -121,6 +133,9 @@ func TestAdminSQLMigrationsAndHTTP(t *testing.T) {
 	t.Run("protected route catalog", func(t *testing.T) {
 		checkAdminRouteCatalog(t, db, server, r.Routes(), ungrantedToken)
 	})
+	t.Run("maximum length API authorization", func(t *testing.T) {
+		checkLongAPIGrant(t, db, server, adminToken)
+	})
 	t.Run("readiness and dependency recovery", func(t *testing.T) {
 		check := func(status int, databaseState, redisState string) {
 			t.Helper()
@@ -148,6 +163,32 @@ func TestAdminSQLMigrationsAndHTTP(t *testing.T) {
 		}
 		check(http.StatusServiceUnavailable, "down", "up")
 	})
+}
+
+func checkLongAPIGrant(t *testing.T, db *gorm.DB, server *httptest.Server, token string) {
+	t.Helper()
+	code := strings.Repeat("r", 64)
+	body := fmt.Sprintf(`{"name":"Long API role","code":%q}`, code)
+	requireAdminResponse(t, adminIntegrationRequest(t, server, http.MethodPost, "/admin/roles", token, body), http.StatusOK, 0)
+	var role model.SysRole
+	checkAdminSQL(t, "load maximum-length role", db.Where("code = ?", code).First(&role))
+	path := "/" + strings.Repeat("a", 254)
+	body = fmt.Sprintf(`{"path":%q,"method":"GET"}`, path)
+	requireAdminResponse(t, adminIntegrationRequest(t, server, http.MethodPost, "/admin/apis", token, body), http.StatusOK, 0)
+	body = fmt.Sprintf(`{"apis":[{"path":%q,"method":"GET"}]}`, path)
+	requireAdminResponse(t, adminIntegrationRequest(t, server, http.MethodPut, fmt.Sprintf("/admin/roles/%d/apis", role.ID), token, body), http.StatusOK, 0)
+	enforcer, err := newEnforcer(db, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, requested := range []struct {
+		path    string
+		allowed bool
+	}{{path, true}, {path[:254] + "b", false}} {
+		if allowed, err := enforcer.Enforce(code, requested.path, "GET"); err != nil || allowed != requested.allowed {
+			t.Fatalf("long API enforcement = %v, want %v; error %v", allowed, requested.allowed, err)
+		}
+	}
 }
 
 func requireEmptyAdminDatabase(t *testing.T, db *gorm.DB) {

@@ -26,7 +26,7 @@ func LoadConfig(file string) (Config, error) {
 		v.SetDefault("jwt.secret", "")
 		v.SetDefault("jwt.expire", 7200)
 		v.SetDefault("jwt.issuer", "")
-		v.SetDefault("casbin.model_path", "config/rbac_model.conf")
+		v.SetDefault("casbin.model_path", "")
 	})
 	if err != nil {
 		return Config{}, fmt.Errorf("read admin config: %w", err)

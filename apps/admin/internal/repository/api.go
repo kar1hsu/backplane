@@ -24,10 +24,11 @@ var GroupOrder = []clause.OrderByColumn{
 	{Column: clause.Column{Name: "id"}},
 }
 
-// Update writes the editable columns only. Save would fall back to an upsert
-// and resurrect a row soft-deleted in the meantime.
-func (d *ApiRepo) Update(ctx context.Context, api *model.SysAPI) error {
-	return d.BaseRepo.Update(ctx, api, "Path", "Method", "Group", "Description")
+func (d *ApiRepo) UpdateColumns(ctx context.Context, id uint, values map[string]any) error {
+	if len(values) == 0 {
+		return nil
+	}
+	return d.DB(ctx).Model(&model.SysAPI{}).Where("id = ?", id).Updates(values).Error
 }
 
 // Delete soft-deletes the API and unbinds it from every menu (sys_menu_api).

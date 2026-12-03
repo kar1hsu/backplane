@@ -93,8 +93,7 @@
           :total="total"
           :page-sizes="[10, 20, 50, 100]"
           layout="total, sizes, prev, pager, next"
-          @size-change="fetchData"
-          @current-change="fetchData"
+          @change="changePage"
         />
       </div>
     </el-card>
@@ -153,49 +152,35 @@ import {
   getOperationLogById,
   deleteOperationLog,
   clearOperationLogs,
+  type OperationLogQuery,
 } from '@/api/operationLog'
 import { useUserStore } from '@/store/user'
+import { usePagedList } from '@/utils/paged-list'
 
 defineOptions({ name: 'SystemOperLog' })
 
 const userStore = useUserStore()
 
-const loading = ref(false)
-const tableData = ref<any[]>([])
-const page = ref(1)
-const pageSize = ref(10)
-const total = ref(0)
-
-const query = reactive({ username: '', module: '', success: '', keyword: '' })
+const query = reactive({ username: '', module: '', success: '' as '' | OperationLogQuery['success'], keyword: '' })
 const dateRange = ref<[string, string] | null>(null)
 
 const detailVisible = ref(false)
 const detail = ref<any>(null)
 
-async function fetchData() {
-  loading.value = true
-  try {
-    const params: any = {
-      page: page.value,
-      page_size: pageSize.value,
-      username: query.username || undefined,
-      module: query.module || undefined,
-      success: query.success || undefined,
-      keyword: query.keyword || undefined,
-      start_time: dateRange.value?.[0] || undefined,
-      end_time: dateRange.value?.[1] || undefined,
-    }
-    const res: any = await getOperationLogList(params)
-    tableData.value = res.data.list || []
-    total.value = res.data.total || 0
-  } finally {
-    loading.value = false
-  }
-}
+const { page, pageSize, tableData, total, loading, fetchData, changePage } = usePagedList((pageQuery, signal) =>
+  getOperationLogList({
+    ...pageQuery,
+    username: query.username || undefined,
+    module: query.module || undefined,
+    success: query.success || undefined,
+    keyword: query.keyword || undefined,
+    start_time: dateRange.value?.[0] || undefined,
+    end_time: dateRange.value?.[1] || undefined,
+  }, signal),
+)
 
 function handleSearch() {
-  page.value = 1
-  fetchData()
+  fetchData(1)
 }
 
 function handleReset() {
@@ -204,8 +189,7 @@ function handleReset() {
   query.success = ''
   query.keyword = ''
   dateRange.value = null
-  page.value = 1
-  fetchData()
+  handleSearch()
 }
 
 async function openDetail(row: any) {
@@ -228,8 +212,7 @@ async function handleClear() {
   await ElMessageBox.confirm('确认清空全部操作日志？此操作不可恢复！', '警告', { type: 'warning' })
   await clearOperationLogs()
   ElMessage.success('已清空')
-  page.value = 1
-  fetchData()
+  handleSearch()
 }
 
 function methodType(method: string): 'success' | 'info' | 'warning' | 'danger' {

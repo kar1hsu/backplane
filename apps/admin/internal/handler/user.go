@@ -10,17 +10,15 @@ import (
 	"github.com/kar1hsu/backplane/apps/admin/internal/middleware"
 	"github.com/kar1hsu/backplane/apps/admin/internal/response"
 	"github.com/kar1hsu/backplane/apps/admin/internal/service"
-	"github.com/kar1hsu/backplane/internal/task"
 )
 
 type UserHandler struct {
-	svc   *service.UserService
-	log   *zap.SugaredLogger
-	tasks *task.Client
+	svc *service.UserService
+	log *zap.SugaredLogger
 }
 
-func NewUserHandler(svc *service.UserService, log *zap.SugaredLogger, tasks *task.Client) *UserHandler {
-	return &UserHandler{svc: svc, log: log, tasks: tasks}
+func NewUserHandler(svc *service.UserService, log *zap.SugaredLogger) *UserHandler {
+	return &UserHandler{svc: svc, log: log}
 }
 
 func (h *UserHandler) Create(c *gin.Context) {
@@ -33,18 +31,6 @@ func (h *UserHandler) Create(c *gin.Context) {
 	if err := h.svc.Create(c.Request.Context(), operatorFrom(c), &req); err != nil {
 		failWith(c, err)
 		return
-	}
-
-	// Example: enqueue a welcome email task after user creation.
-	// Failure here must not fail the request — the user has already been created.
-	if req.Email != "" {
-		if _, err := h.tasks.Enqueue(task.TypeEmailSend, task.EmailPayload{
-			To:      req.Email,
-			Subject: "欢迎注册",
-			Body:    "您的账号 " + req.Username + " 已创建成功。",
-		}); err != nil {
-			h.log.Errorw("enqueue welcome email failed", "username", req.Username, "err", err)
-		}
 	}
 
 	response.OK(c, nil)

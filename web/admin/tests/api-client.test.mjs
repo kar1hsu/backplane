@@ -112,3 +112,19 @@ test('normalizes network failures without leaking Axios internals', async () => 
     return true
   })
 })
+
+test('does not report intentionally aborted requests as network failures', async () => {
+  const started = Promise.withResolvers()
+  const { client, reported } = clientWithFetch(request => {
+    started.resolve()
+    return new Promise((_, reject) => {
+      request.signal.addEventListener('abort', () => reject(request.signal.reason), { once: true })
+    })
+  })
+  const controller = new AbortController()
+  const response = client.get('/users', { signal: controller.signal })
+  await started.promise
+  controller.abort()
+  await assert.rejects(response, { name: 'ApiError' })
+  assert.deepEqual(reported, [])
+})

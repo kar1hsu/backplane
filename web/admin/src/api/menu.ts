@@ -4,7 +4,6 @@ interface MenuFields {
   parent_id: number
   name: string
   path: string
-  component: string
   icon: string
   sort: number
   type: number
@@ -36,10 +35,6 @@ export type UpdateMenuBody = Partial<MenuFields> & { api_ids?: number[] }
 
 export function getMenuTree() {
   return request.get<MenuNode[]>('/admin/menus/tree')
-}
-
-export function getMenuById(id: number) {
-  return request.get<MenuNode>(`/admin/menus/${id}`)
 }
 
 export function createMenu(data: CreateMenuBody) {

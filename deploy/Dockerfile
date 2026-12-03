@@ -46,7 +46,6 @@ COPY LICENSE ./LICENSE
 
 FROM runtime AS admin
 COPY --from=admin-build /out/admin ./admin
-COPY apps/admin/config/rbac_model.conf ./config/
 EXPOSE 8081
 CMD ["./admin"]
 

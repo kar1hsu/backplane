@@ -16,24 +16,8 @@ import (
 	"github.com/kar1hsu/backplane/internal/task"
 	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
-	"go.uber.org/zap/zaptest/observer"
 	"gorm.io/gorm"
 )
-
-func TestEmailConsumesExistingPayload(t *testing.T) {
-	core, logs := observer.New(zap.InfoLevel)
-	handle := Email(zap.New(core).Sugar())
-	job := asynq.NewTask(task.TypeEmailSend, []byte(`{"to":"user@example.com","subject":"Welcome","body":"Hello"}`))
-	if err := handle(t.Context(), job); err != nil {
-		t.Fatalf("handle email: %v", err)
-	}
-	if count := logs.FilterMessage("[task] sending email to=user@example.com subject=Welcome").Len(); count != 1 {
-		t.Fatalf("matching log count = %d, want 1", count)
-	}
-	if err := handle(t.Context(), asynq.NewTask(task.TypeEmailSend, []byte(`{`))); err == nil {
-		t.Fatal("malformed JSON was accepted")
-	}
-}
 
 func TestCleanupUsesOperationLogRetention(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "worker.db")))

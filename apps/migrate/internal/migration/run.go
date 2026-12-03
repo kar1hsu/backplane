@@ -3,6 +3,7 @@ package migration
 import (
 	"fmt"
 	"os"
+	"unicode/utf8"
 
 	"github.com/kar1hsu/backplane/internal/config"
 	"github.com/kar1hsu/backplane/internal/database"
@@ -24,8 +25,8 @@ func Run(cfgFile string) error {
 		return fmt.Errorf("decode migration config: %w", err)
 	}
 	adminPassword := v.GetString("seed.admin_password")
-	if adminPassword != "" && len(adminPassword) < 8 {
-		return fmt.Errorf("seed.admin_password must be at least 8 characters")
+	if adminPassword != "" && (utf8.RuneCountInString(adminPassword) < 8 || len(adminPassword) > 72) {
+		return fmt.Errorf("seed.admin_password must be at least 8 characters and at most 72 bytes")
 	}
 	if err := cfg.Database.Validate(); err != nil {
 		return err

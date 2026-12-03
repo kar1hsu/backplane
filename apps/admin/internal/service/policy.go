@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"sync"
 
 	"github.com/casbin/casbin/v2"
 	gormadapter "github.com/casbin/gorm-adapter/v3"
@@ -17,30 +18,64 @@ type PolicyService struct {
 	menuRepo *repository.MenuRepo
 	enforcer *casbin.SyncedEnforcer
 	cache    *cache.Cache
+	writeMu  sync.Mutex
 }
 
 func NewPolicyService(roleRepo *repository.RoleRepo, menuRepo *repository.MenuRepo, enforcer *casbin.SyncedEnforcer, cache *cache.Cache) *PolicyService {
 	return &PolicyService{roleRepo: roleRepo, menuRepo: menuRepo, enforcer: enforcer, cache: cache}
 }
 
-// update keeps the role/menu changes and Casbin's auto-saved rules on the same
-// database transaction. Only publish the staged enforcer after commit, so a
-// failed write (including commit) leaves both storage and authorization intact.
+type policyChange struct {
+	updateRules      func(*casbin.Enforcer) error
+	clearPermissions bool
+}
+
 func (s *PolicyService) update(ctx context.Context, change func(context.Context, *casbin.Enforcer) error) error {
-	if err := s.commit(ctx, change); err != nil {
+	return s.mutate(ctx, func(ctx context.Context) (policyChange, error) {
+		return policyChange{
+			updateRules:      func(enforcer *casbin.Enforcer) error { return change(ctx, enforcer) },
+			clearPermissions: true,
+		}, nil
+	})
+}
+
+func (s *PolicyService) mutate(ctx context.Context, change func(context.Context) (policyChange, error)) error {
+	clearPermissions, err := s.commit(ctx, change)
+	if err != nil {
 		return err
 	}
-	s.cache.ClearAllPermissionCache()
+	if clearPermissions {
+		s.cache.ClearAllPermissionCache()
+	}
 	return nil
 }
 
-func (s *PolicyService) commit(ctx context.Context, change func(context.Context, *casbin.Enforcer) error) error {
-	lock := s.enforcer.GetLock()
-	lock.Lock()
-	defer lock.Unlock()
-
+// Serialize Admin writes that can affect authorization. The decision to stage
+// Casbin rules uses the current data from the same transaction as the write.
+// Only rule changes take the enforcer lock, which stays held through commit.
+func (s *PolicyService) commit(ctx context.Context, change func(context.Context) (policyChange, error)) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	var next *casbin.Enforcer
+	var clearPermissions bool
+	lock := s.enforcer.GetLock()
+	locked := false
+	defer func() {
+		if locked {
+			lock.Unlock()
+		}
+	}()
 	err := s.roleRepo.Transaction(ctx, func(ctx context.Context) error {
+		plan, err := change(ctx)
+		if err != nil {
+			return err
+		}
+		clearPermissions = plan.clearPermissions
+		if plan.updateRules == nil {
+			return nil
+		}
+		lock.Lock()
+		locked = true
 		tx := s.roleRepo.DB(ctx)
 		gormadapter.TurnOffAutoMigrate(tx)
 		adapter, err := gormadapter.NewAdapterByDB(tx)
@@ -51,14 +86,16 @@ func (s *PolicyService) commit(ctx context.Context, change func(context.Context,
 		if err != nil {
 			return err
 		}
-		return change(ctx, next)
+		return plan.updateRules(next)
 	})
 	if err != nil {
-		return err
+		return false, err
 	}
-	next.SetAdapter(s.enforcer.GetAdapter())
-	s.enforcer.Enforcer = next
-	return nil
+	if next != nil {
+		next.SetAdapter(s.enforcer.GetAdapter())
+		s.enforcer.Enforcer = next
+	}
+	return clearPermissions, nil
 }
 
 // Rebuilding a role from its enabled menus also replaces its direct API grants.

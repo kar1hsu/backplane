@@ -38,7 +38,6 @@ CREATE TABLE IF NOT EXISTS sys_menu (
     parent_id BIGINT UNSIGNED DEFAULT 0,
     name VARCHAR(64) NOT NULL,
     path VARCHAR(255),
-    component VARCHAR(255),
     icon VARCHAR(64),
     sort BIGINT DEFAULT 0,
     type TINYINT,
@@ -177,12 +176,13 @@ CREATE TABLE IF NOT EXISTS sys_menu_api (
 ) ENGINE=InnoDB;
 
 -- +statement
+-- These column widths keep the full rule index under InnoDB's 3072-byte utf8mb4 limit.
 CREATE TABLE IF NOT EXISTS casbin_rule (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     ptype VARCHAR(100),
-    v0 VARCHAR(100),
-    v1 VARCHAR(100),
-    v2 VARCHAR(100),
+    v0 VARCHAR(64),
+    v1 VARCHAR(255),
+    v2 VARCHAR(16),
     v3 VARCHAR(100),
     v4 VARCHAR(100),
     v5 VARCHAR(100),

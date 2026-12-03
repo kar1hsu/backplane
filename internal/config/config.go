@@ -4,9 +4,12 @@ package config
 import (
 	"fmt"
 	"net"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/go-sql-driver/mysql"
 	"github.com/spf13/viper"
 )
 
@@ -44,15 +47,22 @@ type DatabaseConfig struct {
 func (d *DatabaseConfig) DSN(timezone string) string {
 	switch d.Driver {
 	case "postgres":
-		return fmt.Sprintf(
-			"host=%s port=%d user=%s password=%s dbname=%s sslmode=disable TimeZone=%s",
-			d.Host, d.Port, d.Username, d.Password, d.DBName, timezone,
-		)
+		connection := url.URL{
+			Scheme: "postgres",
+			User:   url.UserPassword(d.Username, d.Password),
+			Host:   net.JoinHostPort(d.Host, strconv.Itoa(d.Port)),
+			Path:   "/" + d.DBName,
+		}
+		query := url.Values{"sslmode": {"disable"}, "TimeZone": {timezone}}
+		connection.RawQuery = query.Encode()
+		return connection.String()
 	default:
-		return fmt.Sprintf(
-			"%s:%s@tcp(%s:%d)/%s?charset=%s&parseTime=True&loc=Local",
-			d.Username, d.Password, d.Host, d.Port, d.DBName, d.Charset,
-		)
+		connection := mysql.NewConfig()
+		connection.User, connection.Passwd = d.Username, d.Password
+		connection.Net, connection.Addr = "tcp", net.JoinHostPort(d.Host, strconv.Itoa(d.Port))
+		connection.DBName, connection.ParseTime, connection.Loc = d.DBName, true, time.Local
+		connection.Params = map[string]string{"charset": d.Charset}
+		return connection.FormatDSN()
 	}
 }
 
@@ -65,7 +75,7 @@ type RedisConfig struct {
 }
 
 func (r *RedisConfig) Addr() string {
-	return fmt.Sprintf("%s:%d", r.Host, r.Port)
+	return net.JoinHostPort(r.Host, strconv.Itoa(r.Port))
 }
 
 type LogConfig struct {

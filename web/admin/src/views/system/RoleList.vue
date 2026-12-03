@@ -37,8 +37,7 @@
           :total="total"
           :page-sizes="[10, 20, 50]"
           layout="total, sizes, prev, pager, next"
-          @size-change="fetchData"
-          @current-change="fetchData"
+          @change="changePage"
         />
       </div>
     </el-card>
@@ -96,25 +95,22 @@ import { ElMessage, type FormInstance } from 'element-plus'
 import { getRoleList, createRole, updateRole, deleteRole, setRoleMenus, getRoleById } from '@/api/role'
 import { getMenuTree } from '@/api/menu'
 import { useUserStore } from '@/store/user'
+import { usePagedList } from '@/utils/paged-list'
 
 defineOptions({ name: 'SystemRole' })
 
 const userStore = useUserStore()
 
-const loading = ref(false)
+const { page, pageSize, tableData, total, loading, fetchData, changePage } = usePagedList(getRoleList)
 const submitLoading = ref(false)
 const menuSubmitLoading = ref(false)
 const dialogVisible = ref(false)
 const menuDialogVisible = ref(false)
 const formRef = ref<FormInstance>()
 const menuTreeRef = ref<any>()
-const tableData = ref<any[]>([])
 const menuTreeData = ref<any[]>([])
 const checkedMenuIds = ref<number[]>([])
 const currentRoleId = ref(0)
-const page = ref(1)
-const pageSize = ref(10)
-const total = ref(0)
 
 const defaultForm = { id: 0, name: '', code: '', sort: 0, status: 1, remark: '' }
 const form = reactive({ ...defaultForm })
@@ -122,17 +118,6 @@ const form = reactive({ ...defaultForm })
 const rules = {
   name: [{ required: true, message: '请输入角色名称', trigger: 'blur' }],
   code: [{ required: true, message: '请输入角色编码', trigger: 'blur' }],
-}
-
-async function fetchData() {
-  loading.value = true
-  try {
-    const res: any = await getRoleList({ page: page.value, page_size: pageSize.value })
-    tableData.value = res.data.list || []
-    total.value = res.data.total || 0
-  } finally {
-    loading.value = false
-  }
 }
 
 function openDialog(row?: any) {

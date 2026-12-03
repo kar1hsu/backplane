@@ -53,12 +53,18 @@ func validateConfigMetadata(name, group, remark string) error {
 
 // validateConfigValue checks value against the config's type, so a typo like
 // "30天" in an int setting is rejected instead of silently read back as 0.
-func (s *ConfigService) validateConfigValue(ctx context.Context, typ, value string, dictionaryID *uint) error {
+func (s *ConfigService) validateConfigValue(ctx context.Context, key, typ, value string, dictionaryID *uint) error {
 	if len(value) > 4096 {
 		return errors.New("配置值不能超过 4096 字节")
 	}
 	if typ != "select" && dictionaryID != nil {
 		return errors.New("只有字典单选配置可以绑定字典")
+	}
+	if key == setting.PasswordMinLengthKey {
+		minimum, err := strconv.Atoi(value)
+		if typ != "int" || err != nil || minimum < minPasswordFloor || minimum > maxPasswordBytes {
+			return fmt.Errorf("密码最小长度须使用整数类型，值为 %d–%d", minPasswordFloor, maxPasswordBytes)
+		}
 	}
 	switch typ {
 	case "string", "text":
@@ -200,7 +206,7 @@ func (s *ConfigService) Create(ctx context.Context, req *CreateConfigRequest) er
 		Remark: req.Remark, Sort: req.Sort, Editable: true, Builtin: false,
 	}
 	if err := s.repo.Transaction(ctx, func(ctx context.Context) error {
-		if err := s.validateConfigValue(ctx, typ, req.Value, req.DictionaryID); err != nil {
+		if err := s.validateConfigValue(ctx, req.Key, typ, req.Value, req.DictionaryID); err != nil {
 			return err
 		}
 		return s.repo.Create(ctx, c)
@@ -285,7 +291,7 @@ func (s *ConfigService) checkConfigEdit(ctx context.Context, c *model.SysConfig,
 	if unchanged && disabling && c.Type == "select" && dictionaryID != nil && *dictionaryID > 0 {
 		return nil
 	}
-	if err := s.validateConfigValue(ctx, c.Type, value, dictionaryID); err != nil {
+	if err := s.validateConfigValue(ctx, c.Key, c.Type, value, dictionaryID); err != nil {
 		return fmt.Errorf("%s: %w", c.Key, err)
 	}
 	return nil

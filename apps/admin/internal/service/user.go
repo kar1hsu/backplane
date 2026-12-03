@@ -19,6 +19,9 @@ import (
 // can only raise it.
 const minPasswordFloor = 6
 
+// bcrypt accepts at most 72 bytes, including multibyte password characters.
+const maxPasswordBytes = 72
+
 type UserService struct {
 	userRepo *repository.UserRepo
 	roleRepo *repository.RoleRepo
@@ -224,6 +227,9 @@ func (s *UserService) loadRoles(ctx context.Context, ids []uint) ([]model.SysRol
 }
 
 func (s *UserService) checkPasswordLength(ctx context.Context, password string) error {
+	if len(password) > maxPasswordBytes {
+		return fmt.Errorf("密码不能超过 %d 字节", maxPasswordBytes)
+	}
 	minLen := s.settings.GetInt(ctx, setting.PasswordMinLengthKey)
 	if minLen < minPasswordFloor {
 		minLen = minPasswordFloor

@@ -21,7 +21,6 @@ import (
 	sharedrepo "github.com/kar1hsu/backplane/internal/repository"
 	"github.com/kar1hsu/backplane/internal/server"
 	"github.com/kar1hsu/backplane/internal/setting"
-	"github.com/kar1hsu/backplane/internal/task"
 	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
@@ -75,8 +74,6 @@ func newRouter(ctx context.Context, cfg Config, db *gorm.DB, redisClient *redis.
 	}
 	log.Info("casbin initialized")
 
-	tasks := task.NewClient(redisClient)
-
 	store := cache.NewRedisStore(redisClient, cfg.Redis.KeyPrefix)
 	settingCache := setting.NewCache(store)
 	settings := setting.NewReader(db, settingCache)
@@ -104,7 +101,7 @@ func newRouter(ctx context.Context, cfg Config, db *gorm.DB, redisClient *redis.
 	}, router.Routes{
 		Health:        handler.NewHealthHandler(readiness),
 		Auth:          handler.NewAuthHandler(authService, userService, menuService, sessions, audit),
-		Users:         handler.NewUserHandler(userService, log, tasks),
+		Users:         handler.NewUserHandler(userService, log),
 		Roles:         handler.NewRoleHandler(service.NewRoleService(roles, menus, policies), log),
 		Menus:         handler.NewMenuHandler(menuService, log),
 		APIs:          handler.NewAPIHandler(service.NewAPIService(apis, menus, policies), log),

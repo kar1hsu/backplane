@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/casbin/casbin/v2"
 
@@ -32,7 +33,6 @@ type CreateMenuRequest struct {
 	ParentID   uint   `json:"parent_id"`
 	Name       string `json:"name" binding:"required,max=64"`
 	Path       string `json:"path"`
-	Component  string `json:"component"`
 	Icon       string `json:"icon"`
 	Sort       int    `json:"sort"`
 	Type       int8   `json:"type" binding:"oneof=0 1 2"`
@@ -48,7 +48,6 @@ type UpdateMenuRequest struct {
 	ParentID   *uint   `json:"parent_id"`
 	Name       *string `json:"name" binding:"omitempty,min=1,max=64"`
 	Path       *string `json:"path"`
-	Component  *string `json:"component"`
 	Icon       *string `json:"icon"`
 	Sort       *int    `json:"sort"`
 	Type       *int8   `json:"type" binding:"omitempty,oneof=0 1 2"`
@@ -68,14 +67,6 @@ func (s *MenuService) Create(ctx context.Context, op Operator, req *CreateMenuRe
 			return err
 		}
 	}
-	if err := s.validateParent(ctx, 0, req.ParentID); err != nil {
-		return err
-	}
-	apiIDs, err := s.checkAPIIDs(ctx, req.APIIDs)
-	if err != nil {
-		return err
-	}
-
 	visible, status := int8(1), int8(1)
 	if req.Visible != nil {
 		visible = *req.Visible
@@ -87,7 +78,6 @@ func (s *MenuService) Create(ctx context.Context, op Operator, req *CreateMenuRe
 		ParentID:   req.ParentID,
 		Name:       req.Name,
 		Path:       req.Path,
-		Component:  req.Component,
 		Icon:       req.Icon,
 		Sort:       req.Sort,
 		Type:       req.Type,
@@ -95,22 +85,28 @@ func (s *MenuService) Create(ctx context.Context, op Operator, req *CreateMenuRe
 		Visible:    visible,
 		Status:     status,
 	}
-	return s.menuRepo.Transaction(ctx, func(ctx context.Context) error {
+	return s.policies.mutate(ctx, func(ctx context.Context) (policyChange, error) {
+		if err := s.validateParent(ctx, 0, req.ParentID); err != nil {
+			return policyChange{}, err
+		}
+		apiIDs, err := s.checkAPIIDs(ctx, req.APIIDs)
+		if err != nil {
+			return policyChange{}, err
+		}
 		if err := s.menuRepo.Create(ctx, menu); err != nil {
-			return err
+			return policyChange{}, err
 		}
 		if visible == 0 || status == 0 {
 			// Create skips zero values on columns with a default (visible and
 			// status default to 1), so write the requested values explicitly.
-			menu.Visible, menu.Status = visible, status
-			if err := s.menuRepo.Update(ctx, menu); err != nil {
-				return err
+			if err := s.menuRepo.UpdateColumns(ctx, menu.ID, map[string]any{"visible": visible, "status": status}); err != nil {
+				return policyChange{}, err
 			}
 		}
 		if len(apiIDs) > 0 {
-			return s.menuRepo.SetAPIs(ctx, menu.ID, apiIDs)
+			return policyChange{}, s.menuRepo.SetAPIs(ctx, menu.ID, apiIDs)
 		}
-		return nil
+		return policyChange{}, nil
 	})
 }
 
@@ -121,10 +117,10 @@ func (s *MenuService) GetByID(ctx context.Context, id uint) (*model.SysMenu, err
 // Update edits a menu. When its APIs or status change, the Casbin rules of
 // every role holding it are rebuilt so the change takes effect immediately.
 func (s *MenuService) Update(ctx context.Context, op Operator, id uint, req *UpdateMenuRequest) error {
-	return s.policies.update(ctx, func(ctx context.Context, enforcer *casbin.Enforcer) error {
+	return s.policies.mutate(ctx, func(ctx context.Context) (policyChange, error) {
 		menu, err := s.menuRepo.GetByID(ctx, id)
 		if err != nil {
-			return notFoundOr(err, "菜单不存在")
+			return policyChange{}, notFoundOr(err, "菜单不存在")
 		}
 
 		var apiIDs []uint
@@ -136,51 +132,59 @@ func (s *MenuService) Update(ctx context.Context, op Operator, id uint, req *Upd
 			}
 			if apisChanged = !sameIDs(currentIDs, *req.APIIDs); apisChanged {
 				if err := requireSuperAdmin(op, menuAPIsForbiddenMsg); err != nil {
-					return err
+					return policyChange{}, err
 				}
 				if apiIDs, err = s.checkAPIIDs(ctx, *req.APIIDs); err != nil {
-					return err
+					return policyChange{}, err
 				}
 			}
 		}
-		if req.ParentID != nil {
+		values := make(map[string]any)
+		if req.ParentID != nil && *req.ParentID != menu.ParentID {
 			if err := s.validateParent(ctx, id, *req.ParentID); err != nil {
-				return err
+				return policyChange{}, err
 			}
-			menu.ParentID = *req.ParentID
+			values["parent_id"] = *req.ParentID
 		}
 
-		setString(&menu.Name, req.Name)
-		setString(&menu.Path, req.Path)
-		setString(&menu.Component, req.Component)
-		setString(&menu.Icon, req.Icon)
-		setString(&menu.Permission, req.Permission)
+		for column, value := range map[string]*string{
+			"name": req.Name, "path": req.Path, "icon": req.Icon, "permission": req.Permission,
+		} {
+			if value != nil {
+				values[column] = *value
+			}
+		}
 		if req.Sort != nil {
-			menu.Sort = *req.Sort
+			values["sort"] = *req.Sort
 		}
 		if req.Type != nil {
-			menu.Type = *req.Type
+			values["type"] = *req.Type
 		}
 		if req.Visible != nil {
-			menu.Visible = *req.Visible
+			values["visible"] = *req.Visible
 		}
 		statusChanged := req.Status != nil && *req.Status != menu.Status
-		if req.Status != nil {
-			menu.Status = *req.Status
+		if statusChanged {
+			values["status"] = *req.Status
 		}
 
-		if err := s.menuRepo.Update(ctx, menu); err != nil {
-			return err
+		if err := s.menuRepo.UpdateColumns(ctx, id, values); err != nil {
+			return policyChange{}, err
 		}
 		if apisChanged {
 			if err := s.menuRepo.SetAPIs(ctx, id, apiIDs); err != nil {
-				return err
+				return policyChange{}, err
 			}
 		}
+		permissionChanged := req.Permission != nil && *req.Permission != menu.Permission
+		change := policyChange{clearPermissions: permissionChanged}
 		if apisChanged || statusChanged {
-			return s.policies.rebuildPoliciesForMenus(ctx, enforcer, []uint{id})
+			change.updateRules = func(enforcer *casbin.Enforcer) error {
+				return s.policies.rebuildPoliciesForMenus(ctx, enforcer, []uint{id})
+			}
+			change.clearPermissions = true
 		}
-		return nil
+		return change, nil
 	})
 }
 
@@ -259,12 +263,6 @@ func (s *MenuService) checkAPIIDs(ctx context.Context, ids []uint) ([]uint, erro
 	return ids, nil
 }
 
-func setString(dst *string, src *string) {
-	if src != nil {
-		*dst = *src
-	}
-}
-
 func (s *MenuService) GetTree(ctx context.Context) ([]*model.SysMenu, error) {
 	menus, err := s.menuRepo.ListAll(ctx)
 	if err != nil {
@@ -274,31 +272,20 @@ func (s *MenuService) GetTree(ctx context.Context) ([]*model.SysMenu, error) {
 }
 
 func (s *MenuService) GetUserMenuTree(ctx context.Context, userID uint) ([]*model.SysMenu, error) {
-	user, err := s.userRepo.GetByID(ctx, userID)
+	state, err := s.userRepo.GetAuthState(ctx, userID)
 	if err != nil {
 		return nil, notFoundOr(err, "用户不存在")
 	}
-
-	menuIDSet := make(map[uint]bool)
-	for _, role := range enabledRoles(user.Roles) {
-		menus, err := s.roleRepo.GetMenusByRoleID(ctx, role.ID)
-		if err != nil {
-			return nil, err
-		}
-		for _, m := range menus {
-			menuIDSet[m.ID] = true
-		}
-	}
-
-	if len(menuIDSet) == 0 {
+	if len(state.RoleCodes) == 0 {
 		return []*model.SysMenu{}, nil
 	}
-
-	ids := make([]uint, 0, len(menuIDSet))
-	for id := range menuIDSet {
-		ids = append(ids, id)
+	ids, err := s.roleRepo.GetMenuIDsByUserID(ctx, userID)
+	if err != nil {
+		return nil, err
 	}
-
+	if len(ids) == 0 {
+		return []*model.SysMenu{}, nil
+	}
 	menus, err := s.menuRepo.GetByIDs(ctx, ids)
 	if err != nil {
 		return nil, err
@@ -317,59 +304,19 @@ func (s *MenuService) GetUserMenuTree(ctx context.Context, userID uint) ([]*mode
 
 // GetUserPermissions returns all permission identifiers (including buttons) for a user.
 func (s *MenuService) GetUserPermissions(ctx context.Context, userID uint) ([]string, error) {
-	user, err := s.userRepo.GetByID(ctx, userID)
+	state, err := s.userRepo.GetAuthState(ctx, userID)
 	if err != nil {
 		return nil, notFoundOr(err, "用户不存在")
 	}
-
-	roles := enabledRoles(user.Roles)
-
-	// Super admin has all permissions
-	if hasSuperAdminRole(roles) {
+	if slices.Contains(state.RoleCodes, model.SuperAdminRoleCode) {
 		return []string{"*"}, nil
 	}
-
-	menuIDSet := make(map[uint]bool)
-	for _, role := range roles {
-		menus, err := s.roleRepo.GetMenusByRoleID(ctx, role.ID)
-		if err != nil {
-			return nil, err
-		}
-		for _, m := range menus {
-			menuIDSet[m.ID] = true
-		}
-	}
-
-	if len(menuIDSet) == 0 {
+	if len(state.RoleCodes) == 0 {
 		return []string{}, nil
 	}
-
-	ids := make([]uint, 0, len(menuIDSet))
-	for id := range menuIDSet {
-		ids = append(ids, id)
-	}
-
-	menus, err := s.menuRepo.GetByIDs(ctx, ids)
+	ids, err := s.roleRepo.GetMenuIDsByUserID(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
-
-	perms := make([]string, 0)
-	for _, m := range menus {
-		if m.Permission != "" && m.Status == 1 {
-			perms = append(perms, m.Permission)
-		}
-	}
-	return perms, nil
-}
-
-// enabledRoles drops disabled roles, matching what AdminAuth enforces.
-func enabledRoles(roles []model.SysRole) []model.SysRole {
-	out := make([]model.SysRole, 0, len(roles))
-	for _, r := range roles {
-		if r.Status == 1 {
-			out = append(out, r)
-		}
-	}
-	return out
+	return s.menuRepo.PermissionsByIDs(ctx, ids)
 }

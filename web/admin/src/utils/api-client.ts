@@ -109,7 +109,7 @@ export function createApiClient(transport: AxiosInstance, onError: (error: ApiEr
       return body as ApiResponse<T>
     } catch (cause) {
       const error = normalizeError(cause)
-      onError(error, suppressErrorToast)
+      if (!config.signal?.aborted) onError(error, suppressErrorToast)
       throw error
     }
   }
@@ -118,7 +118,6 @@ export function createApiClient(transport: AxiosInstance, onError: (error: ApiEr
     get: <T = unknown>(url: string, options?: ApiRequestOptions) => send<T>('GET', url, undefined, options),
     post: <T = unknown>(url: string, data?: unknown, options?: ApiRequestOptions) => send<T>('POST', url, data, options),
     put: <T = unknown>(url: string, data?: unknown, options?: ApiRequestOptions) => send<T>('PUT', url, data, options),
-    patch: <T = unknown>(url: string, data?: unknown, options?: ApiRequestOptions) => send<T>('PATCH', url, data, options),
     delete: <T = unknown>(url: string, options?: ApiRequestOptions) => send<T>('DELETE', url, undefined, options),
   }
 }

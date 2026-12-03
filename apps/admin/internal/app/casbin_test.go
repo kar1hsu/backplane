@@ -1,11 +1,14 @@
 package app
 
 import (
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	gormadapter "github.com/casbin/gorm-adapter/v3"
 	"github.com/glebarez/sqlite"
+	adminconfig "github.com/kar1hsu/backplane/apps/admin/config"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
@@ -20,7 +23,9 @@ func TestInitCasbinLoadsPoliciesWithoutMigrating(t *testing.T) {
 		t.Fatalf("get SQLite pool: %v", err)
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	modelPath := filepath.Join("..", "..", "config", "rbac_model.conf")
+	// Neither the default model nor policy reloads depend on the working directory.
+	t.Chdir(t.TempDir())
+	modelPath := ""
 
 	if _, err := newEnforcer(db, modelPath); err == nil {
 		t.Fatal("newEnforcer() succeeded with a missing policy table")
@@ -44,5 +49,20 @@ func TestInitCasbinLoadsPoliciesWithoutMigrating(t *testing.T) {
 	}
 	if allowed, err := reloaded.Enforce("editor", "/admin/users/42", "GET"); err != nil || !allowed {
 		t.Fatalf("Enforce() = %v, %v", allowed, err)
+	}
+	customPath := filepath.Join(t.TempDir(), "custom.conf")
+	custom := strings.Replace(adminconfig.RBACModel, "keyMatch2(r.obj, p.obj)", "r.obj == p.obj", 1)
+	if err := os.WriteFile(customPath, []byte(custom), 0600); err != nil {
+		t.Fatal(err)
+	}
+	overridden, err := newEnforcer(db, customPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if allowed, err := overridden.Enforce("editor", "/admin/users/42", "GET"); err != nil || allowed {
+		t.Fatalf("custom model ignored: allowed=%v, error=%v", allowed, err)
+	}
+	if _, err := newEnforcer(db, customPath+".missing"); err == nil {
+		t.Fatal("invalid explicit model path silently fell back to the default")
 	}
 }

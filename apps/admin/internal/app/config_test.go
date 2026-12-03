@@ -44,7 +44,7 @@ func TestValidateConfigJWTSecret(t *testing.T) {
 }
 
 func TestLoadConfigAdminPortAndEnvOverrides(t *testing.T) {
-	for _, key := range []string{"SERVER_PORT", "SERVER_ADMIN_PORT", "JWT_SECRET", "LOG_DIRECTORY"} {
+	for _, key := range []string{"SERVER_PORT", "SERVER_ADMIN_PORT", "JWT_SECRET", "LOG_DIRECTORY", "CASBIN_MODEL_PATH"} {
 		t.Setenv(key, "")
 	}
 	t.Setenv("JWT_SECRET", strings.Repeat("s", minJWTSecretLen))
@@ -56,6 +56,9 @@ func TestLoadConfigAdminPortAndEnvOverrides(t *testing.T) {
 	}
 	if cfg.Port != 8081 {
 		t.Fatalf("default admin port = %d, want 8081", cfg.Port)
+	}
+	if cfg.Casbin.ModelPath != "" {
+		t.Fatalf("default Casbin model path = %q, want embedded model", cfg.Casbin.ModelPath)
 	}
 
 	configFile := writeTestConfig(t, "server:\n  port: 9000\n  admin_port: 9001\n")
@@ -69,6 +72,7 @@ func TestLoadConfigAdminPortAndEnvOverrides(t *testing.T) {
 	}
 
 	t.Setenv("SERVER_ADMIN_PORT", "9101")
+	t.Setenv("CASBIN_MODEL_PATH", "/custom/rbac.conf")
 	t.Setenv("LOG_DIRECTORY", t.TempDir())
 	cfg, err = LoadConfig(configFile)
 	if err != nil {
@@ -76,6 +80,9 @@ func TestLoadConfigAdminPortAndEnvOverrides(t *testing.T) {
 	}
 	if cfg.Port != 9101 {
 		t.Fatalf("admin port env override = %d, want 9101", cfg.Port)
+	}
+	if cfg.Casbin.ModelPath != "/custom/rbac.conf" {
+		t.Fatalf("Casbin model path env override = %q", cfg.Casbin.ModelPath)
 	}
 	if cfg.Log.Directory != os.Getenv("LOG_DIRECTORY") {
 		t.Fatalf("log.directory = %q, want %q", cfg.Log.Directory, os.Getenv("LOG_DIRECTORY"))

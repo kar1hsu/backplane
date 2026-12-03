@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"unicode/utf8"
 
 	"github.com/casbin/casbin/v2"
 
@@ -44,15 +45,18 @@ type SetRoleMenusRequest struct {
 }
 
 type SetRoleAPIsRequest struct {
-	APIs []RoleAPIItem `json:"apis" binding:"required"`
+	APIs []RoleAPIItem `json:"apis" binding:"required,dive"`
 }
 
 type RoleAPIItem struct {
-	Path   string `json:"path"`
-	Method string `json:"method"`
+	Path   string `json:"path" binding:"required,max=255"`
+	Method string `json:"method" binding:"required,max=16,oneof=GET POST PUT DELETE PATCH get post put delete patch"`
 }
 
 func (s *RoleService) Create(ctx context.Context, req *CreateRoleRequest) error {
+	if req.Code == "" || utf8.RuneCountInString(req.Code) > 64 {
+		return errors.New("角色编码须为 1–64 个字符")
+	}
 	if req.Code == model.SuperAdminRoleCode {
 		return errors.New("该角色编码为系统保留，不可使用")
 	}
@@ -86,8 +90,7 @@ func (s *RoleService) Create(ctx context.Context, req *CreateRoleRequest) error 
 		if status == 0 {
 			// Create skips zero values on columns with a default (status has
 			// default:1), so a disabled role would be stored as enabled.
-			role.Status = 0
-			return s.roleRepo.Update(ctx, role)
+			return s.roleRepo.UpdateColumns(ctx, role.ID, map[string]any{"status": status})
 		}
 		return nil
 	})
@@ -98,40 +101,35 @@ func (s *RoleService) GetByID(ctx context.Context, id uint) (*model.SysRole, err
 }
 
 func (s *RoleService) Update(ctx context.Context, op Operator, id uint, req *UpdateRoleRequest) error {
-	role, err := s.roleRepo.GetByID(ctx, id)
-	if err != nil {
-		return notFoundOr(err, "角色不存在")
-	}
-	if err := checkRoleWritable(op, role); err != nil {
-		return err
-	}
-	// AdminAuth only honors enabled roles, so disabling this one would lock
-	// every super admin out.
-	if role.Code == model.SuperAdminRoleCode && req.Status != nil && *req.Status != 1 {
-		return forbidden("超级管理员角色不可禁用")
-	}
+	return s.policies.mutate(ctx, func(ctx context.Context) (policyChange, error) {
+		role, err := s.roleRepo.BaseRepo.GetByID(ctx, id)
+		if err != nil {
+			return policyChange{}, notFoundOr(err, "角色不存在")
+		}
+		if err := checkRoleWritable(op, role); err != nil {
+			return policyChange{}, err
+		}
+		// AdminAuth considers enabled roles only.
+		if role.Code == model.SuperAdminRoleCode && req.Status != nil && *req.Status != 1 {
+			return policyChange{}, forbidden("超级管理员角色不可禁用")
+		}
 
-	if req.Name != nil {
-		role.Name = *req.Name
-	}
-	if req.Sort != nil {
-		role.Sort = *req.Sort
-	}
-	statusChanged := req.Status != nil && *req.Status != role.Status
-	if statusChanged {
-		role.Status = *req.Status
-	}
-	if req.Remark != nil {
-		role.Remark = *req.Remark
-	}
-	if err := s.roleRepo.Update(ctx, role); err != nil {
-		return err
-	}
-	if statusChanged {
-		// Menus and button permissions are computed from enabled roles only.
-		s.policies.cache.ClearAllPermissionCache()
-	}
-	return nil
+		values := make(map[string]any)
+		if req.Name != nil {
+			values["name"] = *req.Name
+		}
+		if req.Sort != nil {
+			values["sort"] = *req.Sort
+		}
+		statusChanged := req.Status != nil && *req.Status != role.Status
+		if statusChanged {
+			values["status"] = *req.Status
+		}
+		if req.Remark != nil {
+			values["remark"] = *req.Remark
+		}
+		return policyChange{clearPermissions: statusChanged}, s.roleRepo.UpdateColumns(ctx, id, values)
+	})
 }
 
 func (s *RoleService) Delete(ctx context.Context, op Operator, id uint) error {
@@ -214,6 +212,17 @@ func (s *RoleService) SetAPIs(ctx context.Context, op Operator, roleID uint, api
 	if err := requireSuperAdmin(op, "只有超级管理员可以直接配置角色的 API 权限"); err != nil {
 		return err
 	}
+	normalized := make([]RoleAPIItem, 0, len(apis))
+	for _, api := range apis {
+		if api.Path == "" || utf8.RuneCountInString(api.Path) > 255 {
+			return errors.New("API 路径须为 1–255 个字符")
+		}
+		method, err := normalizeAPIMethod(api.Method)
+		if err != nil {
+			return err
+		}
+		normalized = append(normalized, RoleAPIItem{Path: api.Path, Method: method})
+	}
 	return s.policies.update(ctx, func(ctx context.Context, enforcer *casbin.Enforcer) error {
 		role, err := s.roleRepo.GetByID(ctx, roleID)
 		if err != nil {
@@ -221,7 +230,7 @@ func (s *RoleService) SetAPIs(ctx context.Context, op Operator, roleID uint, api
 		}
 
 		var policies rolePolicies
-		for _, api := range apis {
+		for _, api := range normalized {
 			policies.add(role.Code, api.Path, api.Method)
 		}
 		return replaceRolePolicies(enforcer, role.Code, policies)

@@ -66,6 +66,8 @@ The screenshots show a fresh installation with sample users, roles, settings, an
 
 The default deployment uses bundled PostgreSQL and Redis. API and Admin each run in one container. Worker and Scheduler support multiple replicas on the same server and default to one container each. On first installation or upgrade, the applications start after the one-off `migrate` job succeeds.
 
+Long-running containers restart after their process exits or Docker restarts, unless they were stopped manually. The bundled Redis uses AOF and syncs writes to disk every second. If an existing Redis instance uses only RDB snapshots, follow the online conversion procedure before recreating the container with the new configuration. [Redis persistence documentation](https://redis.io/docs/latest/management/persistence/)
+
 Install Git and Docker, then run the following commands for a first installation. For an existing checkout, run `git fetch origin` and `git switch main` to use the main branch. When switching from an older version, initialize an empty database as described below.
 
 ```bash
@@ -121,12 +123,20 @@ REDIS_PORT=6379
 REDIS_PASSWORD=replace-with-redis-password
 ```
 
-If both the database and Redis are already running separately, run these commands from `deploy` on the application server. The applications start after the migration succeeds.
+When using external dependencies, prepare the dependencies for your setup from the `deploy` directory.
+
+- For an external database and bundled Redis, run `docker compose up -d --wait redis`.
+- For external Redis and bundled PostgreSQL, run `docker compose up -d --wait pgsql`. For bundled MySQL, configure the MySQL override described above and run `docker compose up -d --wait mysql`.
+- When both are external, make sure both services are ready.
+
+Run the migration after the dependencies are ready. The applications start after it succeeds.
 
 ```bash
 docker compose run --rm --build --no-deps migrate && \
   docker compose up -d --build --no-deps api admin worker scheduler
 ```
+
+Admin uses an embedded Casbin model by default. If an existing configuration uses the previous default path `config/rbac_model.conf`, clear `casbin.model_path` to use the embedded model. For a custom model, specify a file Admin can read. In a container deployment, mount the model at that path.
 
 API and Admin define their CORS policies in their respective `internal/middleware/cors.go` files. Set allowed origins with `api.cors.allow_origins` and `admin.cors.allow_origins`, or override each list in `.env` with `API_CORS_ALLOW_ORIGINS` and `ADMIN_CORS_ALLOW_ORIGINS`. Separate multiple origins with commas. Each service reads only its own setting. An absent or explicitly empty list allows `*` for that service.
 
@@ -287,7 +297,7 @@ backplane/
     │   └── internal/       # app starts the scheduler, schedule dispatches and retries, handler registers jobs
     └── worker/
         ├── main.go
-        └── internal/       # app starts the consumer, handler processes email and audit log cleanup
+        └── internal/       # app starts the consumer, handler cleans up audit logs
 ```
 
 ## Quality Checks

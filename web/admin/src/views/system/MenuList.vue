@@ -15,8 +15,7 @@
           </template>
         </el-table-column>
         <el-table-column prop="path" label="路由路径" />
-        <el-table-column prop="component" label="组件路径" />
-        <el-table-column prop="permission" label="权限标识" width="160" />
+        <el-table-column prop="permission" label="权限标识" width="220" />
         <el-table-column label="类型" width="80">
           <template #default="{ row }">
             <el-tag v-if="row.type === 0" type="warning">目录</el-tag>
@@ -70,9 +69,6 @@
         </el-form-item>
         <el-form-item label="路由路径">
           <el-input v-model="form.path" />
-        </el-form-item>
-        <el-form-item label="组件路径" v-if="form.type === 1">
-          <el-input v-model="form.component" />
         </el-form-item>
         <el-form-item label="图标">
           <el-input v-model="form.icon" />
@@ -145,7 +141,7 @@ const parentOptions = computed(() => {
 })
 
 const defaultForm = {
-  id: 0, parent_id: 0, name: '', path: '', component: '',
+  id: 0, parent_id: 0, name: '', path: '',
   icon: '', sort: 0, type: 1, permission: '', visible: 1, status: 1,
 }
 const form = reactive({ ...defaultForm })
@@ -169,7 +165,7 @@ function openDialog(row?: any, parentId?: number) {
   if (row) {
     Object.assign(form, {
       id: row.id, parent_id: row.parent_id, name: row.name, path: row.path,
-      component: row.component, icon: row.icon, sort: row.sort, type: row.type,
+      icon: row.icon, sort: row.sort, type: row.type,
       permission: row.permission, visible: row.visible, status: row.status,
     })
   } else if (parentId !== undefined) {
