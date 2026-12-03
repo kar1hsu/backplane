@@ -66,6 +66,15 @@ func TestSQLDictionaryConstraints(t *testing.T) {
 	if err := db.Exec("INSERT INTO sys_dictionary (code, name, description, enabled) VALUES ('status', 'Duplicate', '', true)").Error; err == nil {
 		t.Fatal("duplicate dictionary code accepted")
 	}
+	if err := db.Exec("INSERT INTO sys_config (key, type, dictionary_id) VALUES ('site.language', 'select', 1)").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("DELETE FROM sys_dictionary WHERE id=1").Error; err == nil {
+		t.Fatal("deleted a dictionary still referenced by a setting")
+	}
+	if err := db.Exec("DELETE FROM sys_config WHERE dictionary_id=1").Error; err != nil {
+		t.Fatal(err)
+	}
 	addItem := "INSERT INTO sys_dictionary_item (dictionary_id, value, label, sort, enabled) VALUES (?, ?, 'Label', 1, true)"
 	for _, value := range []string{"a", "A", "á", "a "} {
 		if err := db.Exec(addItem, 1, value).Error; err != nil {

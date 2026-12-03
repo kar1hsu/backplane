@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, watch } from 'vue'
 import { isAxiosError } from 'axios'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/store/user'
-import { batchUpdateConfigs, deleteConfig, listConfigs, refreshConfig, type ConfigRecord } from './api'
-import { configOptions, editorValue, messageOf, optionsForStoredValue, validateValue } from './form'
+import { batchUpdateConfigs, configTypeLabel, deleteConfig, listConfigDictionaries, listConfigs, refreshConfig, type ConfigDictionary, type ConfigRecord } from './api'
+import { editorValue, messageOf, validateValue } from './form'
 import { formatSettingJson } from './format-json'
 import ConfigDrawer from './ConfigDrawer.vue'
 import ConfigValueInput from './ConfigValueInput.vue'
@@ -77,8 +77,30 @@ const saving = ref(false)
 const batchError = ref('')
 const changes = computed(() => batch.value ? rows.value.filter(row =>
   row.editable !== false && drafts.value[row.id] !== editorValue(row.type, row.value)) : [])
+const dictionaries = ref<ConfigDictionary[]>([])
+const dictionaryError = ref('')
+let dictionarySequence = 0
+async function loadDictionaries() {
+  const sequence = ++dictionarySequence
+  try {
+    const { data } = await listConfigDictionaries()
+    if (sequence !== dictionarySequence) return
+    dictionaries.value = data
+    dictionaryError.value = ''
+  } catch (cause) {
+    if (sequence !== dictionarySequence) return
+    dictionaries.value = []
+    dictionaryError.value = messageOf(cause)
+  }
+}
+const byDictionary = computed(() => new Map(dictionaries.value.map(dict => [dict.id, dict])))
 function rowOptions(row: ConfigRecord) {
-  return optionsForStoredValue(configOptions(row.options), row.value)
+  return row.dictionary_id ? byDictionary.value.get(row.dictionary_id)?.items ?? [] : []
+}
+function displayValue(row: ConfigRecord) {
+  if (row.type === 'select' && row.dictionary_id === null) return row.value + '（待绑定字典）'
+  if (row.type === 'select') return rowOptions(row).find(item => item.value === row.value)?.label ?? row.value + '（已不可选）'
+  return row.value || '—'
 }
 function startBatch() {
   drafts.value = Object.fromEntries(rows.value.map(row => [row.id, editorValue(row.type, row.value)]))
@@ -138,8 +160,18 @@ async function remove(row: ConfigRecord) {
 function resetFilter() {
   Object.assign(filter, { keyword: '', group: '', enabled: '' })
 }
-onMounted(load)
-onBeforeUnmount(() => { ++listSequence })
+function refreshList() {
+  void load()
+  void loadDictionaries()
+}
+onMounted(refreshList)
+let revisiting = false
+onDeactivated(() => { revisiting = true })
+onActivated(() => {
+  if (revisiting) void loadDictionaries()
+  revisiting = false
+})
+onBeforeUnmount(() => { ++listSequence; ++dictionarySequence })
 </script>
 
 <template>
@@ -149,7 +181,7 @@ onBeforeUnmount(() => { ++listSequence })
         <h2>系统配置</h2>
         <div class="toolbar">
           <template v-if="!batch">
-            <el-button :loading="loading" @click="load">刷新列表</el-button>
+            <el-button :loading="loading" @click="refreshList">刷新列表</el-button>
             <el-button v-if="canEdit" :loading="refreshing === ''" :disabled="refreshing !== null" @click="refresh()">刷新全部缓存</el-button>
             <el-button v-if="canEdit" :disabled="loading || !rows.length" @click="startBatch">批量编辑</el-button>
             <el-button v-if="canAdd" type="primary" @click="open()">新增配置</el-button>
@@ -172,19 +204,22 @@ onBeforeUnmount(() => { ++listSequence })
       <el-button @click="resetFilter">重置</el-button>
     </div>
     <div v-if="error" class="inline-error" role="alert">{{ error }} <el-button link type="primary" @click="load">重试</el-button></div>
+    <div v-if="dictionaryError" class="inline-error" role="alert">加载字典选项失败：{{ dictionaryError }}
+      <el-button link type="primary" @click="loadDictionaries">重试</el-button>
+    </div>
     <el-alert v-if="batchError" :title="batchError" type="error" :closable="false" />
     <el-table v-if="!error" v-loading="loading" :data="visible" row-key="id" empty-text="暂无匹配配置">
       <el-table-column label="配置名称" min-width="195">
         <template #default="{ row }"><div>{{ row.name }}</div><div class="code secondary">{{ row.key }}</div></template>
       </el-table-column>
       <el-table-column prop="group" label="分组" min-width="90" show-overflow-tooltip />
-      <el-table-column prop="type" label="类型" width="80" />
+      <el-table-column label="类型" width="95"><template #default="{ row }">{{ configTypeLabel(row.type) }}</template></el-table-column>
       <el-table-column label="配置值" min-width="175">
         <template #default="{ row }">
           <ConfigValueInput v-if="batch && row.editable !== false" v-model="drafts[row.id]" compact
             :disabled="saving || !canEdit" :type="row.type" :options="rowOptions(row)" />
           <el-button v-else-if="row.type === 'json' && row.value" link type="primary" @click="preview = row">查看 JSON</el-button>
-          <span v-else class="value-text">{{ row.value || '—' }}</span>
+          <span v-else class="value-text">{{ displayValue(row) }}</span>
         </template>
       </el-table-column>
       <el-table-column label="状态" width="72">
@@ -207,7 +242,7 @@ onBeforeUnmount(() => { ++listSequence })
     </div>
   </el-card>
   <el-empty v-else description="暂无系统配置访问权限" />
-  <ConfigDrawer v-if="drawer" :record="selected" :writable="selected ? canEdit : canAdd"
+  <ConfigDrawer v-if="drawer" :dictionaries="dictionaries" :record="selected" :writable="selected ? canEdit : canAdd"
     @close="drawer = false" @saved="drawer = false; load()" />
   <el-dialog :model-value="!!preview" title="查看 JSON" width="min(680px, 94vw)" @close="preview = undefined">
     <div class="code secondary">{{ preview?.key }}</div>

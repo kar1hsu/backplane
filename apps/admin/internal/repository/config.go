@@ -7,6 +7,7 @@ import (
 	"github.com/kar1hsu/backplane/internal/model"
 	sharedrepo "github.com/kar1hsu/backplane/internal/repository"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type ConfigRepo struct {
@@ -64,4 +65,39 @@ func configWriteResult(res *gorm.DB) error {
 // ListByKeys returns the configs with the given keys.
 func (d *ConfigRepo) ListByKeys(ctx context.Context, keys []string) ([]model.SysConfig, error) {
 	return d.List(ctx, &sharedrepo.QueryOptions{Where: map[string]interface{}{"key": keys}})
+}
+
+type ConfigDictionary struct {
+	ID    uint           `json:"id"`
+	Code  string         `json:"code"`
+	Name  string         `json:"name"`
+	Items []ConfigOption `json:"items" gorm:"foreignKey:DictionaryID"`
+}
+
+type ConfigOption struct {
+	DictionaryID uint   `json:"-"`
+	Value        string `json:"value"`
+	Label        string `json:"label"`
+}
+
+func (ConfigOption) TableName() string { return "sys_dictionary_item" }
+
+func (d *ConfigRepo) Dictionaries(ctx context.Context) ([]ConfigDictionary, error) {
+	rows := []ConfigDictionary{}
+	err := d.DB(ctx).Table("sys_dictionary").Select("id", "code", "name").Where("enabled = ?", true).
+		Order("name, id").Preload("Items", func(q *gorm.DB) *gorm.DB {
+		return q.Select("dictionary_id", "value", "label").Where("enabled = ?", true).Order("sort, value")
+	}).Find(&rows).Error
+	return rows, err
+}
+
+// Hold the dictionary and item locks through the config write so disabling or
+// replacing the choices cannot race a successful validation.
+func (d *ConfigRepo) HasEnabledChoice(ctx context.Context, id uint, value string) (bool, error) {
+	var item struct{ ID uint }
+	result := d.DB(ctx).Table("sys_dictionary AS d").Select("d.id").
+		Joins("JOIN sys_dictionary_item AS i ON i.dictionary_id = d.id").
+		Where("d.id = ? AND d.enabled = ? AND i.enabled = ? AND i.value = ?", id, true, true, value).
+		Clauses(clause.Locking{Strength: "SHARE"}).Limit(1).Find(&item)
+	return result.RowsAffected == 1, result.Error
 }

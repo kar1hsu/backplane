@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/gin-gonic/gin"
 	admincache "github.com/kar1hsu/backplane/apps/admin/internal/cache"
 	"github.com/kar1hsu/backplane/apps/admin/internal/handler"
 	"github.com/kar1hsu/backplane/apps/admin/internal/jwt"
@@ -19,6 +20,9 @@ import (
 	"github.com/kar1hsu/backplane/internal/server"
 	"github.com/kar1hsu/backplane/internal/setting"
 	"github.com/kar1hsu/backplane/internal/task"
+	"github.com/redis/go-redis/v9"
+	"go.uber.org/zap"
+	"gorm.io/gorm"
 )
 
 func Run(ctx context.Context, configFile string) error {
@@ -40,22 +44,30 @@ func Run(ctx context.Context, configFile string) error {
 	defer func() { _ = database.Close(db) }()
 	log.Info("database connected")
 
-	redis, err := cache.Open(ctx, cfg.Redis)
+	redisClient, err := cache.Open(ctx, cfg.Redis)
 	if err != nil {
 		return fmt.Errorf("init redis: %w", err)
 	}
-	defer func() { _ = redis.Close() }()
+	defer func() { _ = redisClient.Close() }()
 	log.Info("redis connected")
 
+	r, err := newRouter(ctx, cfg, db, redisClient, log)
+	if err != nil {
+		return err
+	}
+	return server.Serve(ctx, cfg.Port, r, log)
+}
+
+func newRouter(ctx context.Context, cfg Config, db *gorm.DB, redisClient *redis.Client, log *zap.SugaredLogger) (*gin.Engine, error) {
 	enforcer, err := newEnforcer(db, cfg.Casbin.ModelPath)
 	if err != nil {
-		return fmt.Errorf("init casbin: %w", err)
+		return nil, fmt.Errorf("init casbin: %w", err)
 	}
 	log.Info("casbin initialized")
 
-	tasks := task.NewClient(redis)
+	tasks := task.NewClient(redisClient)
 
-	store := cache.NewRedisStore(redis, cfg.Redis.KeyPrefix)
+	store := cache.NewRedisStore(redisClient, cfg.Redis.KeyPrefix)
 	settingCache := setting.NewCache(store)
 	settings := setting.NewReader(db, settingCache)
 	sessions := admincache.New(store)
@@ -68,7 +80,7 @@ func Run(ctx context.Context, configFile string) error {
 	operationLogs := sharedrepo.NewOperationLogRepo(db)
 	configs := service.NewConfigService(repository.NewConfigRepo(db), settingCache)
 	if err := configs.Refresh(ctx, ""); err != nil {
-		return fmt.Errorf("initialize settings cache: %w", err)
+		return nil, fmt.Errorf("initialize settings cache: %w", err)
 	}
 
 	audit := middleware.NewAuditLog(operationLogs, log)
@@ -77,7 +89,7 @@ func Run(ctx context.Context, configFile string) error {
 	menuService := service.NewMenuService(menus, roles, apis, users, policies)
 	authService := service.NewAuthService(users, settings, sessions, tokens, log)
 
-	r, err := router.New(cfg.Server, cfg.CORSOrigins, log, func(ctx context.Context) string {
+	return router.New(cfg.Server, cfg.CORSOrigins, log, func(ctx context.Context) string {
 		return settings.Get(ctx, setting.SiteNameKey)
 	}, router.Routes{
 		Auth:          handler.NewAuthHandler(authService, userService, menuService, sessions, audit),
@@ -92,8 +104,4 @@ func Run(ctx context.Context, configFile string) error {
 		Audit:         audit.OperationLog(apis),
 		Authorize:     middleware.CasbinRBAC(enforcer, log),
 	})
-	if err != nil {
-		return err
-	}
-	return server.Serve(ctx, cfg.Port, r, log)
 }

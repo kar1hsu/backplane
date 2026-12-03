@@ -221,7 +221,7 @@ func setupServiceFixture(t *testing.T) *serviceFixture {
 	if err != nil {
 		t.Fatalf("open SQLite: %v", err)
 	}
-	if err := db.AutoMigrate(&model.SysUser{}, &model.SysRole{}, &model.SysMenu{}, &model.SysAPI{}, &model.SysConfig{}); err != nil {
+	if err := db.AutoMigrate(&model.SysUser{}, &model.SysRole{}, &model.SysMenu{}, &model.SysAPI{}, &model.SysConfig{}, &model.SysDictionary{}, &model.SysDictionaryItem{}); err != nil {
 		t.Fatalf("AutoMigrate() error = %v", err)
 	}
 	pool, err := db.DB()

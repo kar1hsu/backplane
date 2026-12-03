@@ -37,6 +37,15 @@ func (h *ConfigHandler) List(c *gin.Context) {
 	response.OK(c, list)
 }
 
+func (h *ConfigHandler) Dictionaries(c *gin.Context) {
+	rows, err := h.svc.Dictionaries(c.Request.Context())
+	if err != nil {
+		configFailure(c, err)
+		return
+	}
+	response.OK(c, rows)
+}
+
 func (h *ConfigHandler) Create(c *gin.Context) {
 	var req service.CreateConfigRequest
 	if err := c.ShouldBindJSON(&req); err != nil {

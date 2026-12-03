@@ -1,24 +1,23 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
 import { ElMessage, type FormInstance } from 'element-plus'
-import { configTypes, createConfig, updateConfig, type ConfigRecord, type ConfigType } from './api'
-import { configOptions, editorValue, messageOf, optionsForStoredValue, serializeConfigOptions, validateValue } from './form'
+import { configTypes, configTypeLabel, createConfig, type ConfigDictionary, updateConfig, type ConfigRecord, type ConfigType } from './api'
+import { editorValue, messageOf, validateValue } from './form'
 import ConfigValueInput from './ConfigValueInput.vue'
 
-const props = defineProps<{ record?: ConfigRecord; writable: boolean }>()
+const props = defineProps<{ record?: ConfigRecord; writable: boolean; dictionaries: ConfigDictionary[] }>()
 const emit = defineEmits<{ close: []; saved: [] }>()
 const source = props.record
 const type = source?.type ?? 'string'
 const form = reactive({
   key: source?.key ?? '', name: source?.name ?? '', group: source?.group ?? '',
+  dictionary_id: source?.dictionary_id ?? null,
   type, value: editorValue(type, source?.value ?? ''), sort: source?.sort ?? 0,
   remark: source?.remark ?? '', enabled: source?.enabled ?? true,
 })
-const initialOptions = configOptions(source?.options ?? '')
-const options = ref(initialOptions.map(option => ({ ...option })))
-const validOptions = computed(() => optionsForStoredValue(
-  options.value.filter(option => option.value !== ''), source?.value ?? '', initialOptions,
-))
+const dictionary = computed(() => props.dictionaries.find(row => row.id === form.dictionary_id))
+const validOptions = computed(() => dictionary.value?.items ?? [])
+const pendingBinding = source?.type === 'select' && source.dictionary_id === null
 const formRef = ref<FormInstance>()
 const saving = ref(false)
 const error = ref('')
@@ -28,30 +27,24 @@ const rules = {
 }
 function changeType(next: ConfigType) {
   const defaults = { string: '', text: '', int: '0', float: '0', json: '{}', bool: 'false', select: '' }
+  form.dictionary_id = null
   form.value = defaults[next]
   error.value = ''
 }
 async function save() {
   if (!props.writable || saving.value || !(await formRef.value?.validate().catch(() => false))) return
   error.value = ''
-  let serializedOptions = ''
-  if (source && (source.builtin || JSON.stringify(options.value) === JSON.stringify(initialOptions))) serializedOptions = source.options
-  else if (form.type === 'select') {
-    if (!options.value.length || options.value.some(option => option.value === '') ||
-        new Set(options.value.map(option => option.value)).size !== options.value.length) {
-      error.value = '请填写至少一个选项，每个存储值必填且唯一'
+  const unchanged = source && form.dictionary_id === source.dictionary_id && form.value === editorValue(source.type, source.value)
+  if (!(unchanged && pendingBinding) && (!unchanged || (form.type === 'select' && form.enabled))) {
+    if (form.type === 'select' && !dictionary.value) {
+      error.value = '请选择已启用的数据字典'
       return
     }
-    serializedOptions = serializeConfigOptions(options.value)
-  }
-  // A metadata-only edit must preserve the stored spelling (legacy booleans can be "1" or "0").
-  const unchanged = source && source.type === form.type && form.value === editorValue(source.type, source.value)
-  if (!unchanged || (form.type === 'select' && serializedOptions !== source?.options)) {
     error.value = validateValue(form.type, form.value, validOptions.value)
     if (error.value) return
   }
   const { key, ...fields } = form
-  const body = { ...fields, value: unchanged ? source.value : form.value, options: serializedOptions }
+  const body = { ...fields, value: unchanged ? source.value : form.value }
   saving.value = true
   try {
     if (source) await updateConfig(source.id, { ...body, revision: source.revision })
@@ -78,20 +71,20 @@ async function save() {
         <el-form-item label="分组"><el-input v-model="form.group" maxlength="64" /></el-form-item>
         <el-form-item label="类型">
           <el-select v-model="form.type" :disabled="!!source" @change="changeType">
-            <el-option v-for="kind in configTypes" :key="kind" :value="kind" :label="kind" />
+            <el-option v-for="kind in configTypes" :key="kind" :value="kind" :label="configTypeLabel(kind)" />
           </el-select>
         </el-form-item>
       </div>
-      <el-form-item v-if="form.type === 'select'" label="选项">
-        <div class="options">
-          <div v-for="(option, index) in options" :key="index" class="option-row">
-            <el-input v-model="option.label" :disabled="source?.builtin" placeholder="显示文字" aria-label="选项显示文字" />
-            <el-input v-model="option.value" :disabled="source?.builtin" placeholder="存储值" aria-label="选项存储值" />
-            <el-button v-if="writable && !source?.builtin" link type="danger" @click="options.splice(index, 1)">移除</el-button>
-          </div>
-          <el-button v-if="writable && !source?.builtin" @click="options.push({ label: '', value: '' })">添加选项</el-button>
-        </div>
+      <el-form-item v-if="form.type === 'select'" label="数据字典" required>
+        <el-select v-model="form.dictionary_id" filterable placeholder="选择数据字典" aria-label="数据字典"
+          no-data-text="暂无启用的数据字典" :disabled="!pendingBinding && (source?.builtin || source?.editable === false)"
+          @change="form.value = pendingBinding ? source?.value ?? '' : ''">
+          <el-option v-if="form.dictionary_id && !dictionary" :value="form.dictionary_id" label="原字典不可选" disabled />
+          <el-option v-for="dict in dictionaries" :key="dict.id" :value="dict.id" :label="dict.name + '（' + dict.code + '）'" />
+        </el-select>
       </el-form-item>
+      <el-alert v-if="pendingBinding && !form.dictionary_id" title="旧配置待绑定字典，原配置值已保留。请确认原选项后选择对应字典。"
+        type="warning" :closable="false" show-icon />
       <el-form-item label="配置值">
         <ConfigValueInput v-model="form.value" :type="form.type" :options="validOptions" :disabled="!writable || source?.editable === false" />
       </el-form-item>
@@ -113,6 +106,4 @@ async function save() {
 
 <style scoped>
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-.options { width: 100%; }
-.option-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 </style>

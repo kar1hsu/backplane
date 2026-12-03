@@ -91,6 +91,7 @@ func (routes Routes) RegisterRoutes(rg *gin.RouterGroup) {
 
 		// System configs
 		auth.GET("/configs", routes.Configs.List)
+		auth.GET("/configs/dictionaries", routes.Configs.Dictionaries)
 		auth.POST("/configs", routes.Configs.Create)
 		auth.PUT("/configs", routes.Configs.BatchUpdate)
 		auth.PUT("/configs/:id", routes.Configs.Update)

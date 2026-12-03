@@ -67,6 +67,39 @@ func TestConfigLifecycleAndRuntimeReads(t *testing.T) {
 	}
 }
 
+func TestLegacyReadOnlyConfigCanConfirmItsFirstDictionary(t *testing.T) {
+	f := setupServiceFixture(t)
+	ctx := t.Context()
+	record := model.SysConfig{Key: "legacy.pending", Name: "Pending", Type: "select", Value: "preserved", Options: "invalid legacy JSON", Builtin: true}
+	if err := f.db.Create(&record).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Model(&record).Updates(map[string]any{"enabled": false, "editable": false}).Error; err != nil {
+		t.Fatal(err)
+	}
+	dictionary := model.SysDictionary{Code: "confirmed", Name: "Confirmed", Enabled: true,
+		Items: []model.SysDictionaryItem{{Value: "preserved", Label: "Original", Enabled: true}, {Value: "changed", Label: "Changed", Enabled: true}}}
+	if err := f.db.Create(&dictionary).Error; err != nil {
+		t.Fatal(err)
+	}
+	update := UpdateConfigRequest{Name: "Confirmed", Value: "changed", DictionaryID: &dictionary.ID, Enabled: ptr(false)}
+	if err := f.configs.Update(ctx, record.ID, &update); err == nil {
+		t.Fatal("changed a read-only legacy value during its first dictionary binding")
+	}
+	update.Value = record.Value
+	if err := f.configs.Update(ctx, record.ID, &update); err != nil {
+		t.Fatalf("confirm dictionary for a disabled built-in legacy setting: %v", err)
+	}
+	stored, err := f.configs.repo.GetByID(ctx, record.ID)
+	if err != nil || stored.DictionaryID == nil || *stored.DictionaryID != dictionary.ID || stored.Enabled || stored.Editable || stored.Options != record.Options || stored.Value != record.Value {
+		t.Fatalf("confirmed record = %+v, error %v", stored, err)
+	}
+	update.DictionaryID = ptr(dictionary.ID + 1)
+	if err := f.configs.Update(ctx, record.ID, &update); err == nil {
+		t.Fatal("replaced an already bound built-in dictionary")
+	}
+}
+
 func TestBatchConfigConflictRollsBackAllValuesAndCache(t *testing.T) {
 	svc, ctx := setupServiceFixture(t).configs, t.Context()
 	for _, key := range []string{"prices.low", "prices.high"} {
@@ -109,17 +142,15 @@ func TestConfigDefinitionsAndLegacyMetadataEdits(t *testing.T) {
 		{Key: "title", Name: "Title", Group: strings.Repeat("组", 65)},
 		{Key: "title", Name: "Title", Value: strings.Repeat("x", 4097)},
 		{Key: "title", Name: "Title", Type: "float", Value: "NaN"},
-		{Key: "title", Name: "Title", Type: "select", Options: `[{}]`, Value: "a"},
-		{Key: "title", Name: "Title", Type: "select", Options: `["a",{"value":"a"}]`, Value: "a"},
-		{Key: "title", Name: "Title", Type: "select", Options: `["a"]`, Value: "b"},
+		{Key: "title", Name: "Title", Type: "select", Value: "a"},
+		{Key: "title", Name: "Title", DictionaryID: ptr(uint(1))},
 	}
 	for _, req := range bad {
 		if err := svc.Create(ctx, &req); err == nil {
 			t.Fatalf("invalid configuration accepted: %+v", req)
 		}
 	}
-	options := `["old", {"label":"Large ID", "value":9007199254740993}]`
-	req := CreateConfigRequest{Key: "site.selector", Name: "Select", Type: "select", Options: options, Value: "old"}
+	req := CreateConfigRequest{Key: "site.title", Name: "Title", Value: "A", Type: "string"}
 	if err := svc.Create(ctx, &req); err != nil {
 		t.Fatal(err)
 	}
@@ -130,21 +161,13 @@ func TestConfigDefinitionsAndLegacyMetadataEdits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	edit := UpdateConfigRequest{Name: req.Name, Value: "9007199254740993"}
-	if err := svc.Update(ctx, c.ID, &edit); err != nil {
-		t.Fatalf("edit retained numeric option with omitted options: %v", err)
-	}
-	edit.Key = ptr("other")
+	edit := UpdateConfigRequest{Name: req.Name, Value: req.Value, Key: ptr("other")}
 	if err := svc.Update(ctx, c.ID, &edit); err == nil {
 		t.Fatal("changed a stable key")
 	}
-	edit.Key, edit.Type = nil, "string"
+	edit.Key, edit.Type = nil, "select"
 	if err := svc.Update(ctx, c.ID, &edit); err == nil {
 		t.Fatal("changed an existing type")
-	}
-	edit.Type, edit.Options = "select", ptr(`["replacement"]`)
-	if err := svc.Update(ctx, c.ID, &edit); err == nil {
-		t.Fatal("removed the current selection without choosing a replacement")
 	}
 
 	legacy := model.SysConfig{Key: "OLD-Key", Name: "旧配置", Value: "1", Type: "bool", Builtin: true}
@@ -159,48 +182,67 @@ func TestConfigDefinitionsAndLegacyMetadataEdits(t *testing.T) {
 	}
 }
 
-func TestLegacyNumericOptionRetainsStoredValue(t *testing.T) {
+func TestSelectUsesEnabledDictionaryItems(t *testing.T) {
 	f := setupServiceFixture(t)
 	svc, ctx := f.configs, t.Context()
-	const original = `[{"label":"Ten","value":1e1},{"label":"Twenty","value":20}]`
-	old := model.SysConfig{Key: "legacy.selection", Name: "Select", Value: "10", Type: "select", Options: original}
-	f.mustCreate(t, &old)
-
-	renamed := `[{"label":"Ten (renamed)","value":1e1},{"label":"Twenty","value":20}]`
-	edit := UpdateConfigRequest{Name: old.Name, Value: old.Value, Options: &renamed}
-	if err := svc.Update(ctx, old.ID, &edit); err != nil {
-		t.Fatalf("label-only edit rejected a legacy numeric value: %v", err)
-	}
-	record, err := svc.repo.GetByID(ctx, old.ID)
-	if err != nil || record.Value != old.Value || record.Options != renamed {
-		t.Fatalf("stored setting = %+v, error %v", record, err)
-	}
-	if cached, ok := svc.cache.Get(old.Key); !ok || cached != old.Value {
-		t.Fatalf("cached value = %q, present %v", cached, ok)
-	}
-
-	edit.Options = ptr(`[{"value":1e1},{"value":10.0}]`)
-	if err := svc.Update(ctx, old.ID, &edit); err == nil {
-		t.Fatal("retained an ambiguous legacy numeric value")
-	}
-	edit.Options = ptr(`[{"value":1e1},{"value":10.0},"10"]`)
-	if err := svc.Update(ctx, old.ID, &edit); err != nil {
-		t.Fatalf("an exact string match should win over legacy numeric matches: %v", err)
-	}
-	edit.Options = &renamed
-	if err := svc.Update(ctx, old.ID, &edit); err == nil {
-		t.Fatal("replaced the exact string selection with a numeric alias")
+	d := model.SysDictionary{Code: "languages", Name: "语言", Enabled: true, Items: []model.SysDictionaryItem{
+		{Value: "zh", Label: "中文", Enabled: true, Sort: 2},
+		{Value: "en", Label: "英语", Enabled: true, Sort: 1},
+		{Value: "de", Label: "德语"},
+	}}
+	other := model.SysDictionary{Code: "other", Name: "Other", Enabled: false, Items: []model.SysDictionaryItem{
+		{Value: "de", Label: "Deutsch", Enabled: true},
+	}}
+	f.mustCreate(t, &d)
+	f.mustCreate(t, &other)
+	choices, err := svc.Dictionaries(ctx)
+	if err != nil || len(choices) != 1 || choices[0].ID != d.ID || len(choices[0].Items) != 2 ||
+		choices[0].Items[0].Value != "en" || choices[0].Items[1].Label != "中文" {
+		t.Fatalf("dictionary choices = %+v, %v", choices, err)
 	}
 
-	create := CreateConfigRequest{Name: old.Name, Key: "new.selection", Value: "10", Type: "select", Options: original}
-	if err := svc.Create(ctx, &create); err == nil {
-		t.Fatal("accepted a legacy numeric alias for a new selection")
+	req := CreateConfigRequest{Key: "site.language", Name: "语言", Type: "select", DictionaryID: &d.ID}
+	for _, invalid := range []string{"", "not-listed", "de", "ZH"} {
+		req.Value = invalid
+		if err := svc.Create(ctx, &req); err == nil {
+			t.Errorf("created selection %q", invalid)
+		}
 	}
-	create.Value = "1e1"
-	if err := svc.Create(ctx, &create); err != nil {
-		t.Fatalf("rejected the exact numeric selection: %v", err)
+	req.Value = "zh"
+	if err := svc.Create(ctx, &req); err != nil {
+		t.Fatal(err)
 	}
-	if err := svc.BatchUpdate(ctx, []ConfigItem{{Key: create.Key, Value: "10"}}); err == nil {
-		t.Fatal("accepted replacing an exact selection with a legacy alias")
+	c, err := svc.repo.GetByKey(ctx, req.Key)
+	if err != nil || c.DictionaryID == nil || *c.DictionaryID != d.ID {
+		t.Fatalf("stored config %+v, %v", c, err)
+	}
+	edit := UpdateConfigRequest{Name: req.Name, Value: "de", DictionaryID: &other.ID}
+	if err := svc.Update(ctx, c.ID, &edit); err == nil {
+		t.Fatal("rebound to disabled dictionary")
+	}
+	if err := svc.BatchUpdate(ctx, []ConfigItem{{Key: c.Key, Value: "de"}}); err == nil {
+		t.Fatal("batch selected a disabled item")
+	}
+	if err := svc.BatchUpdate(ctx, []ConfigItem{{Key: c.Key, Value: "en"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := svc.cache.Get(c.Key); !ok || got != "en" {
+		t.Fatalf("cached selection = %q, present %v", got, ok)
+	}
+	if err := f.db.Model(&other).Update("enabled", true).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Update(ctx, c.ID, &edit); err != nil {
+		t.Fatalf("rebind: %v", err)
+	}
+	if err := f.db.Model(&other).Update("enabled", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Update(ctx, c.ID, &edit); err == nil {
+		t.Fatal("saved an active setting with a retired choice")
+	}
+	edit.Enabled = ptr(false)
+	if err := svc.Update(ctx, c.ID, &edit); err != nil {
+		t.Fatalf("retire obsolete selection: %v", err)
 	}
 }

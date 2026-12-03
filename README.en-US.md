@@ -64,7 +64,7 @@ The screenshots show a fresh installation with sample users, roles, settings, an
 
 API, Admin, and Scheduler each run in one container. The queue worker is the only application that supports multiple replicas on the same server. It defaults to one container. On first installation or upgrade, the applications start after the one-off `migrate` job succeeds.
 
-Install Git and Docker, then run the following commands for a first installation. For an existing checkout, run `git fetch origin` and `git switch 2.0.0` to switch to this version. For an upgrade, keep your existing configuration files and run the last command from `deploy`.
+Install Git and Docker, then run the following commands for a first installation. For an existing checkout, run `git fetch origin` and `git switch 2.0.0` to switch to this version, then follow the upgrade steps below.
 
 ```bash
 git clone --branch 2.0.0 https://github.com/kar1hsu/backplane.git
@@ -91,9 +91,24 @@ To build an image separately, run `docker compose build api` or `docker compose 
 
 The `migrate` job runs versioned SQL for MySQL or PostgreSQL and seeds permissions and the `admin` account. Its initial password comes from `ADMIN_PASSWORD`. If the value is empty, retrieve the generated password with `docker compose logs migrate` after the first migration. Change it after signing in.
 
-On a fresh installation, the System Management group lists Runtime Settings, Data Dictionaries, and Operation Logs in that order. On upgrade, existing settings start enabled and retain their stored values. The migration preserves existing menus and role grants and appends the new Data Dictionaries entry to the group containing Runtime Settings. It grants access to the `admin` role. Assign other roles access in Role Management. The former `GET /api/configs/public` endpoint has been removed. [Dictionary and permission migration SQL](apps/migrate/internal/migration/sql/common/data/0002_dictionary_resources.sql)
+Upgrades from `9a900db` preserve the published schema files and their checksums. A new schema migration adds `dictionary_id` and its foreign key, and a separate data migration converts unambiguous legacy `select` options into dictionaries. Stored values, option labels, enabled states and the original `options` column are retained through the compatibility window. Access to the dictionary choices endpoint inherits the existing configuration menu binding and effective list permission. Custom menus and policies are preserved.
+
+Back up the database before upgrading. From `deploy`, build the images, stop application writes, run the migrator, and start the new applications after it succeeds. Compose also checks the migration exit status.
+
+```bash
+docker compose build
+docker compose stop api admin worker scheduler
+docker compose run --rm migrate
+docker compose up -d
+```
+
+Ambiguous options, values outside dictionary constraints and occupied migration dictionary codes keep their original values. Migration logs report each pending configuration ID, key and reason. The panel marks these settings as awaiting a dictionary binding for manual review. Read-only settings must retain their stored value when bound. Values exceeding the dictionary's 64-character limit or containing surrounding whitespace need a separate business decision. Repeated migrations skip completed versions and preserve subsequent manual changes.
+
+On a fresh installation, the System Management group lists Runtime Settings, Data Dictionaries, and Operation Logs in that order. The installer grants dictionary management to the `admin` role. Assign other roles access in Role Management. The former `GET /api/configs/public` endpoint has been removed. [Dictionary and permission migration SQL](apps/migrate/internal/migration/sql/common/data/0002_dictionary_resources.sql)
 
 Settings, dictionaries, and dictionary items start empty. Create them in Admin as needed. To change the panel name, enable a string setting named `site.name` and reload the panel.
+
+A select setting references one dictionary and stores the selected item value. Individual and bulk edits use enabled items from enabled dictionaries. Retired selections remain visible until the setting is reassigned or disabled.
 
 If your old Compose installation still uses the `server` container, keep the same project name and volumes. Before the cutover, run `docker compose stop server` with the old Compose file to free port `8080`. Route `/api/*` to the API and `/admin/*`, admin pages, and frontend assets to Admin in any existing reverse proxy.
 
@@ -208,8 +223,11 @@ Recommended workflow:
 1. Register routes in `apps/api` or `apps/admin`. Add handlers and business logic under that service's `internal/handler` and `internal/service`.
 2. Place service-specific queries in its `internal/repository`. Keep shared table models and queries in the repository-level `internal/model` and `internal/repository`.
 3. Add a versioned SQL file under `apps/migrate/internal/migration/sql`. Put schema changes in `<dialect>/schema` and data upgrades in `<dialect>/data` or `common/data`. Number each stage consecutively from `0001`, with common and dialect-specific files sharing that sequence. Separate statements with a line containing `-- +statement`. The `backplane_schema_migrations` table records applied filenames and checksums. Use a new version for subsequent changes.
+
 4. Add the admin page, route, menu, and permission identifiers.
 5. Link APIs to menus so role assignment can synchronize Casbin policies automatically.
+
+Legacy option conversion preserves JSON numbers at their original precision through the separately versioned `0004_config_dictionaries.go` data migration. It shares the data SQL version sequence and transaction handling. Its complete source is embedded and checksummed, so later corrections also require a new version.
 
 ## Project Layout
 
@@ -255,7 +273,7 @@ backplane/
 
 ## Quality Checks
 
-GitHub Actions runs CI on pushes to `2.0.0` and `master`, and on pull requests targeting either branch. The workflow builds and tests each application independently, checks the Compose configuration, and runs migrations twice on both MySQL and PostgreSQL. Only Admin requires the frontend built from `web/admin`. Run the frontend and Go checks from the repository root.
+GitHub Actions runs CI on pushes to `2.0.0` and `master`, and on pull requests targeting either branch. The workflow builds and tests each application independently, checks Compose, and verifies fresh installs and upgrades from `9a900db` with legacy data on both MySQL and PostgreSQL. Each scenario runs the current migrator twice. Admin HTTP acceptance tests share production assembly and check ordinary-role access, denied requests, persisted audit records, and agreement between Gin routes and `sys_api`. Only Admin requires the frontend built from `web/admin`. Run the frontend and Go checks from the repository root.
 
 ```bash
 npm ci --prefix web/admin

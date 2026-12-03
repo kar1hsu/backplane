@@ -24,7 +24,7 @@ func dictionaryError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, service.ErrDictionaryInput):
 		response.Fail(c, errcode.ErrParam, err.Error())
-	case errors.Is(err, service.ErrDictionaryRevision), errors.Is(err, service.ErrDictionaryEnabled), errors.Is(err, service.ErrDictionaryCodeUsed):
+	case errors.Is(err, service.ErrDictionaryRevision), errors.Is(err, service.ErrDictionaryInUse), errors.Is(err, service.ErrDictionaryEnabled), errors.Is(err, service.ErrDictionaryCodeUsed):
 		response.Fail(c, http.StatusConflict, err.Error())
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		response.Fail(c, errcode.ErrNotFound, "字典不存在")

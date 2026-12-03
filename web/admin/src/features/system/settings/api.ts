@@ -8,7 +8,7 @@ export interface ConfigFields {
   group: string
   type: ConfigType
   value: string
-  options: string
+  dictionary_id: number | null
   remark: string
   sort: number
   enabled: boolean
@@ -26,7 +26,18 @@ export interface ConfigChange {
   revision?: number
 }
 
+export type ConfigOption = Pick<DictionaryItem, 'value' | 'label'>
+export interface ConfigDictionary {
+  id: number
+  code: string
+  name: string
+  items: ConfigOption[]
+}
+
+export const configTypeLabel = (type: ConfigType) => type === 'select' ? '字典单选' : type
+
 const configs = '/admin/configs'
+export const listConfigDictionaries = () => request.get<ConfigDictionary[]>(`${configs}/dictionaries`)
 export const listConfigs = () => request.get<ConfigRecord[]>(configs)
 export const createConfig = (body: ConfigFields & { key: string }) => request.post(configs, body)
 export const updateConfig = (id: number, body: ConfigFields & { revision?: number }) =>

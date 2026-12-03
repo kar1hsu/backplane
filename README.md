@@ -64,7 +64,7 @@ Backplane 是一个可以直接用于业务开发的 Go 模块化后台管理框
 
 API、Admin 和 Scheduler 各运行一个容器。只有消费队列的 Worker 支持在同一台服务器上扩容，默认一个容器。首次安装或升级时，应用等待一次性任务 `migrate` 成功后启动。
 
-安装 Git 和 Docker 后，执行以下命令完成首次安装。已有仓库可用 `git fetch origin` 和 `git switch 2.0.0` 切换到本版。升级时继续使用原有配置文件，并在 `deploy` 目录执行最后一条命令。
+安装 Git 和 Docker 后，执行以下命令完成首次安装。已有仓库可用 `git fetch origin` 和 `git switch 2.0.0` 切换到本版，升级步骤见下文。
 
 ```bash
 git clone --branch 2.0.0 https://github.com/kar1hsu/backplane.git
@@ -91,9 +91,24 @@ docker compose up -d --build --no-deps admin
 
 `migrate` 按版本执行 MySQL 或 PostgreSQL 的 SQL 脚本，并初始化基础权限和超级管理员 `admin`。初始密码取自 `ADMIN_PASSWORD`，留空时可在首次初始化后通过 `docker compose logs migrate` 查看随机密码。登录后请修改密码。
 
-首次安装时，「系统管理」按系统配置、数据字典、操作日志的顺序显示这三个菜单。升级时，原有配置默认启用，迁移保留已有配置值、菜单和角色授权。新增的数据字典入口追加到系统配置所在的菜单分组，权限授予 `admin` 角色，其他角色可在「角色管理」中分配。旧的 `GET /api/configs/public` 已移除。[字典及权限迁移 SQL](apps/migrate/internal/migration/sql/common/data/0002_dictionary_resources.sql)
+从 `9a900db` 升级时，已发布的建表 SQL 和校验和保持有效。新增 Schema 迁移引入 `dictionary_id` 和外键，独立的数据迁移将可确定映射的旧 `select` 选项转换为字典。原配置值、选项标签、启停状态和 `options` 字段保留，后续可在兼容窗口结束后移除旧字段。字典选项接口按已有配置菜单绑定与有效查看权限补齐授权，自定义菜单和策略继续生效。
+
+升级前备份数据库。在 `deploy` 目录构建镜像，停止旧版应用写入后执行迁移，成功后启动新版服务。Compose 继续检查迁移退出状态。
+
+```bash
+docker compose build
+docker compose stop api admin worker scheduler
+docker compose run --rm migrate
+docker compose up -d
+```
+
+无法唯一映射、超出字典约束或迁移编码已被占用的配置会保留原值，迁移日志会输出配置 ID、键和原因。后台显示「待绑定字典」，可在确认旧选项含义后手动关联。只读配置绑定时必须保留原值；若原值超过字典的 64 字限制或含首尾空白，需要业务确认后单独处理。迁移会跳过已完成的版本，重复运行会保留后续人工修改。
+
+首次安装时，「系统管理」按系统配置、数据字典、操作日志的顺序显示这三个菜单。数据字典管理权限默认授予 `admin` 角色，其他角色可在「角色管理」中分配。旧的 `GET /api/configs/public` 已移除。[字典及权限迁移 SQL](apps/migrate/internal/migration/sql/common/data/0002_dictionary_resources.sql)
 
 新安装的系统配置、数据字典和字典项均为空，可在后台按需创建。创建并启用字符串配置 `site.name` 后，重新加载后台即可使用自定义站点名称。
+
+字典单选配置绑定一个数据字典，只保存选中的字典项值。新增、编辑和批量赋值都从已启用的字典项中选择。停用或移除选项后，原值会标为「已不可选」，可重新选择或停用该配置。
 
 从仍使用 `server` 容器的旧版 Compose 升级时，保留原项目名和数据卷，切换前用旧 Compose 文件执行 `docker compose stop server` 释放 `8080`。已有反向代理应将 `/api/*` 发往 API，将 `/admin/*` 和后台页面、静态资源发往 Admin。
 
@@ -208,8 +223,11 @@ if err := app.Run(ctx, *cfgFile, yourmodule.New()); err != nil {
 1. 在 `apps/api` 或 `apps/admin` 中注册路由，在对应服务的 `internal/handler` 和 `internal/service` 中实现处理器及业务逻辑。
 2. 服务专用的查询放在该服务的 `internal/repository`，共用的表模型和查询放在仓库的 `internal/model` 和 `internal/repository`。
 3. 在 `apps/migrate/internal/migration/sql` 下追加版本化 SQL。表结构放入 `<数据库>/schema`，升级数据放入 `<数据库>/data` 或 `common/data`。每个阶段从 `0001` 连续编号，共用脚本和方言脚本共用该阶段的序号。用单独一行 `-- +statement` 分隔语句。`backplane_schema_migrations` 记录已执行的文件和校验和，后续变更新增版本。
+
 4. 在管理端添加页面、路由、菜单和权限标识。
 5. 为菜单关联 API，角色授权时会自动同步对应的 Casbin Policy。
+
+旧选项转换需要保留 JSON 数字的原始精度，使用独立的 `0004_config_dictionaries.go` 数据迁移，与数据 SQL 共用版本序列和事务。其完整源码嵌入迁移程序并记录校验和，发布后同样通过新增版本修正。
 
 ## 项目结构
 
@@ -255,7 +273,7 @@ backplane/
 
 ## 质量检查
 
-向 `2.0.0` 或 `master` 推送提交，或向这两个分支发起或更新 PR，都会触发 GitHub Actions CI。工作流独立构建并测试五个服务，检查 Compose 配置，并在 MySQL 和 PostgreSQL 上分别执行两次迁移。只有 Admin 构建需要 `web/admin` 的前端产物。可在仓库根目录运行以下命令检查前端和 Go 代码。
+向 `2.0.0` 或 `master` 推送提交，或向这两个分支发起或更新 PR，都会触发 GitHub Actions CI。工作流独立构建并测试五个服务，检查 Compose 配置，并在 MySQL 和 PostgreSQL 上验证空库安装和带旧数据的 `9a900db` 升级，每种情况连续执行两次新版迁移。Admin 的 HTTP 验收复用生产装配，检查普通角色的允许与拒绝访问、审计入库及 Gin 路由和 `sys_api` 的一致性。只有 Admin 构建需要 `web/admin` 的前端产物。可在仓库根目录运行以下命令检查前端和 Go 代码。
 
 ```bash
 npm ci --prefix web/admin

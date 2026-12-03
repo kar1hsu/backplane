@@ -14,8 +14,14 @@ import (
 	"gorm.io/gorm"
 )
 
-//go:embed sql
+//go:embed sql 0004_config_dictionaries.go
 var migrationSQL embed.FS
+
+// Data conversions that need lossless JSON decoding are versioned alongside
+// SQL. Their complete source is embedded and checksummed by the same ledger.
+var dataMigrations = map[string]func(*gorm.DB) error{
+	"0004_config_dictionaries.go": migrateConfigDictionaries,
+}
 
 // The same database session owns the lock through schema, initial seed and
 // versioned data migrations. Both database servers release it on disconnect.
@@ -122,6 +128,13 @@ func migrationPaths(files fs.FS, dialect, stage string) ([]string, error) {
 		}
 		paths = append(paths, matches...)
 	}
+	if stage == "data" {
+		matches, err := fs.Glob(files, "[0-9][0-9][0-9][0-9]_*.go")
+		if err != nil {
+			return nil, err
+		}
+		paths = append(paths, matches...)
+	}
 	if len(paths) == 0 {
 		return nil, fmt.Errorf("no %s migrations for %s", stage, dialect)
 	}
@@ -170,7 +183,15 @@ func applyMigrationFiles(db *gorm.DB, files fs.FS, stage string) error {
 			continue
 		}
 		apply := func(tx *gorm.DB) error {
-			if err := executeSQLFile(tx, script); err != nil {
+			var err error
+			if convert, ok := dataMigrations[filename]; ok {
+				err = convert(tx)
+			} else if strings.HasSuffix(filename, ".go") {
+				err = fmt.Errorf("unregistered data migration %s", filename)
+			} else {
+				err = executeSQLFile(tx, script)
+			}
+			if err != nil {
 				return err
 			}
 			return tx.Exec("INSERT INTO backplane_schema_migrations (stage, version, name, checksum) VALUES (?, ?, ?, ?)", stage, version, name, checksum).Error
@@ -226,7 +247,7 @@ func executeSQLFile(db *gorm.DB, script string) error {
 // EXISTS is unavailable. All identifiers come from the embedded SQL scripts.
 func migrationObjectExists(db *gorm.DB, fields []string) (bool, error) {
 	if len(fields) != 3 {
-		return false, fmt.Errorf("expected -- +if-missing column|index table name")
+		return false, fmt.Errorf("expected -- +if-missing column|index|constraint table name")
 	}
 	var query string
 	switch {
@@ -234,6 +255,10 @@ func migrationObjectExists(db *gorm.DB, fields []string) (bool, error) {
 		query = "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?)"
 	case db.Name() == "mysql" && fields[0] == "index":
 		query = "SELECT EXISTS (SELECT 1 FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = ? AND index_name = ?)"
+	case db.Name() == "mysql" && fields[0] == "constraint":
+		query = "SELECT EXISTS (SELECT 1 FROM information_schema.table_constraints WHERE constraint_schema = DATABASE() AND table_name = ? AND constraint_name = ?)"
+	case db.Name() == "postgres" && fields[0] == "constraint":
+		query = "SELECT EXISTS (SELECT 1 FROM information_schema.table_constraints WHERE constraint_schema = current_schema() AND table_name = ? AND constraint_name = ?)"
 	case db.Name() == "sqlite" && fields[0] == "column":
 		query = "SELECT EXISTS (SELECT 1 FROM pragma_table_info(?) WHERE name = ?)"
 	default:

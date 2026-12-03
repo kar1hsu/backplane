@@ -19,6 +19,9 @@ func TestFreshInstallHasEmptySettingsAndDictionaries(t *testing.T) {
 	for _, table := range []string{"sys_config", "sys_dictionary", "sys_dictionary_item"} {
 		catalogCount(t, db, "SELECT COUNT(*) FROM "+table, 0)
 	}
+	if !db.Migrator().HasColumn("sys_config", "options") || !db.Migrator().HasColumn("sys_config", "dictionary_id") {
+		t.Fatal("settings schema must retain legacy options and support dictionary binding")
+	}
 	custom := model.SysConfig{Key: "site.name", Value: "Local Admin", Type: "string"}
 	if err := db.Create(&custom).Error; err != nil {
 		t.Fatal(err)

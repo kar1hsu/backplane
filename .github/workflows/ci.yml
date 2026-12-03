@@ -25,6 +25,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Set up Go
         uses: actions/setup-go@v7
@@ -81,7 +83,12 @@ jobs:
           REDIS_PASSWORD: ci-redis
         run: docker compose --env-file /dev/null -f deploy/docker-compose.yaml config --quiet
 
-      - name: Run SQL migrations twice on MySQL and PostgreSQL
+      - name: Prepare embedded frontend placeholder
+        run: |
+          mkdir -p web/admin/dist
+          printf '<!doctype html><title>CI placeholder</title>\n' > web/admin/dist/index.html
+
+      - name: Verify fresh installs and 9a900db upgrades on MySQL and PostgreSQL
         env:
           MYSQL_ROOT_PASSWORD: ci-mysql
           POSTGRES_PASSWORD: ci-postgres
@@ -104,13 +111,29 @@ jobs:
           test "$("${compose[@]}" exec -T -e MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql mysql -uroot -Nse "$empty_tables" backplane)" = 0
           test "$("${compose[@]}" exec -T pgsql psql -U backplane -d backplane -Atc "$empty_tables")" = 0
 
+          baseline="$RUNNER_TEMP/backplane-upgrade-baseline"
+          mkdir -p "$baseline"
+          git archive 9a900db70a7bfc0fc6719dd0b4ba9c1463b74c45 go.mod go.sum internal apps/migrate | tar -x -C "$baseline"
+          go -C "$baseline" build -o "$RUNNER_TEMP/backplane-baseline-migrate" ./apps/migrate
+          export BACKPLANE_ADMIN_INTEGRATION_CONFIG="$RUNNER_TEMP/migration.yaml"
+          export BACKPLANE_ADMIN_INTEGRATION_MIGRATOR="$RUNNER_TEMP/backplane-migrate"
+          for scenario in fresh upgrade; do
+            export DATABASE_DBNAME="backplane_http_$scenario"
+            export BACKPLANE_ADMIN_INTEGRATION_BASELINE_MIGRATOR=""
+            if [[ "$scenario" == upgrade ]]; then
+              export BACKPLANE_ADMIN_INTEGRATION_BASELINE_MIGRATOR="$RUNNER_TEMP/backplane-baseline-migrate"
+            fi
+            "${compose[@]}" exec -T -e MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql mysql -uroot \
+              -e "CREATE DATABASE $DATABASE_DBNAME CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+            "${compose[@]}" exec -T pgsql createdb -U backplane "$DATABASE_DBNAME"
+            DATABASE_DRIVER=mysql DATABASE_PORT=13306 DATABASE_USERNAME=root DATABASE_PASSWORD="$MYSQL_ROOT_PASSWORD" \
+              go test ./apps/admin/internal/app -run '^TestAdminSQLMigrationsAndHTTP$' -count=1 -v
+            DATABASE_DRIVER=postgres DATABASE_PORT=15432 DATABASE_USERNAME=backplane DATABASE_PASSWORD="$POSTGRES_PASSWORD" \
+              go test ./apps/admin/internal/app -run '^TestAdminSQLMigrationsAndHTTP$' -count=1 -v
+          done
+
       - name: Inspect Docker build targets
         run: docker buildx build --call=targets -f deploy/Dockerfile .
-
-      - name: Prepare embedded frontend placeholder
-        run: |
-          mkdir -p web/admin/dist
-          printf '<!doctype html><title>CI placeholder</title>\n' > web/admin/dist/index.html
 
       - name: Test
         run: go test ./...

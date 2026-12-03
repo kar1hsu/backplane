@@ -43,9 +43,12 @@ func validateConfigMetadata(name, group, remark string) error {
 
 // validateConfigValue checks value against the config's type, so a typo like
 // "30天" in an int setting is rejected instead of silently read back as 0.
-func validateConfigValue(typ, options, value, previousOptions string) error {
+func (s *ConfigService) validateConfigValue(ctx context.Context, typ, value string, dictionaryID *uint) error {
 	if len(value) > 4096 {
 		return errors.New("配置值不能超过 4096 字节")
+	}
+	if typ != "select" && dictionaryID != nil {
+		return errors.New("只有字典单选配置可以绑定字典")
 	}
 	switch typ {
 	case "string", "text":
@@ -67,72 +70,24 @@ func validateConfigValue(typ, options, value, previousOptions string) error {
 			return errors.New("值必须是合法的 JSON")
 		}
 	case "select":
-		match, err := matchConfigSelection(options, value)
-		if err != nil || match.exact {
+		if dictionaryID == nil || *dictionaryID == 0 {
+			return errors.New("请选择数据字典")
+		}
+		ok, err := s.repo.HasEnabledChoice(ctx, *dictionaryID, value)
+		if err != nil {
 			return err
 		}
-		if match.legacyNumber != "" && previousOptions != "" {
-			previous, err := matchConfigSelection(previousOptions, value)
-			if err == nil && !previous.exact && previous.legacyNumber == match.legacyNumber {
-				return nil
-			}
+		if !ok {
+			return errors.New("请选择该字典中已启用的选项")
 		}
-		return fmt.Errorf("值不在可选项中: %q", value)
 	default:
 		return fmt.Errorf("不支持的配置类型: %s", typ)
 	}
 	return nil
 }
 
-type configSelectionMatch struct {
-	exact        bool
-	legacyNumber string
-}
-
-// Older option arrays used strings or objects with numeric or boolean values.
-func matchConfigSelection(options, value string) (configSelectionMatch, error) {
-	var items []any
-	decoder := json.NewDecoder(strings.NewReader(options))
-	decoder.UseNumber()
-	if !json.Valid([]byte(options)) || decoder.Decode(&items) != nil || len(items) == 0 {
-		return configSelectionMatch{}, errors.New("select 选项必须是非空 JSON 数组")
-	}
-	seen := make(map[string]bool, len(items))
-	legacyMatches := 0
-	var legacyNumber string
-	for _, item := range items {
-		if obj, ok := item.(map[string]any); ok {
-			item = obj["value"]
-		} else if _, ok := item.(string); !ok {
-			return configSelectionMatch{}, errors.New("select 选项应为字符串或包含 value 的对象")
-		}
-		var option string
-		switch v := item.(type) {
-		case string:
-			option = v
-		case json.Number:
-			option = v.String()
-			if option != value {
-				// The old backend compared numeric options as float64 strings.
-				if n, err := v.Float64(); err == nil && strconv.FormatFloat(n, 'g', -1, 64) == value {
-					legacyMatches++
-					legacyNumber = option
-				}
-			}
-		case bool:
-			option = strconv.FormatBool(v)
-		default:
-			return configSelectionMatch{}, errors.New("select 选项缺少有效的存储值")
-		}
-		if option == "" || seen[option] {
-			return configSelectionMatch{}, errors.New("select 选项的存储值必填且不能重复")
-		}
-		seen[option] = true
-	}
-	if legacyMatches != 1 {
-		legacyNumber = ""
-	}
-	return configSelectionMatch{exact: seen[value], legacyNumber: legacyNumber}, nil
+func (s *ConfigService) Dictionaries(ctx context.Context) ([]repository.ConfigDictionary, error) {
+	return s.repo.Dictionaries(ctx)
 }
 
 func (s *ConfigService) List(ctx context.Context, group string) ([]model.SysConfig, error) {
@@ -177,7 +132,7 @@ func (s *ConfigService) BatchUpdate(ctx context.Context, items []ConfigItem) err
 			if it.Revision != nil && *it.Revision != c.Revision {
 				return repository.ErrConfigChanged
 			}
-			if err := checkConfigEdit(&c, it.Value, c.Options); err != nil {
+			if err := s.checkConfigEdit(ctx, &c, it.Value, c.DictionaryID, false); err != nil {
 				return err
 			}
 			if err := s.repo.UpdateAtRevision(ctx, &c, map[string]any{"value": it.Value}); err != nil {
@@ -192,15 +147,15 @@ func (s *ConfigService) BatchUpdate(ctx context.Context, items []ConfigItem) err
 }
 
 type CreateConfigRequest struct {
-	Group   string `json:"group"`
-	Key     string `json:"key" binding:"required"`
-	Name    string `json:"name" binding:"required"`
-	Value   string `json:"value"`
-	Type    string `json:"type"`
-	Options string `json:"options"`
-	Enabled *bool  `json:"enabled"`
-	Remark  string `json:"remark"`
-	Sort    int    `json:"sort"`
+	Group        string `json:"group"`
+	Key          string `json:"key" binding:"required"`
+	Name         string `json:"name" binding:"required"`
+	Value        string `json:"value"`
+	Type         string `json:"type"`
+	DictionaryID *uint  `json:"dictionary_id"`
+	Enabled      *bool  `json:"enabled"`
+	Remark       string `json:"remark"`
+	Sort         int    `json:"sort"`
 }
 
 func (s *ConfigService) Create(ctx context.Context, req *CreateConfigRequest) error {
@@ -214,9 +169,6 @@ func (s *ConfigService) Create(ctx context.Context, req *CreateConfigRequest) er
 	if typ == "" {
 		typ = "string"
 	}
-	if err := validateConfigValue(typ, req.Options, req.Value, ""); err != nil {
-		return err
-	}
 	exists, err := s.repo.Exists(ctx, &sharedrepo.QueryOptions{
 		Where: map[string]interface{}{"key": req.Key},
 	})
@@ -228,10 +180,15 @@ func (s *ConfigService) Create(ctx context.Context, req *CreateConfigRequest) er
 	}
 	c := &model.SysConfig{
 		Group: req.Group, Key: req.Key, Name: req.Name, Value: req.Value,
-		Type: typ, Options: req.Options, Enabled: req.Enabled == nil || *req.Enabled,
+		Type: typ, DictionaryID: req.DictionaryID, Enabled: req.Enabled == nil || *req.Enabled,
 		Remark: req.Remark, Sort: req.Sort, Editable: true, Builtin: false,
 	}
-	if err := s.repo.CreateConfig(ctx, c); err != nil {
+	if err := s.repo.Transaction(ctx, func(ctx context.Context) error {
+		if err := s.validateConfigValue(ctx, typ, req.Value, req.DictionaryID); err != nil {
+			return err
+		}
+		return s.repo.CreateConfig(ctx, c)
+	}); err != nil {
 		if errors.Is(err, gorm.ErrDuplicatedKey) {
 			return errors.New("配置键已存在")
 		}
@@ -241,16 +198,16 @@ func (s *ConfigService) Create(ctx context.Context, req *CreateConfigRequest) er
 }
 
 type UpdateConfigRequest struct {
-	Group    string  `json:"group"`
-	Name     string  `json:"name" binding:"required"`
-	Value    string  `json:"value"`
-	Type     string  `json:"type"`
-	Options  *string `json:"options"`
-	Enabled  *bool   `json:"enabled"`
-	Key      *string `json:"key"`
-	Revision *uint64 `json:"revision"`
-	Remark   string  `json:"remark"`
-	Sort     int     `json:"sort"`
+	Group        string  `json:"group"`
+	Name         string  `json:"name" binding:"required"`
+	Value        string  `json:"value"`
+	Type         string  `json:"type"`
+	DictionaryID *uint   `json:"dictionary_id"`
+	Enabled      *bool   `json:"enabled"`
+	Key          *string `json:"key"`
+	Revision     *uint64 `json:"revision"`
+	Remark       string  `json:"remark"`
+	Sort         int     `json:"sort"`
 }
 
 // Update edits a config's metadata and value (the key is immutable), then
@@ -269,40 +226,50 @@ func (s *ConfigService) Update(ctx context.Context, id uint, req *UpdateConfigRe
 	if (req.Type != "" && req.Type != c.Type) || (req.Key != nil && *req.Key != c.Key) {
 		return errors.New("配置键和值类型创建后不可修改")
 	}
-	options := c.Options
-	if req.Options != nil {
-		options = *req.Options
+	dictionaryID := c.DictionaryID
+	if req.DictionaryID != nil {
+		dictionaryID = req.DictionaryID
 	}
-	if c.Builtin && (options != c.Options || (req.Enabled != nil && !*req.Enabled)) {
-		return errors.New("内置配置不可停用或修改选项")
-	}
-	if err := checkConfigEdit(c, req.Value, options); err != nil {
-		return err
+	disabling := req.Enabled != nil && !*req.Enabled
+	if c.Builtin && ((c.Enabled && disabling) || (c.DictionaryID != nil && !sameDictionary(dictionaryID, c.DictionaryID))) {
+		return errors.New("内置配置不可停用或更换字典")
 	}
 	fields := map[string]any{"group": req.Group, "name": req.Name, "value": req.Value,
-		"options": options, "remark": req.Remark, "sort": req.Sort}
+		"dictionary_id": dictionaryID, "remark": req.Remark, "sort": req.Sort}
 	if req.Enabled != nil {
 		fields["enabled"] = *req.Enabled
 	}
-	if err := s.repo.UpdateAtRevision(ctx, c, fields); err != nil {
+	if err := s.repo.Transaction(ctx, func(ctx context.Context) error {
+		if err := s.checkConfigEdit(ctx, c, req.Value, dictionaryID, disabling); err != nil {
+			return err
+		}
+		return s.repo.UpdateAtRevision(ctx, c, fields)
+	}); err != nil {
 		return err
 	}
 	return s.refreshAfterWrite(ctx, c.Key)
 }
 
-// Metadata edits preserve historical values unless the selection options change.
-func checkConfigEdit(c *model.SysConfig, value, options string) error {
-	if value == c.Value && (c.Type != "select" || c.Options == options) {
-		return nil
-	}
-	if !c.Editable && value != c.Value {
+func sameDictionary(a, b *uint) bool {
+	return a == b || (a != nil && b != nil && *a == *b)
+}
+
+func (s *ConfigService) checkConfigEdit(ctx context.Context, c *model.SysConfig, value string, dictionaryID *uint, disabling bool) error {
+	unchanged := value == c.Value && sameDictionary(c.DictionaryID, dictionaryID)
+	initialBinding := c.Type == "select" && c.DictionaryID == nil && dictionaryID != nil && value == c.Value
+	if !c.Editable && !unchanged && !initialBinding {
 		return fmt.Errorf("配置不允许修改: %s", c.Key)
 	}
-	var previousOptions string
-	if value == c.Value {
-		previousOptions = c.Options
+	// Unresolved legacy selections stay readable and allow metadata edits.
+	// A read-only setting's first binding must contain its exact stored value.
+	if unchanged && c.Type == "select" && c.DictionaryID == nil {
+		return nil
 	}
-	if err := validateConfigValue(c.Type, options, value, previousOptions); err != nil {
+	// An obsolete selection can still be retired without choosing a new value.
+	if unchanged && (c.Type != "select" || disabling) {
+		return nil
+	}
+	if err := s.validateConfigValue(ctx, c.Type, value, dictionaryID); err != nil {
 		return fmt.Errorf("%s: %w", c.Key, err)
 	}
 	return nil

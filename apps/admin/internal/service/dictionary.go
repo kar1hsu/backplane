@@ -18,6 +18,7 @@ var (
 	ErrDictionaryInput    = errors.New("字典参数错误")
 	ErrDictionaryCodeUsed = errors.New("字典编码已存在")
 	ErrDictionaryRevision = errors.New("字典已被其他人修改，请刷新后重试")
+	ErrDictionaryInUse    = errors.New("字典仍被系统配置使用，请先更换配置绑定的字典或删除配置")
 	ErrDictionaryEnabled  = errors.New("请先停用字典再删除")
 	dictionaryCodePattern = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$`)
 )
@@ -200,6 +201,9 @@ func (s *DictionaryService) Delete(ctx context.Context, id uint, revision int64)
 	}
 	return s.repo.Transaction(ctx, func(ctx context.Context) error {
 		deleted, err := s.repo.DeleteDisabled(ctx, id, revision)
+		if errors.Is(err, gorm.ErrForeignKeyViolated) {
+			return ErrDictionaryInUse
+		}
 		if err != nil {
 			return err
 		}
