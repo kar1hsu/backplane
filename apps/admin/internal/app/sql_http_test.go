@@ -154,7 +154,7 @@ func requireEmptyAdminDatabase(t *testing.T, db *gorm.DB) {
 	t.Helper()
 	var count int
 	query := "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = CURRENT_SCHEMA()"
-	if db.Dialector.Name() == "mysql" {
+	if db.Name() == "mysql" {
 		query = "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()"
 	}
 	checkAdminSQL(t, "inspect integration database", db.Raw(query).Scan(&count))
