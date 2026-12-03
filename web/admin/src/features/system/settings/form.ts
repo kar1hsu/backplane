@@ -1,4 +1,4 @@
-import { isAxiosError } from 'axios'
+import { ApiError } from '@/utils/request'
 import type { ConfigOption, ConfigType, DictionaryItem } from './api'
 
 export function editorValue(type: ConfigType, value: string): string {
@@ -38,6 +38,5 @@ export function validateItems(items: DictionaryItem[]) {
 }
 
 export function messageOf(error: unknown) {
-  if (isAxiosError(error) && typeof error.response?.data?.message === 'string') return error.response.data.message
-  return error instanceof Error ? error.message : '请求失败，请重试'
+  return error instanceof ApiError ? error.message : '请求失败，请重试'
 }

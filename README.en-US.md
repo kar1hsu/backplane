@@ -164,7 +164,26 @@ Compose mounts the shared `app_logs` volume at `/app/logs/`. Worker and Schedule
 
 ### Local Development
 
-Local development requires Go 1.25+, MySQL 8+ or PostgreSQL 14+, and Redis 6+. Building the Admin frontend also requires Node.js 20+.
+Install Go 1.25+, Node.js 22+, and Docker Compose, then run from the repository root:
+
+```bash
+make dev
+# Also start queue consumers and scheduled jobs
+make dev DEV_ARGS='--worker --scheduler'
+```
+
+This starts isolated PostgreSQL and Redis services, applies SQL migrations, and launches API, Admin, and Vite. Change the default ports in `tmp/dev/.env`, created on the first run.
+
+| Service | Address or port |
+| --- | --- |
+| Vue development server | [http://127.0.0.1:5173](http://127.0.0.1:5173/#/login) |
+| Admin | `http://127.0.0.1:18081` |
+| API | `http://127.0.0.1:18080` |
+| PostgreSQL / Redis | `127.0.0.1:25432` / `127.0.0.1:26379` |
+
+Log in as `admin` with the initial `BACKPLANE_DEV_ADMIN_PASSWORD` from `tmp/dev/.env`. Configuration, logs, and uploaded files also live under the ignored `tmp/dev/` directory. Restarts preserve configuration and data. Vue supports hot updates; restart the command after changing Go code. Press `Ctrl-C` to stop the application processes started by this command. `make dev-down` stops the development database and Redis while preserving their volumes. The `backplane-dev` Compose project uses separate data from the deployment in `deploy`.
+
+To connect to an existing database manually, prepare MySQL 8+ or PostgreSQL 14+, and Redis 6+, then follow the individual steps:
 
 ```bash
 git clone --branch 2.0.0 https://github.com/kar1hsu/backplane.git
@@ -235,12 +254,20 @@ Recommended workflow:
 
 Legacy option conversion preserves JSON numbers at their original precision through the separately versioned `0004_config_dictionaries.go` data migration. It shares the data SQL version sequence and transaction handling. Its complete source is embedded and checksummed, so later corrections also require a new version.
 
+### Typed Requests and Task Operations
+
+The response format remains `{ code, message, data }`. [api-client.ts](web/admin/src/utils/api-client.ts) provides `ApiResponse<T>`, pagination types, and a common `ApiError` that distinguishes revision conflicts, validation, forbidden access, expired sessions, network failures, and server errors. User, role, menu, audit log, settings, and dictionary requests now have typed contracts. Pages can retain edits and show actionable errors. Run `npm test --prefix web/admin` with Node.js 22+ to check response and error handling.
+
+The “任务运维” page requires `ops:task:read` and shows configured Cron schedules and time zones, queue backlog, tasks awaiting retry, and archived failures. It only offers queries and manual refresh, without retry, delete, or pause controls or task payloads. The next scheduled time is calculated from configuration and does not indicate that a Scheduler process is running. It reads the same Redis as Worker and returns `503` if Redis is unavailable.
+
 ## Project Layout
 
 Multiple services can import the repository-level `internal/` packages. Go limits imports of each service’s own `internal/` packages to that service’s directory tree. For example, only code under `apps/api` can import a package from `apps/api/internal`. [Go module layout](https://go.dev/doc/modules/layout)
 
 ```text
 backplane/
+├── Makefile                # development start and stop commands
+├── scripts/dev             # local app processes and development dependencies
 ├── config/                 # common runtime configuration example
 ├── deploy/                 # shared Dockerfile and Docker Compose
 ├── go.mod                  # Go module for the whole repository
@@ -257,7 +284,7 @@ backplane/
 │   ├── response/           # HTTP response format
 │   ├── server/             # HTTP server and module registration
 │   ├── setting/            # runtime settings
-│   └── task/               # task client and task types
+│   └── task/               # task client, task types, and schedule definitions
 ├── web/                    # frontend projects by application
 │   └── admin/              # Vue 3 admin panel and embedded dist
 └── apps/
@@ -285,6 +312,7 @@ GitHub Actions runs CI on pushes to `2.0.0` and `master`, and on pull requests t
 npm ci --prefix web/admin
 npm run build --prefix web/admin
 go test ./web/admin
+npm test --prefix web/admin
 go test ./...
 go vet ./...
 golangci-lint run

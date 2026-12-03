@@ -5,7 +5,8 @@ import Components from 'unplugin-vue-components/vite'
 import { ElementPlusResolver } from 'unplugin-vue-components/resolvers'
 import { resolve } from 'path'
 
-const adminOrigin = 'http://127.0.0.1:8081'
+const adminOrigin = process.env.BACKPLANE_ADMIN_ORIGIN || 'http://127.0.0.1:8081'
+const apiOrigin = process.env.BACKPLANE_API_ORIGIN || 'http://127.0.0.1:8080'
 
 export default defineConfig({
   plugins: [
@@ -47,7 +48,7 @@ export default defineConfig({
   server: {
     proxy: {
       '/admin': adminOrigin,
-      '/api': 'http://127.0.0.1:8080',
+      '/api': apiOrigin,
     },
   },
   build: {

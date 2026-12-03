@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, watch } from 'vue'
-import { isAxiosError } from 'axios'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/store/user'
+import { ApiError } from '@/utils/request'
 import { batchUpdateConfigs, configTypeLabel, deleteConfig, listConfigDictionaries, listConfigs, refreshConfig, type ConfigDictionary, type ConfigRecord } from './api'
 import { editorValue, messageOf, validateValue } from './form'
 import { formatSettingJson } from './format-json'
@@ -49,7 +49,7 @@ async function load() {
     if (sequence !== listSequence) return
     rows.value = []
     canRead.value = false
-    forbidden.value = isAxiosError(cause) && cause.response?.status === 403
+    forbidden.value = cause instanceof ApiError && cause.kind === 'forbidden'
     drawer.value = false
     preview.value = undefined
     endBatch()
@@ -75,6 +75,7 @@ const batch = ref(false)
 const drafts = ref<Record<number, string>>({})
 const saving = ref(false)
 const batchError = ref('')
+const batchConflict = ref(false)
 const changes = computed(() => batch.value ? rows.value.filter(row =>
   row.editable !== false && drafts.value[row.id] !== editorValue(row.type, row.value)) : [])
 const dictionaries = ref<ConfigDictionary[]>([])
@@ -111,6 +112,7 @@ function endBatch() {
   batch.value = false
   drafts.value = {}
   batchError.value = ''
+  batchConflict.value = false
 }
 async function cancelBatch() {
   if (changes.value.length) {
@@ -121,7 +123,7 @@ async function cancelBatch() {
   await load()
 }
 async function saveBatch() {
-  if (saving.value || !canEdit.value || !changes.value.length) return
+  if (saving.value || batchConflict.value || !canEdit.value || !changes.value.length) return
   batchError.value = ''
   for (const row of changes.value) {
     const problem = validateValue(row.type, drafts.value[row.id], rowOptions(row))
@@ -134,6 +136,7 @@ async function saveBatch() {
     endBatch()
     await load()
   } catch (cause) {
+    batchConflict.value = cause instanceof ApiError && cause.kind === 'conflict'
     batchError.value = messageOf(cause)
   } finally {
     saving.value = false
@@ -187,8 +190,8 @@ onBeforeUnmount(() => { ++listSequence; ++dictionarySequence })
             <el-button v-if="canAdd" type="primary" @click="open()">新增配置</el-button>
           </template>
           <template v-else>
-            <el-button :disabled="saving" @click="cancelBatch">取消批量编辑</el-button>
-            <el-button type="primary" :disabled="!changes.length || !canEdit" :loading="saving" @click="saveBatch">保存修改（{{ changes.length }}）</el-button>
+            <el-button :disabled="saving" @click="cancelBatch">{{ batchConflict ? '放弃修改并重新加载' : '取消批量编辑' }}</el-button>
+            <el-button v-if="!batchConflict" type="primary" :disabled="!changes.length || !canEdit" :loading="saving" @click="saveBatch">保存修改（{{ changes.length }}）</el-button>
           </template>
         </div>
       </div>
@@ -207,7 +210,8 @@ onBeforeUnmount(() => { ++listSequence; ++dictionarySequence })
     <div v-if="dictionaryError" class="inline-error" role="alert">加载字典选项失败：{{ dictionaryError }}
       <el-button link type="primary" @click="loadDictionaries">重试</el-button>
     </div>
-    <el-alert v-if="batchError" :title="batchError" type="error" :closable="false" />
+    <el-alert v-if="batchError" :title="batchError" type="error" :closable="false"
+      :description="batchConflict ? '当前输入已保留，可以先复制需要保留的内容。' : undefined" />
     <el-table v-if="!error" v-loading="loading" :data="visible" row-key="id" empty-text="暂无匹配配置">
       <el-table-column label="配置名称" min-width="195">
         <template #default="{ row }"><div>{{ row.name }}</div><div class="code secondary">{{ row.key }}</div></template>
@@ -243,7 +247,7 @@ onBeforeUnmount(() => { ++listSequence; ++dictionarySequence })
   </el-card>
   <el-empty v-else description="暂无系统配置访问权限" />
   <ConfigDrawer v-if="drawer" :dictionaries="dictionaries" :record="selected" :writable="selected ? canEdit : canAdd"
-    @close="drawer = false" @saved="drawer = false; load()" />
+    @close="drawer = false" @saved="drawer = false; load()" @reload="drawer = false; refreshList()" />
   <el-dialog :model-value="!!preview" title="查看 JSON" width="min(680px, 94vw)" @close="preview = undefined">
     <div class="code secondary">{{ preview?.key }}</div>
     <pre class="json-preview">{{ jsonText }}</pre>

@@ -14,6 +14,7 @@ deploy/.env
 deploy/config.yaml
 logs
 storage
+tmp
 
 # Rebuilt inside the image; host node_modules may hold binaries for another OS
 **/node_modules

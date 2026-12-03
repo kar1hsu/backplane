@@ -137,6 +137,9 @@ func TestAdminSQLMigrationsAndHTTP(t *testing.T) {
 			checkAdminAudit(t, db, call.fixture, call.status, call.code)
 		}
 	})
+	t.Run("read-only task permissions", func(t *testing.T) {
+		checkTaskPermissions(t, db, server, ungrantedToken)
+	})
 	t.Run("protected route catalog", func(t *testing.T) {
 		checkAdminRouteCatalog(t, db, server, r.Routes(), ungrantedToken)
 	})

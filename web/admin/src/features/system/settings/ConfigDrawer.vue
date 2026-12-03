@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
 import { ElMessage, type FormInstance } from 'element-plus'
+import { ApiError } from '@/utils/request'
 import { configTypes, configTypeLabel, createConfig, type ConfigDictionary, updateConfig, type ConfigRecord, type ConfigType } from './api'
 import { editorValue, messageOf, validateValue } from './form'
 import ConfigValueInput from './ConfigValueInput.vue'
 
 const props = defineProps<{ record?: ConfigRecord; writable: boolean; dictionaries: ConfigDictionary[] }>()
-const emit = defineEmits<{ close: []; saved: [] }>()
+const emit = defineEmits<{ close: []; saved: []; reload: [] }>()
 const source = props.record
 const type = source?.type ?? 'string'
 const form = reactive({
@@ -21,6 +22,7 @@ const pendingBinding = source?.type === 'select' && source.dictionary_id === nul
 const formRef = ref<FormInstance>()
 const saving = ref(false)
 const error = ref('')
+const versionConflict = ref(false)
 const rules = {
   key: source ? [] : [{ required: true, max: 128, pattern: /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/, message: '请输入最长 128 位的小写标识，支持数字、下划线与点分段', trigger: 'blur' }],
   name: [{ required: true, whitespace: true, message: '请输入配置名称', trigger: 'blur' }],
@@ -32,7 +34,7 @@ function changeType(next: ConfigType) {
   error.value = ''
 }
 async function save() {
-  if (!props.writable || saving.value || !(await formRef.value?.validate().catch(() => false))) return
+  if (!props.writable || saving.value || versionConflict.value || !(await formRef.value?.validate().catch(() => false))) return
   error.value = ''
   const unchanged = source && form.dictionary_id === source.dictionary_id && form.value === editorValue(source.type, source.value)
   if (!(unchanged && pendingBinding) && (!unchanged || (form.type === 'select' && form.enabled))) {
@@ -52,6 +54,7 @@ async function save() {
     ElMessage.success('配置已保存')
     emit('saved')
   } catch (cause) {
+    versionConflict.value = !!source && cause instanceof ApiError && cause.kind === 'conflict'
     error.value = messageOf(cause)
   } finally {
     saving.value = false
@@ -96,10 +99,12 @@ async function save() {
         </el-form-item>
       </div>
     </el-form>
-    <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
+    <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon
+      :description="versionConflict ? '当前输入已保留，可以先复制需要保留的内容。' : undefined" />
     <template #footer>
       <el-button :disabled="saving" @click="emit('close')">{{ writable ? '取消' : '关闭' }}</el-button>
-      <el-button v-if="writable" type="primary" :loading="saving" @click="save">保存</el-button>
+      <el-button v-if="versionConflict" type="primary" @click="emit('reload')">放弃修改并重新加载</el-button>
+      <el-button v-else-if="writable" type="primary" :loading="saving" @click="save">保存</el-button>
     </template>
   </el-drawer>
 </template>

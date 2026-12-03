@@ -9,13 +9,14 @@ import (
 	"time"
 
 	"github.com/hibiken/asynq"
+	"github.com/kar1hsu/backplane/internal/task"
 	"github.com/robfig/cron/v3"
 	"go.uber.org/zap"
 )
 
 const (
-	retryWindow    = 5 * time.Minute
-	retention      = 24 * time.Hour
+	retryWindow    = task.ScheduleRetryWindow
+	retention      = task.ScheduleRetention
 	pollInterval   = time.Second
 	enqueueTimeout = 2 * time.Second
 )

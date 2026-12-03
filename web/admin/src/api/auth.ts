@@ -1,21 +1,35 @@
 import request from '@/utils/request'
+import type { MenuNode } from './menu'
+import type { UserRecord } from './user'
 
-export function login(data: { username: string; password: string }) {
-  return request.post('/admin/login', data)
+export interface LoginBody {
+  username: string
+  password: string
+}
+
+export interface LoginResult {
+  token: string
+  user_id: number
+  username: string
+  nickname: string
+}
+
+export function login(data: LoginBody) {
+  return request.post<LoginResult>('/admin/login', data)
 }
 
 export function logout() {
-  return request.post('/admin/logout')
+  return request.post<null>('/admin/logout')
 }
 
 export function getProfile() {
-  return request.get('/admin/profile')
+  return request.get<UserRecord>('/admin/profile')
 }
 
 export function getUserMenuTree() {
-  return request.get('/admin/menus/user')
+  return request.get<MenuNode[]>('/admin/menus/user')
 }
 
 export function getUserPermissions() {
-  return request.get('/admin/permissions')
+  return request.get<string[]>('/admin/permissions')
 }

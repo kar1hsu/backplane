@@ -1,0 +1,236 @@
+#!/usr/bin/env bash
+set -eo pipefail
+
+usage() {
+    printf '%s\n' 'Usage: bash scripts/dev [--worker] [--scheduler]' \
+        '       bash scripts/dev --down'
+}
+
+fail() {
+    printf 'dev: %s\n' "$*" >&2
+    exit 1
+}
+
+down=false
+services=(api admin)
+if [[ $# == 1 && $1 == --down ]]; then
+    down=true
+    shift
+fi
+worker=false
+scheduler=false
+for option in "$@"; do
+    case "$option" in
+        --worker) worker=true ;;
+        --scheduler) scheduler=true ;;
+        -h|--help) usage; exit 0 ;;
+        *) usage >&2; fail "unknown option: $option" ;;
+    esac
+done
+if $worker; then services+=(worker); fi
+if $scheduler; then services+=(scheduler); fi
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+cd "$root"
+dev_dir="$root/tmp/dev"
+config_file="$dev_dir/config.yaml"
+env_file="$dev_dir/.env"
+web_dir="$root/web/admin"
+compose=(docker compose --project-name backplane-dev
+    --file "$root/deploy/docker-compose.dev.yaml" --env-file "$env_file")
+
+if $down && [[ ! -f "$env_file" ]]; then
+    printf '%s\n' 'Backplane development infrastructure has not been initialized.'
+    exit 0
+fi
+
+command -v docker >/dev/null || fail 'Docker is required.'
+docker compose version >/dev/null || fail 'The Docker Compose plugin is required.'
+if $down; then
+    "${compose[@]}" stop pgsql redis
+    exit
+fi
+
+for command in go node npm; do
+    command -v "$command" >/dev/null || fail "$command is required."
+done
+go_version=$(go env GOVERSION)
+if [[ ! $go_version =~ ^go([0-9]+)\.([0-9]+) ]] ||
+    (( BASH_REMATCH[1] == 1 && BASH_REMATCH[2] < 25 )); then
+    fail 'Go 1.25 or later is required.'
+fi
+node -e 'process.exit(parseInt(process.versions.node, 10) < 20 ? 1 : 0)' ||
+    fail 'Node.js 20 or later is required.'
+docker info --format '{{.ServerVersion}}' >/dev/null || fail 'Docker is not running.'
+
+umask 077
+mkdir -p "$dev_dir/bin"
+lock_dir="$dev_dir/run.lock"
+mkdir "$lock_dir" 2>/dev/null ||
+    fail "a development session already holds $lock_dir; if it was forcibly killed, check its processes before removing the empty lock directory."
+
+# Bash job control gives each command a process group, including any child
+# processes created by npm, Vite, Go, or Docker Compose.
+set -m
+pids=()
+names=()
+
+cleanup() {
+    local pid deadline groups
+    trap '' INT TERM HUP
+    for pid in "${pids[@]}"; do
+        kill -TERM -- "-$pid" 2>/dev/null || true
+    done
+    deadline=$((SECONDS + 15))
+    while (( SECONDS < deadline )); do
+        groups=0
+        for pid in "${pids[@]}"; do
+            if kill -0 -- "-$pid" 2>/dev/null; then groups=1; fi
+        done
+        if (( groups == 0 )); then break; fi
+        sleep 0.2
+    done
+    for pid in "${pids[@]}"; do
+        kill -KILL -- "-$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+    done
+    rmdir "$lock_dir"
+}
+
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+
+random_secret() {
+    od -An -N32 -tx1 -v /dev/urandom | tr -d ' \n'
+}
+
+if [[ ! -f "$env_file" ]]; then
+    postgres_password=$(random_secret)
+    redis_password=$(random_secret)
+    jwt_secret=$(random_secret)
+    admin_password=$(random_secret)
+    cat >"$env_file" <<EOF
+# Use plain KEY=value lines. On an initialized database the admin password is the initial value.
+BACKPLANE_DEV_POSTGRES_PORT=25432
+BACKPLANE_DEV_REDIS_PORT=26379
+BACKPLANE_DEV_API_PORT=18080
+BACKPLANE_DEV_ADMIN_PORT=18081
+BACKPLANE_DEV_VITE_PORT=5173
+BACKPLANE_DEV_POSTGRES_PASSWORD=$postgres_password
+BACKPLANE_DEV_REDIS_PASSWORD=$redis_password
+BACKPLANE_DEV_JWT_SECRET=$jwt_secret
+BACKPLANE_DEV_ADMIN_PASSWORD=$admin_password
+EOF
+fi
+if [[ ! -f "$config_file" ]]; then
+    cat >"$config_file" <<'EOF'
+# Connection parameters, HTTP ports and seed credentials come from tmp/dev/.env.
+database:
+  log_level: warn
+jwt:
+  issuer: backplane-dev
+log:
+  directory: tmp/dev/logs
+storage:
+  directory: tmp/dev/uploads
+EOF
+fi
+
+port_names=(BACKPLANE_DEV_POSTGRES_PORT BACKPLANE_DEV_REDIS_PORT
+    BACKPLANE_DEV_API_PORT BACKPLANE_DEV_ADMIN_PORT BACKPLANE_DEV_VITE_PORT)
+secret_names=(BACKPLANE_DEV_POSTGRES_PASSWORD BACKPLANE_DEV_REDIS_PASSWORD
+    BACKPLANE_DEV_JWT_SECRET BACKPLANE_DEV_ADMIN_PASSWORD)
+unset "${port_names[@]}" "${secret_names[@]}"
+while IFS='=' read -r key value || [[ -n $key ]]; do
+    case "$key" in
+        ''|\#*) ;;
+        BACKPLANE_DEV_POSTGRES_PORT|BACKPLANE_DEV_REDIS_PORT|BACKPLANE_DEV_API_PORT|BACKPLANE_DEV_ADMIN_PORT|BACKPLANE_DEV_VITE_PORT|\
+        BACKPLANE_DEV_POSTGRES_PASSWORD|BACKPLANE_DEV_REDIS_PASSWORD|BACKPLANE_DEV_JWT_SECRET|BACKPLANE_DEV_ADMIN_PASSWORD)
+            printf -v "$key" '%s' "$value" ;;
+        *) fail 'invalid entry in tmp/dev/.env; use plain KEY=value lines.' ;;
+    esac
+done <"$env_file"
+for key in "${port_names[@]}"; do
+    value=${!key}
+    [[ $value =~ ^[1-9][0-9]{0,4}$ ]] && (( value <= 65535 )) ||
+        fail "$key must be a port between 1 and 65535 in tmp/dev/.env."
+done
+for key in "${secret_names[@]}"; do
+    [[ ${!key} =~ ^[0-9A-Za-z_-]+$ ]] ||
+        fail "$key requires a value containing only letters, digits, underscores or hyphens in tmp/dev/.env."
+done
+(( ${#BACKPLANE_DEV_JWT_SECRET} >= 32 )) || fail 'BACKPLANE_DEV_JWT_SECRET must be at least 32 bytes.'
+(( ${#BACKPLANE_DEV_ADMIN_PASSWORD} >= 8 && ${#BACKPLANE_DEV_ADMIN_PASSWORD} <= 72 )) ||
+    fail 'BACKPLANE_DEV_ADMIN_PASSWORD must be between 8 and 72 bytes.'
+
+start_process() {
+    local name=$1 directory=$2
+    shift 2
+    (cd "$directory" && exec "$@") &
+    pids+=("$!")
+    names+=("$name")
+}
+
+run_startup() {
+    start_process "$1" "$root" "${@:2}"
+    local status=0
+    wait "${pids[0]}" || status=$?
+    if (( status != 0 )); then
+        printf 'dev: %s failed (exit %d).\n' "$1" "$status" >&2
+        exit "$status"
+    fi
+    pids=()
+    names=()
+}
+
+dependency_lock="$web_dir/node_modules/.package-lock.json"
+if [[ ! -x "$web_dir/node_modules/.bin/vite" || ! -f "$dependency_lock" ||
+      "$web_dir/package.json" -nt "$dependency_lock" || "$web_dir/package-lock.json" -nt "$dependency_lock" ]]; then
+    run_startup 'npm ci' npm --prefix "$web_dir" ci --include=dev
+fi
+run_startup 'Admin frontend build' npm --prefix "$web_dir" run build
+
+packages=(./apps/migrate)
+for service in "${services[@]}"; do
+    packages+=("./apps/$service")
+done
+run_startup 'Go build' go build -o "$dev_dir/bin/" "${packages[@]}"
+run_startup 'PostgreSQL and Redis startup' "${compose[@]}" up --wait --wait-timeout 90 pgsql redis
+
+export DATABASE_DRIVER=postgres DATABASE_HOST=127.0.0.1 DATABASE_USERNAME=backplane DATABASE_DBNAME=backplane
+export DATABASE_PORT="$BACKPLANE_DEV_POSTGRES_PORT" DATABASE_PASSWORD="$BACKPLANE_DEV_POSTGRES_PASSWORD"
+export REDIS_HOST=127.0.0.1 REDIS_PORT="$BACKPLANE_DEV_REDIS_PORT" REDIS_PASSWORD="$BACKPLANE_DEV_REDIS_PASSWORD"
+export JWT_SECRET="$BACKPLANE_DEV_JWT_SECRET" SEED_ADMIN_PASSWORD="$BACKPLANE_DEV_ADMIN_PASSWORD"
+export SERVER_PORT="$BACKPLANE_DEV_API_PORT" SERVER_ADMIN_PORT="$BACKPLANE_DEV_ADMIN_PORT"
+
+run_startup 'SQL migration' "$dev_dir/bin/migrate" -config "$config_file"
+for service in "${services[@]}"; do
+    start_process "$service" "$root" "$dev_dir/bin/$service" -config "$config_file"
+done
+export BACKPLANE_API_ORIGIN="http://127.0.0.1:$BACKPLANE_DEV_API_PORT"
+export BACKPLANE_ADMIN_ORIGIN="http://127.0.0.1:$BACKPLANE_DEV_ADMIN_PORT"
+unset DATABASE_PASSWORD REDIS_PASSWORD JWT_SECRET SEED_ADMIN_PASSWORD
+start_process Vite "$web_dir" node ./node_modules/vite/bin/vite.js \
+    --host 127.0.0.1 --port "$BACKPLANE_DEV_VITE_PORT" --strictPort
+
+printf '\nAPI    %s/api/health\nAdmin  %s/#/login\nVite   http://127.0.0.1:%s/#/login\n' \
+    "$BACKPLANE_API_ORIGIN" "$BACKPLANE_ADMIN_ORIGIN" "$BACKPLANE_DEV_VITE_PORT"
+printf '%s\n' 'Initial admin password: BACKPLANE_DEV_ADMIN_PASSWORD in tmp/dev/.env.' \
+    'Press Ctrl-C to stop the local processes. Use make dev-down to stop PostgreSQL and Redis.' ''
+
+# Bash 3.2 has no wait -n. Poll child PIDs, then collect the first exit status.
+while true; do
+    for index in "${!pids[@]}"; do
+        pid=${pids[$index]}
+        if ! kill -0 "$pid" 2>/dev/null; then
+            status=0
+            wait "$pid" || status=$?
+            printf 'dev: %s exited (status %d).\n' "${names[$index]}" "$status" >&2
+            if (( status == 0 )); then status=1; fi
+            exit "$status"
+        fi
+    done
+    sleep 0.2
+done

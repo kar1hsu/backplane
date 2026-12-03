@@ -57,6 +57,20 @@ jobs:
               ([.api, .admin, .migrate] | all((.scale // .deploy.replicas // 1) == 1)) and
               (.scheduler.command[2] | contains("/scheduler/") and contains("{HOSTNAME}") and endswith("exec ./scheduler"))'
 
+      - name: Validate development entry and isolated dependencies
+        env:
+          BACKPLANE_DEV_POSTGRES_PASSWORD: ci-postgres
+          BACKPLANE_DEV_REDIS_PASSWORD: ci-redis
+        run: |
+          bash -n scripts/dev
+          make -n dev DEV_ARGS='--worker --scheduler'
+          make -n dev-down
+          docker compose --env-file /dev/null -f deploy/docker-compose.dev.yaml config --format json |
+            jq -e '.name == "backplane-dev" and (.services | keys == ["pgsql", "redis"]) and
+              ([.services[].ports[]] | all(.host_ip == "127.0.0.1")) and
+              (.services.pgsql.ports[0].published == "25432") and
+              (.services.redis.ports[0].published == "26379")'
+
       - name: Check bundled database dependencies and connection settings
         # Both database variants inherit the HTTP probes from the base file.
         env:
@@ -133,6 +147,8 @@ jobs:
           "${compose[@]}" up -d --wait mysql pgsql redis
           BACKPLANE_SCHEDULER_TEST_REDIS_ADDR=127.0.0.1:16379 BACKPLANE_SCHEDULER_TEST_REDIS_PASSWORD="$REDIS_PASSWORD" \
             go test ./apps/scheduler/internal/schedule -run '^TestSchedulerWithRealRedis$' -count=1 -v
+          BACKPLANE_TASK_TEST_REDIS_ADDR=127.0.0.1:16379 BACKPLANE_TASK_TEST_REDIS_PASSWORD="$REDIS_PASSWORD" \
+            go test ./apps/admin/internal/service -run '^TestTaskMonitorWithRealRedis$' -count=1 -v
           cp config/config.yaml.example "$RUNNER_TEMP/migration.yaml"
           for pass in 1 2; do
             DATABASE_DRIVER=mysql DATABASE_PORT=13306 DATABASE_USERNAME=root DATABASE_PASSWORD="$MYSQL_ROOT_PASSWORD" \
@@ -224,6 +240,9 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Test request contracts
+        run: npm test
 
       - name: Build
         run: npm run build

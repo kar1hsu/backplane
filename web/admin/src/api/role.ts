@@ -1,37 +1,61 @@
-import request from '@/utils/request'
+import request, { type PageQuery, type PageResult } from '@/utils/request'
+import type { MenuNode } from './menu'
 
-export function getRoleList(params: { page: number; page_size: number }) {
-  return request.get('/admin/roles', { params })
+interface RoleFields {
+  name: string
+  code: string
+  sort: number
+  status: number
+  remark: string
+}
+
+export interface RoleRecord extends RoleFields {
+  id: number
+  menus?: MenuNode[]
+  created_at: string
+  updated_at: string
+}
+
+export type CreateRoleBody = Pick<RoleFields, 'name' | 'code'> & Partial<Omit<RoleFields, 'name' | 'code'>>
+export type UpdateRoleBody = Partial<Omit<RoleFields, 'code'>>
+
+export interface RoleAPIItem {
+  path: string
+  method: string
+}
+
+export function getRoleList(params: PageQuery) {
+  return request.get<PageResult<RoleRecord>>('/admin/roles', { params })
 }
 
 export function getAllRoles() {
-  return request.get('/admin/roles/all')
+  return request.get<RoleRecord[]>('/admin/roles/all')
 }
 
 export function getRoleById(id: number) {
-  return request.get(`/admin/roles/${id}`)
+  return request.get<RoleRecord>(`/admin/roles/${id}`)
 }
 
-export function createRole(data: any) {
-  return request.post('/admin/roles', data)
+export function createRole(data: CreateRoleBody) {
+  return request.post<null>('/admin/roles', data)
 }
 
-export function updateRole(id: number, data: any) {
-  return request.put(`/admin/roles/${id}`, data)
+export function updateRole(id: number, data: UpdateRoleBody) {
+  return request.put<null>(`/admin/roles/${id}`, data)
 }
 
 export function deleteRole(id: number) {
-  return request.delete(`/admin/roles/${id}`)
+  return request.delete<null>(`/admin/roles/${id}`)
 }
 
 export function setRoleMenus(id: number, menuIds: number[]) {
-  return request.put(`/admin/roles/${id}/menus`, { menu_ids: menuIds })
+  return request.put<null>(`/admin/roles/${id}/menus`, { menu_ids: menuIds })
 }
 
-export function setRoleAPIs(id: number, apis: { path: string; method: string }[]) {
-  return request.put(`/admin/roles/${id}/apis`, { apis })
+export function setRoleAPIs(id: number, apis: RoleAPIItem[]) {
+  return request.put<null>(`/admin/roles/${id}/apis`, { apis })
 }
 
 export function getRoleAPIs(id: number) {
-  return request.get(`/admin/roles/${id}/apis`)
+  return request.get<RoleAPIItem[]>(`/admin/roles/${id}/apis`)
 }

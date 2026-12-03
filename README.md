@@ -164,7 +164,26 @@ Compose 将共享的 `app_logs` 卷挂载到 `/app/logs/`。Worker 和 Scheduler
 
 ### 本地开发
 
-需要 Go 1.25+、MySQL 8+ 或 PostgreSQL 14+，以及 Redis 6+。构建 Admin 的前端另需 Node.js 20+。
+安装 Go 1.25+、Node.js 22+ 和 Docker Compose 后，在仓库根目录执行：
+
+```bash
+make dev
+# 同时启动队列消费和定时调度
+make dev DEV_ARGS='--worker --scheduler'
+```
+
+该入口准备独立的 PostgreSQL 和 Redis，执行 SQL 迁移，再启动 API、Admin 和 Vite。默认端口如下，可在首次运行生成的 `tmp/dev/.env` 中修改。
+
+| 服务 | 地址或端口 |
+| --- | --- |
+| Vue 开发入口 | [http://127.0.0.1:5173](http://127.0.0.1:5173/#/login) |
+| Admin | `http://127.0.0.1:18081` |
+| API | `http://127.0.0.1:18080` |
+| PostgreSQL / Redis | `127.0.0.1:25432` / `127.0.0.1:26379` |
+
+首次登录使用 `admin`，初始密码是 `tmp/dev/.env` 中的 `BACKPLANE_DEV_ADMIN_PASSWORD`。配置、日志和上传文件也放在忽略提交的 `tmp/dev/` 下；再次启动保留原配置和数据。Vue 支持热更新，Go 代码修改后需重新运行命令。按 `Ctrl-C` 停止本次启动的应用进程；`make dev-down` 停止开发数据库与 Redis，保留数据卷。开发环境使用 `backplane-dev` Compose 项目，与 `deploy` 的部署数据隔离。
+
+如需手动连接已有数据库，准备 MySQL 8+ 或 PostgreSQL 14+、Redis 6+，然后使用原来的分步流程：
 
 ```bash
 git clone --branch 2.0.0 https://github.com/kar1hsu/backplane.git
@@ -235,12 +254,20 @@ if err := app.Run(ctx, *cfgFile, yourmodule.New()); err != nil {
 
 旧选项转换需要保留 JSON 数字的原始精度，使用独立的 `0004_config_dictionaries.go` 数据迁移，与数据 SQL 共用版本序列和事务。其完整源码嵌入迁移程序并记录校验和，发布后同样通过新增版本修正。
 
+### 请求类型与任务运维
+
+前端继续使用 `{ code, message, data }` 响应格式。[api-client.ts](web/admin/src/utils/api-client.ts) 提供 `ApiResponse<T>`、分页类型和统一的 `ApiError`，区分版本冲突、字段校验、无权限、登录过期、网络和服务错误。现有用户、角色、菜单、操作日志、配置和字典请求已补齐类型，页面可在保留输入的同时显示可操作的错误。运行 `npm test --prefix web/admin` 验证响应及错误分类，需要 Node.js 22+。
+
+「任务运维」展示配置中的 Cron 计划和时区、队列积压、等待重试及已归档的失败任务，需要 `ops:task:read` 权限。页面仅提供查询和手动刷新，不提供重试、删除或暂停操作，也不返回任务载荷。下一计划时间按配置计算，不表示 Scheduler 进程正在运行。失败任务查询读取与 Worker 相同的 Redis；Redis 不可用时接口返回 `503`。
+
 ## 项目结构
 
 仓库级 `internal/` 供多个服务共用。服务自己的 `internal/` 由 Go 限制导入范围，例如只有 `apps/api` 目录及其子目录里的代码能导入 `apps/api/internal` 下的包。[Go 模块目录布局](https://go.dev/doc/modules/layout)
 
 ```text
 backplane/
+├── Makefile                # 开发环境启动和停止入口
+├── scripts/dev             # 本地应用进程和开发依赖管理
 ├── config/                 # 通用运行配置示例
 ├── deploy/                 # 共用的 Dockerfile 与 Docker Compose
 ├── go.mod                  # 全仓共用的 Go 模块
@@ -257,7 +284,7 @@ backplane/
 │   ├── response/           # HTTP 响应格式
 │   ├── server/             # HTTP 服务和模块注册
 │   ├── setting/            # 运行时配置
-│   └── task/               # 任务客户端和任务类型
+│   └── task/               # 任务客户端、任务类型和计划定义
 ├── web/                    # 按应用组织的前端项目
 │   └── admin/              # Vue 3 管理端与 dist 嵌入代码
 └── apps/
@@ -285,6 +312,7 @@ backplane/
 npm ci --prefix web/admin
 npm run build --prefix web/admin
 go test ./web/admin
+npm test --prefix web/admin
 go test ./...
 go vet ./...
 golangci-lint run

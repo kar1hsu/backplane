@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
 import { ElMessage, type FormInstance } from 'element-plus'
+import { ApiError } from '@/utils/request'
 import { createDictionary, updateDictionary, type DictionaryDetail, type DictionaryItem } from './api'
 import { messageOf, validateItems } from './form'
 
 const props = defineProps<{ detail?: DictionaryDetail; writable: boolean }>()
-const emit = defineEmits<{ close: []; saved: [recordId: number] }>()
+const emit = defineEmits<{ close: []; saved: [recordId: number]; reload: [] }>()
 const record = props.detail?.record
 let nextKey = 0
 const form = reactive({
@@ -16,6 +17,7 @@ const form = reactive({
 const formRef = ref<FormInstance>()
 const error = ref('')
 const saving = ref(false)
+const versionConflict = ref(false)
 const rules = {
   code: [{ required: true, max: 64, pattern: /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/, message: '请输入最长 64 位的小写标识，可包含数字、下划线与点分段', trigger: 'blur' }],
   name: [{ required: true, whitespace: true, max: 64, message: '请输入 1–64 字的分类名称', trigger: 'blur' }],
@@ -26,7 +28,7 @@ function addItem() {
   form.items.push({ value: '', label: '', sort: Math.min(lastSort + 10, 9999), enabled: true, rowKey: ++nextKey })
 }
 async function save() {
-  if (!props.writable || saving.value || !(await formRef.value?.validate().catch(() => false))) return
+  if (!props.writable || saving.value || versionConflict.value || !(await formRef.value?.validate().catch(() => false))) return
   error.value = validateItems(form.items)
   if (error.value) return
   const body = {
@@ -41,6 +43,7 @@ async function save() {
     ElMessage.success('字典已保存')
     emit('saved', data.record.id)
   } catch (cause) {
+    versionConflict.value = !!record && cause instanceof ApiError && cause.kind === 'conflict'
     error.value = messageOf(cause)
   } finally {
     saving.value = false
@@ -80,10 +83,12 @@ async function save() {
         </el-table-column>
       </el-table>
     </el-form>
-    <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
+    <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon
+      :description="versionConflict ? '当前输入已保留，可以先复制需要保留的内容。' : undefined" />
     <template #footer>
       <el-button :disabled="saving" @click="emit('close')">取消</el-button>
-      <el-button type="primary" :loading="saving" :disabled="!writable" @click="save">保存</el-button>
+      <el-button v-if="versionConflict" type="primary" @click="emit('reload')">放弃修改并重新加载</el-button>
+      <el-button v-else type="primary" :loading="saving" :disabled="!writable" @click="save">保存</el-button>
     </template>
   </el-drawer>
 </template>

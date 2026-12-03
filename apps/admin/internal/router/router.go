@@ -20,6 +20,7 @@ type Routes struct {
 	OperationLogs *handler.OperationLogHandler
 	Configs       *handler.ConfigHandler
 	Dictionaries  *handler.DictionaryHandler
+	Tasks         *handler.TaskHandler
 	Authenticate  gin.HandlerFunc
 	Audit         gin.HandlerFunc
 	Authorize     gin.HandlerFunc
@@ -105,5 +106,9 @@ func (routes Routes) RegisterRoutes(rg *gin.RouterGroup) {
 		auth.POST("/dictionaries", routes.Dictionaries.Create)
 		auth.PUT("/dictionaries/:id", routes.Dictionaries.Update)
 		auth.DELETE("/dictionaries/:id", routes.Dictionaries.Delete)
+
+		// Read-only operations. Queue mutations are deliberately not registered.
+		auth.GET("/tasks", routes.Tasks.Overview)
+		auth.GET("/tasks/failures", routes.Tasks.Failures)
 	}
 }

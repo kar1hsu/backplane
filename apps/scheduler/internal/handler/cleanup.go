@@ -7,11 +7,12 @@ import (
 )
 
 func OperationLogCleanup() schedule.Job {
+	plan := task.OperationLogCleanupSchedule()
 	return schedule.Job{
-		Name:  "operation-log-cleanup",
-		Spec:  "0 2 * * *",
-		Queue: "low",
+		Name:  plan.Name,
+		Spec:  plan.Cron,
+		Queue: plan.Queue,
 		// Keep the JSON null payload used for existing cleanup tasks.
-		Task: asynq.NewTask(task.TypeCleanup, []byte("null")),
+		Task: asynq.NewTask(plan.Type, []byte("null")),
 	}
 }

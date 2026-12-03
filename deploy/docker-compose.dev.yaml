@@ -1,0 +1,37 @@
+name: backplane-dev
+
+services:
+  pgsql:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: backplane
+      POSTGRES_DB: backplane
+      POSTGRES_PASSWORD: ${BACKPLANE_DEV_POSTGRES_PASSWORD:?set in tmp/dev/.env}
+    ports:
+      - "127.0.0.1:${BACKPLANE_DEV_POSTGRES_PORT:-25432}:5432"
+    volumes:
+      - pgsql_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -h 127.0.0.1 -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${BACKPLANE_DEV_REDIS_PASSWORD:?set in tmp/dev/.env}"]
+    environment:
+      REDISCLI_AUTH: ${BACKPLANE_DEV_REDIS_PASSWORD:?set in tmp/dev/.env}
+    ports:
+      - "127.0.0.1:${BACKPLANE_DEV_REDIS_PORT:-26379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  pgsql_data:
+  redis_data:

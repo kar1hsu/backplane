@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/store/user'
+import { ApiError } from '@/utils/request'
 import { deleteDictionary, getDictionary, listDictionaries, type DictionaryDetail, type DictionaryQuery, type DictionaryRecord } from './api'
 import { messageOf } from './form'
 import DictionaryDrawer from './DictionaryDrawer.vue'
@@ -23,6 +24,7 @@ const loading = ref(false)
 const detailLoading = ref(false)
 const listError = ref('')
 const detailError = ref('')
+const forbidden = ref(false)
 let listSequence = 0
 let detailSequence = 0
 
@@ -60,6 +62,7 @@ async function load(preferredId = activeId.value) {
     }
     rows.value = data.list ?? []
     total.value = data.total
+    forbidden.value = false
     activeId.value = rows.value.find(row => row.id === preferredId)?.id ?? rows.value[0]?.id
     if (activeId.value !== undefined) void select(activeId.value)
   } catch (cause) {
@@ -67,7 +70,8 @@ async function load(preferredId = activeId.value) {
     rows.value = []
     total.value = 0
     activeId.value = undefined
-    listError.value = messageOf(cause)
+    forbidden.value = cause instanceof ApiError && cause.kind === 'forbidden'
+    if (!forbidden.value) listError.value = messageOf(cause)
   } finally {
     if (sequence === listSequence) loading.value = false
   }
@@ -128,7 +132,7 @@ onBeforeUnmount(() => { ++listSequence; ++detailSequence })
 </script>
 
 <template>
-  <el-card v-if="canRead">
+  <el-card v-if="canRead && !forbidden">
     <template #header>
       <div class="heading">
         <h2>数据字典</h2>
@@ -196,7 +200,8 @@ onBeforeUnmount(() => { ++listSequence; ++detailSequence })
     </div>
   </el-card>
   <el-empty v-else description="暂无数据字典访问权限" />
-  <DictionaryDrawer v-if="drawer" :detail="editing" :writable="editing ? canEdit : canAdd" @close="drawer = false" @saved="saved" />
+  <DictionaryDrawer v-if="drawer" :detail="editing" :writable="editing ? canEdit : canAdd"
+    @close="drawer = false" @saved="saved" @reload="drawer = false; load()" />
 </template>
 
 <style scoped src="./settings.css"></style>

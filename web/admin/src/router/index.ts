@@ -57,6 +57,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '操作日志' },
       },
       {
+        path: 'ops/tasks',
+        name: 'TaskMonitor',
+        component: () => import('@/features/ops/tasks/TasksPage.vue'),
+        meta: { title: '任务运维' },
+      },
+      {
         // Unknown paths (e.g. a menu whose path has no page) show a 404
         // instead of an empty screen.
         path: ':pathMatch(.*)*',

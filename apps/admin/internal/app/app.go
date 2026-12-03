@@ -3,8 +3,10 @@ package app
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/hibiken/asynq"
 	admincache "github.com/kar1hsu/backplane/apps/admin/internal/cache"
 	"github.com/kar1hsu/backplane/apps/admin/internal/handler"
 	"github.com/kar1hsu/backplane/apps/admin/internal/jwt"
@@ -59,6 +61,10 @@ func Run(ctx context.Context, configFile string) error {
 }
 
 func newRouter(ctx context.Context, cfg Config, db *gorm.DB, redisClient *redis.Client, log *zap.SugaredLogger) (*gin.Engine, error) {
+	location, err := time.LoadLocation(cfg.Timezone)
+	if err != nil {
+		return nil, fmt.Errorf("load task monitor timezone: %w", err)
+	}
 	readiness, err := server.NewReadiness(db, redisClient)
 	if err != nil {
 		return nil, fmt.Errorf("init readiness checks: %w", err)
@@ -105,6 +111,7 @@ func newRouter(ctx context.Context, cfg Config, db *gorm.DB, redisClient *redis.
 		OperationLogs: handler.NewOperationLogHandler(service.NewOperationLogService(operationLogs), log),
 		Configs:       handler.NewConfigHandler(configs),
 		Dictionaries:  handler.NewDictionaryHandler(service.NewDictionaryService(repository.NewDictionaryRepo(db))),
+		Tasks:         handler.NewTaskHandler(service.NewTaskService(asynq.NewInspectorFromRedisClient(redisClient), location), log),
 		Authenticate:  middleware.AdminAuth(users, tokens, sessions),
 		Audit:         audit.OperationLog(apis),
 		Authorize:     middleware.CasbinRBAC(enforcer, log),
