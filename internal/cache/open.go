@@ -11,9 +11,10 @@ import (
 // Open returns a connected client owned by the calling service.
 func Open(ctx context.Context, cfg config.RedisConfig) (*redis.Client, error) {
 	client := redis.NewClient(&redis.Options{
-		Addr:     cfg.Addr(),
-		Password: cfg.Password,
-		DB:       cfg.DB,
+		Addr:                  cfg.Addr(),
+		Password:              cfg.Password,
+		DB:                    cfg.DB,
+		ContextTimeoutEnabled: true,
 	})
 
 	if err := client.Ping(ctx).Err(); err != nil {

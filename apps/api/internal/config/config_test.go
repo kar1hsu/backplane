@@ -80,6 +80,48 @@ admin:
 	}
 }
 
+func TestLoadUploadEnabled(t *testing.T) {
+	tests := []struct {
+		name    string
+		yaml    string
+		env     string
+		enabled bool
+		invalid bool
+	}{
+		{name: "disabled by default"},
+		{name: "enabled by YAML", yaml: "true", enabled: true},
+		{name: "enabled by environment", env: "true", enabled: true},
+		{name: "disabled by environment override", yaml: "true", env: "false"},
+		{name: "invalid environment value", env: "enabled", invalid: true},
+		{name: "numeric YAML value", yaml: "1", invalid: true},
+		{name: "numeric environment value", env: "1", invalid: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("API_UPLOAD_ENABLED", tt.env)
+			file := filepath.Join(t.TempDir(), "config.yaml")
+			contents := "{}\n"
+			if tt.yaml != "" {
+				contents = "api:\n  upload:\n    enabled: " + tt.yaml + "\n"
+			}
+			if err := os.WriteFile(file, []byte(contents), 0600); err != nil {
+				t.Fatal(err)
+			}
+
+			cfg, err := Load(file)
+			if tt.invalid {
+				if err == nil || !strings.Contains(err.Error(), "api.upload.enabled") {
+					t.Fatalf("Load() error = %v, want api.upload.enabled validation error", err)
+				}
+				return
+			}
+			if err != nil || cfg.UploadEnabled != tt.enabled {
+				t.Fatalf("Load() enabled = %t, error = %v, want enabled = %t", cfg.UploadEnabled, err, tt.enabled)
+			}
+		})
+	}
+}
+
 func TestStorageMaxSizeDefaultAndExplicitNonpositive(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "config.yaml")

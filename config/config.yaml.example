@@ -14,9 +14,11 @@ server:
 
 # 两个 HTTP 服务分别读取自己的跨域来源。省略时沿用旧的 server.allow_origins。
 # 显式 [] 或没有任何来源配置时使用 "*"。
-# api:
-#   cors:
-#     allow_origins: ["https://app.example.com", "https://www.example.com"]
+api:
+  upload:
+    enabled: false # 未鉴权的上传演示接口，显式 true 时开放 POST /api/upload
+  # cors:
+  #   allow_origins: ["https://app.example.com", "https://www.example.com"]
 # admin:
 #   cors:
 #     allow_origins: ["https://admin.example.com"]

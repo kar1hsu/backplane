@@ -49,7 +49,7 @@ Backplane 是一个可以直接用于业务开发的 Go 模块化后台管理框
 - **操作审计**：记录操作人、模块、请求与响应、执行结果、来源 IP 和耗时，支持检索与清理。
 - **系统配置**支持按分组、关键词和启停状态筛选，支持单项和批量编辑。配置键和值类型在创建时确定。Admin 刷新 Redis 中已启用的配置，业务服务按键读取。
 - **任务系统**：基于 Asynq 的即时、延迟、唯一任务与 Cron 定时任务。
-- **文件上传**：本地文件存储、日期目录、随机文件名、大小与 MIME 双重校验（`/api/upload` 为未鉴权的演示接口，见[开始写业务](#开始写业务)）。
+- **文件上传**：本地文件存储、日期目录、随机文件名、大小与 MIME 双重校验。上传演示默认关闭，可按需显式启用。[开始写业务](#开始写业务)
 - **交付与部署**：前端嵌入 Go 二进制，支持 MySQL / PostgreSQL 和 Docker Compose。
 
 ## 技术栈
@@ -77,6 +77,8 @@ docker compose up -d --build api admin worker scheduler
 ```
 
 Admin 默认在 `127.0.0.1:8081` 提供 Vue 后台和 `/admin/*` 管理接口。API 默认使用 `8080`。宿主机端口由 `.env` 中的 `API_PORT` 和 `ADMIN_PORT` 控制，`ADMIN_BIND_ADDRESS` 控制管理端的绑定地址。MySQL、PostgreSQL 和 Redis 的宿主机端口只绑定在本机。[后台登录](http://127.0.0.1:8081/#/login) · [API 健康检查](http://127.0.0.1:8080/api/health)
+
+API 的 `/api/ready` 和 Admin 的 `/admin/ready` 无需登录，会在 2 秒内检查各自的数据库与 Redis 连接池。依赖正常返回 HTTP 200，故障返回 HTTP 503，`data.checks` 分别显示 `database` 和 `redis` 的 `up` / `down`。`/api/health` 可用于检查 API 进程是否响应。Compose 设置了 10 秒启动宽限期，正常运行后每 10 秒执行一次就绪探针，连续失败 3 次标记为 `unhealthy`，恢复后的首次成功会标记为 `healthy`。可用 `docker compose ps` 查看状态，容器健康标记本身不会触发自动重启。
 
 使用内置 PostgreSQL 时，需要支持 `!override` 的 Docker Compose。在 `deploy/.env` 设置 `COMPOSE_FILE=docker-compose.yaml:docker-compose.postgres.yaml` 和 `POSTGRES_PASSWORD`，然后使用上面的启动命令。迁移会等待 PostgreSQL 就绪。[Compose 覆盖规则](https://docs.docker.com/reference/compose-file/merge/#replace-value)
 
@@ -192,12 +194,11 @@ go run ./apps/scheduler
 
 ## 开始写业务
 
-API 和 Admin 从各自的 `main.go` 进入本服务的 `internal/app.Run`。启动代码读取配置，创建日志、数据库连接池和 Redis 客户端，并将依赖交给本服务的路由和处理器。API 提供健康检查和文件上传，Admin 提供 JWT、Casbin、审计、系统配置和数据字典管理。服务收到退出信号后会停止接收新请求，等待进行中的请求结束，再关闭自己的连接。
+API 和 Admin 从各自的 `main.go` 进入本服务的 `internal/app.Run`。启动代码读取配置，创建日志、数据库连接池和 Redis 客户端，并将依赖交给本服务的路由和处理器。API 提供健康检查和可选的上传演示，Admin 提供 JWT、Casbin、审计、系统配置和数据字典管理。服务收到退出信号后会停止接收新请求，等待进行中的请求结束，再关闭自己的连接。
 
 运行时配置通过 `internal/setting` 读取。例如，上传处理器读取 `site.resource_domain` 生成资源地址。配置和字典的管理接口位于 Admin 的 `/admin/configs` 和 `/admin/dictionaries`。后台编辑时提交记录版本，遇到并发修改会提示重新加载。字典分类与全部子项在同一事务内保存，子项的存储值在分类内唯一并区分大小写。
 
-> [!WARNING]
-> `apps/api/internal/router/router.go` 中的 `POST /api/upload` 是演示接口，**没有鉴权**，任何人都能向服务器写入文件。正式部署前请按业务加上鉴权和限流，或直接移除该路由。
+`POST /api/upload` 默认关闭，返回 404。本地试用时可在 YAML 设置 `api.upload.enabled: true`，或设置环境变量 `API_UPLOAD_ENABLED=true` 后启动 API。Compose 会从 `deploy/.env` 读取该变量，留空时使用 YAML 配置。启用后的演示接口无需鉴权，正式业务接入时请添加对应的鉴权和限流。
 
 一个模块只需要实现 `server.Module`：
 
@@ -283,6 +284,10 @@ go test ./...
 go vet ./...
 golangci-lint run
 ```
+
+## 许可证
+
+本项目采用 [MIT 许可证](LICENSE)。许可证文本参考 [Open Source Initiative](https://opensource.org/license/mit)。
 
 ## 致谢
 

@@ -42,6 +42,7 @@ RUN apk add --no-cache ca-certificates tzdata
 ENV TZ=Asia/Shanghai
 WORKDIR /app
 COPY config/config.yaml.example ./config/config.yaml
+COPY LICENSE ./LICENSE
 
 FROM runtime AS admin
 COPY --from=admin-build /out/admin ./admin

@@ -89,7 +89,7 @@ func TestAdminSQLMigrationsAndHTTP(t *testing.T) {
 	}
 
 	mini := miniredis.RunT(t)
-	redisClient := redis.NewClient(&redis.Options{Addr: mini.Addr()})
+	redisClient := redis.NewClient(&redis.Options{Addr: mini.Addr(), ContextTimeoutEnabled: true})
 	t.Cleanup(func() { _ = redisClient.Close() })
 	r, err := newRouter(t.Context(), cfg, db, redisClient, log)
 	if err != nil {
@@ -139,6 +139,33 @@ func TestAdminSQLMigrationsAndHTTP(t *testing.T) {
 	})
 	t.Run("protected route catalog", func(t *testing.T) {
 		checkAdminRouteCatalog(t, db, server, r.Routes(), ungrantedToken)
+	})
+	t.Run("readiness and dependency recovery", func(t *testing.T) {
+		check := func(status int, databaseState, redisState string) {
+			t.Helper()
+			code := 0
+			if status == http.StatusServiceUnavailable {
+				code = http.StatusServiceUnavailable
+			}
+			data := requireAdminResponse(t, adminIntegrationRequest(t, server, http.MethodGet, "/admin/ready", "", ""), status, code)
+			var response struct {
+				Checks struct{ Database, Redis string }
+			}
+			if err := json.Unmarshal(data, &response); err != nil || response.Checks.Database != databaseState || response.Checks.Redis != redisState {
+				t.Fatalf("readiness data = %s, error %v", data, err)
+			}
+		}
+		check(http.StatusOK, "up", "up")
+		mini.Close()
+		check(http.StatusServiceUnavailable, "up", "down")
+		if err := mini.Restart(); err != nil {
+			t.Fatal(err)
+		}
+		check(http.StatusOK, "up", "up")
+		if err := database.Close(db); err != nil {
+			t.Fatal(err)
+		}
+		check(http.StatusServiceUnavailable, "down", "up")
 	})
 }
 

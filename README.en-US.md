@@ -49,7 +49,7 @@ The screenshots show a fresh installation with sample users, roles, settings, an
 - **Operation auditing:** operator, module, request, response, result, source IP, and latency with search and cleanup.
 - **Runtime settings** support group, keyword, and status filters, plus individual and bulk edits. Each setting keeps its original key and value type. Admin publishes enabled settings to Redis for services to read by key.
 - **Task system:** immediate, delayed, unique, and cron tasks powered by Asynq.
-- **File uploads:** local storage, date folders, randomized filenames, size limits, and MIME validation (`/api/upload` is an unauthenticated demo endpoint; see [Build Your Business Module](#build-your-business-module)).
+- **File uploads** support local storage, date folders, randomized filenames, size limits, and MIME validation. The upload demo is disabled by default and can be enabled explicitly. [Build Your Business Module](#build-your-business-module)
 - **Delivery and deployment:** embedded frontend, MySQL / PostgreSQL support, and Docker Compose.
 
 ## Tech Stack
@@ -77,6 +77,8 @@ docker compose up -d --build api admin worker scheduler
 ```
 
 Admin serves the Vue panel and `/admin/*` at `127.0.0.1:8081` by default. The API uses port `8080`. Set `API_PORT` and `ADMIN_PORT` in `.env` to change the published ports. `ADMIN_BIND_ADDRESS` controls the host address for Admin. MySQL, PostgreSQL, and Redis publish their ports on loopback. [Admin login](http://127.0.0.1:8081/#/login) · [API health check](http://127.0.0.1:8080/api/health)
+
+The unauthenticated `/api/ready` and `/admin/ready` endpoints check each application's database and Redis pools within 2 seconds. Healthy dependencies return HTTP 200, and failures return HTTP 503. `data.checks` reports `database` and `redis` as `up` or `down`. `/api/health` checks whether the API process responds. Compose allows a 10-second startup grace period. During normal operation it runs readiness probes every 10 seconds, marks a container `unhealthy` after 3 consecutive failures, and restores `healthy` after its next successful check. Inspect these states with `docker compose ps`. Health status alone does not trigger an automatic restart.
 
 For bundled PostgreSQL, use a Docker Compose version that supports `!override`. Set `COMPOSE_FILE=docker-compose.yaml:docker-compose.postgres.yaml` and `POSTGRES_PASSWORD` in `deploy/.env`, then use the startup command above. Migration waits for PostgreSQL to become healthy. [Compose override rules](https://docs.docker.com/reference/compose-file/merge/#replace-value)
 
@@ -192,12 +194,11 @@ On local runs, each application writes and rotates its own `<service>.log` file.
 
 ## Build Your Business Module
 
-API and Admin each enter their own `internal/app.Run` from `main.go`. Each reads its configuration, opens its logger, database pool and Redis client, and passes those dependencies to its routes and handlers. API serves health checks and uploads. Admin wires JWT, Casbin, auditing, runtime settings, and data dictionaries. Each application drains its HTTP requests before closing its resources.
+API and Admin each enter their own `internal/app.Run` from `main.go`. Each reads its configuration, opens its logger, database pool and Redis client, and passes those dependencies to its routes and handlers. API serves health checks and an optional upload demo. Admin wires JWT, Casbin, auditing, runtime settings, and data dictionaries. Each application drains its HTTP requests before closing its resources.
 
 Services read settings through `internal/setting`. For example, the upload handler uses `site.resource_domain` to build resource URLs. Admin exposes `/admin/configs` and `/admin/dictionaries` for management. The panel sends the record revision with edits and reports concurrent changes. A dictionary and its items are saved in one transaction. Item values are unique and case-sensitive within each dictionary.
 
-> [!WARNING]
-> `POST /api/upload` in `apps/api/internal/router/router.go` is a demo endpoint with **no authentication**. Anyone can write files to the server. Before deploying for real, add authentication and rate limiting for your use case, or remove the route.
+`POST /api/upload` is disabled by default and returns 404. For local testing, set `api.upload.enabled: true` in YAML or start the API with `API_UPLOAD_ENABLED=true`. Compose reads this variable from `deploy/.env`. An empty value falls back to YAML. The enabled demo accepts unauthenticated uploads. Add authentication and rate limiting when integrating it into your application.
 
 A module only needs to implement `server.Module`:
 
@@ -283,6 +284,10 @@ go test ./...
 go vet ./...
 golangci-lint run
 ```
+
+## License
+
+This project uses the [MIT license](LICENSE), with the license text from the [Open Source Initiative](https://opensource.org/license/mit).
 
 ## Acknowledgements
 

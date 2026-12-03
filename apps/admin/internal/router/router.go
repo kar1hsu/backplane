@@ -11,6 +11,7 @@ import (
 const maxRequestBodyBytes int64 = 2 << 20
 
 type Routes struct {
+	Health        *handler.HealthHandler
 	Auth          *handler.AuthHandler
 	Users         *handler.UserHandler
 	Roles         *handler.RoleHandler
@@ -33,6 +34,7 @@ func (routes Routes) RegisterRoutes(rg *gin.RouterGroup) {
 	rg.Use(middleware.BodyLimit(maxRequestBodyBytes))
 
 	// Public routes (no auth required)
+	rg.GET("/ready", routes.Health.Ready)
 	rg.POST("/login", routes.Auth.Login)
 
 	// Authenticated routes (JWT only, no RBAC)

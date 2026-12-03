@@ -53,6 +53,7 @@ jobs:
             jq -e '.services | (.worker.scale == 3) and ([.api, .admin, .scheduler, .migrate] | all((.scale // .deploy.replicas // 1) == 1))'
 
       - name: Check bundled database dependencies and connection settings
+        # Both database variants inherit the HTTP probes from the base file.
         env:
           REDIS_PASSWORD: ci-redis
           POSTGRES_PASSWORD: ci-postgres
@@ -64,6 +65,10 @@ jobs:
               jq -e --arg db "$db" '.services |
                 (.migrate.depends_on | keys == [$db]) and
                 (.migrate.depends_on[$db].condition == "service_healthy") and
+                (.api.healthcheck.test[-1] == "http://127.0.0.1:8080/api/ready") and
+                (.admin.healthcheck.test[-1] == "http://127.0.0.1:8081/admin/ready") and
+                ([.api,.admin] | all(.healthcheck.test[0] == "CMD" and .healthcheck.interval == "10s" and
+                  .healthcheck.timeout == "5s" and .healthcheck.retries == 3)) and
                 ([.api,.admin,.worker,.scheduler] | all(.depends_on.redis.condition == "service_healthy" and
                   .depends_on.migrate.condition == "service_completed_successfully")) and
                 ([.api,.admin,.worker,.scheduler,.migrate] | all(.environment.DATABASE_HOST == $db)) and
@@ -82,6 +87,15 @@ jobs:
           REDIS_PORT: "6379"
           REDIS_PASSWORD: ci-redis
         run: docker compose --env-file /dev/null -f deploy/docker-compose.yaml config --quiet
+
+      - name: Validate explicit upload opt-in
+        env:
+          REDIS_PASSWORD: ci-redis
+        run: |
+          docker compose --env-file deploy/.env.example -f deploy/docker-compose.yaml config --format json |
+            jq -e '(.services.api.environment.API_UPLOAD_ENABLED // "") == ""'
+          API_UPLOAD_ENABLED=true docker compose --env-file deploy/.env.example -f deploy/docker-compose.yaml config --format json |
+            jq -e '.services.api.environment.API_UPLOAD_ENABLED == "true"'
 
       - name: Prepare embedded frontend placeholder
         run: |

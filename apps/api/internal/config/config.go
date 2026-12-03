@@ -12,6 +12,7 @@ type Config struct {
 	commonconfig.Config `mapstructure:",squash"`
 	Port                int           `mapstructure:"-"`
 	CORSOrigins         []string      `mapstructure:"-"`
+	UploadEnabled       bool          `mapstructure:"-"`
 	Storage             StorageConfig `mapstructure:"storage"`
 }
 
@@ -34,6 +35,13 @@ func Load(file string) (Config, error) {
 	if err := v.UnmarshalKey("server.port", &cfg.Port); err != nil {
 		return Config{}, fmt.Errorf("decode server.port: %w", err)
 	}
+	switch v.Get("api.upload.enabled") {
+	case true, "true":
+		cfg.UploadEnabled = true
+	case false, "false":
+	default:
+		return Config{}, fmt.Errorf("api.upload.enabled must be true or false")
+	}
 	if err := cfg.Server.Validate(); err != nil {
 		return Config{}, err
 	}
@@ -46,6 +54,7 @@ func Load(file string) (Config, error) {
 
 func setDefaults(v *viper.Viper) {
 	v.SetDefault("server.port", 8080)
+	v.SetDefault("api.upload.enabled", false)
 	v.SetDefault("storage.directory", "storage/uploads")
 	v.SetDefault("storage.public_url", "/uploads")
 	v.SetDefault("storage.max_size", 10)

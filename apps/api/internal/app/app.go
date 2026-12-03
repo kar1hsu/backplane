@@ -42,20 +42,29 @@ func Run(ctx context.Context, cfgFile string, modules ...server.Module) error {
 	defer func() { _ = redis.Close() }()
 	log.Info("redis connected")
 
-	uploadConfig := cfg.Storage.LocalConfig()
-	uploader, err := storage.NewLocal(uploadConfig)
+	readiness, err := server.NewReadiness(db, redis)
 	if err != nil {
-		return fmt.Errorf("init storage: %w", err)
+		return fmt.Errorf("init readiness checks: %w", err)
 	}
-	log.Infof("storage initialized at %s", uploadConfig.Directory)
-
 	settings := setting.NewReader(db, setting.NewCache(cache.NewRedisStore(redis, cfg.Redis.KeyPrefix)))
-	engine, err := router.New(cfg.Server, cfg.CORSOrigins, router.Dependencies{
-		Log:          log,
-		Settings:     settings,
-		Uploader:     uploader,
-		MaxFileBytes: uploadConfig.MaxBytes,
-	}, modules...)
+	deps := router.Dependencies{
+		Readiness:     readiness,
+		Log:           log,
+		Settings:      settings,
+		UploadEnabled: cfg.UploadEnabled,
+	}
+	if cfg.UploadEnabled {
+		uploadConfig := cfg.Storage.LocalConfig()
+		uploader, err := storage.NewLocal(uploadConfig)
+		if err != nil {
+			return fmt.Errorf("init storage: %w", err)
+		}
+		deps.Uploader = uploader
+		deps.MaxFileBytes = uploadConfig.MaxBytes
+		log.Infof("storage initialized at %s", uploadConfig.Directory)
+	}
+
+	engine, err := router.New(cfg.Server, cfg.CORSOrigins, deps, modules...)
 	if err != nil {
 		return fmt.Errorf("init API router: %w", err)
 	}

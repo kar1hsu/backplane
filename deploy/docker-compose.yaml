@@ -90,7 +90,14 @@ services:
       <<: *app-environment
       SERVER_PORT: "8080"
       API_CORS_ALLOW_ORIGINS: ${API_CORS_ALLOW_ORIGINS:-}
+      API_UPLOAD_ENABLED: ${API_UPLOAD_ENABLED:-}
       SERVER_ALLOW_ORIGINS: ${SERVER_ALLOW_ORIGINS:-}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-T", "4", "-O", "/dev/null", "http://127.0.0.1:8080/api/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
     volumes:
       - *app-config
       - app_logs:/app/logs
@@ -111,6 +118,13 @@ services:
       JWT_SECRET: ${JWT_SECRET:-}
       ADMIN_CORS_ALLOW_ORIGINS: ${ADMIN_CORS_ALLOW_ORIGINS:-}
       SERVER_ALLOW_ORIGINS: ${SERVER_ALLOW_ORIGINS:-}
+
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-T", "4", "-O", "/dev/null", "http://127.0.0.1:8081/admin/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
 
   worker:
     <<: *app

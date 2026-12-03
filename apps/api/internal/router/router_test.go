@@ -28,7 +28,7 @@ import (
 )
 
 func TestAPIRoutes(t *testing.T) {
-	router := newTestRouter(t, Dependencies{MaxFileBytes: 1 << 20}, extraModule{})
+	router := newTestRouter(t, Dependencies{}, extraModule{})
 
 	tests := []struct {
 		method string
@@ -37,7 +37,9 @@ func TestAPIRoutes(t *testing.T) {
 		body   string
 	}{
 		{"GET", "/api/health", 200, `"status":"ok"`},
+		{"GET", "/api/ready", 503, `"status":"unavailable"`},
 		{"GET", "/extra/ping", 204, ""},
+		{"POST", "/api/upload", 404, `"code":404`},
 		{"GET", "/api/configs/public", 404, `"code":404`},
 		{"POST", "/admin/login", 404, `"code":404`},
 		{"GET", "/", 404, `"code":404`},
@@ -131,7 +133,12 @@ func TestUploadRouteBoundsMultipartBody(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	router := newTestRouter(t, Dependencies{Uploader: uploader, MaxFileBytes: maxFileBytes, Settings: settings})
+	router := newTestRouter(t, Dependencies{
+		Settings:      settings,
+		UploadEnabled: true,
+		Uploader:      uploader,
+		MaxFileBytes:  maxFileBytes,
+	})
 	image := []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00}
 	baseSize := int(newUploadRequest(t, image, 0).ContentLength)
 	for _, tt := range []struct {

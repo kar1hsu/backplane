@@ -16,10 +16,12 @@ import (
 )
 
 type Dependencies struct {
-	Log          *zap.SugaredLogger
-	Settings     *setting.Reader
-	Uploader     *storage.Local
-	MaxFileBytes int64
+	Readiness     *server.Readiness
+	Log           *zap.SugaredLogger
+	Settings      *setting.Reader
+	UploadEnabled bool
+	Uploader      *storage.Local
+	MaxFileBytes  int64
 }
 
 type module struct {
@@ -46,13 +48,17 @@ func (m *module) Name() string {
 }
 
 func (m *module) RegisterRoutes(rg *gin.RouterGroup) {
-	healthHandler := handler.NewHealthHandler()
+	healthHandler := handler.NewHealthHandler(m.deps.Readiness)
+	rg.GET("/health", healthHandler.Health)
+	rg.GET("/ready", healthHandler.Ready)
+	if !m.deps.UploadEnabled {
+		return
+	}
+
 	resourceDomain := func(ctx context.Context) string {
 		return m.deps.Settings.Get(ctx, setting.ResourceDomainKey)
 	}
 	uploadHandler := handler.NewUploadHandler(m.deps.Uploader, resourceDomain, m.deps.Log)
-
-	rg.GET("/health", healthHandler.Health)
 	// Demo endpoint, intentionally unauthenticated (see README). Apply the
 	// business API's authentication before exposing it in a real deployment.
 	rg.POST("/upload", middleware.UploadBodyLimit(m.deps.MaxFileBytes), uploadHandler.Upload)

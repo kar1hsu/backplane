@@ -59,6 +59,10 @@ func Run(ctx context.Context, configFile string) error {
 }
 
 func newRouter(ctx context.Context, cfg Config, db *gorm.DB, redisClient *redis.Client, log *zap.SugaredLogger) (*gin.Engine, error) {
+	readiness, err := server.NewReadiness(db, redisClient)
+	if err != nil {
+		return nil, fmt.Errorf("init readiness checks: %w", err)
+	}
 	enforcer, err := newEnforcer(db, cfg.Casbin.ModelPath)
 	if err != nil {
 		return nil, fmt.Errorf("init casbin: %w", err)
@@ -92,6 +96,7 @@ func newRouter(ctx context.Context, cfg Config, db *gorm.DB, redisClient *redis.
 	return router.New(cfg.Server, cfg.CORSOrigins, log, func(ctx context.Context) string {
 		return settings.Get(ctx, setting.SiteNameKey)
 	}, router.Routes{
+		Health:        handler.NewHealthHandler(readiness),
 		Auth:          handler.NewAuthHandler(authService, userService, menuService, sessions, audit),
 		Users:         handler.NewUserHandler(userService, log, tasks),
 		Roles:         handler.NewRoleHandler(service.NewRoleService(roles, menus, policies), log),
