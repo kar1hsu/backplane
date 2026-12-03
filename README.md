@@ -1,6 +1,6 @@
 # Backplane
 
-[![2.0.0 CI](https://github.com/kar1hsu/backplane/actions/workflows/ci.yml/badge.svg?branch=2.0.0)](https://github.com/kar1hsu/backplane/actions/workflows/ci.yml?query=branch%3A2.0.0)
+[![main CI](https://github.com/kar1hsu/backplane/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/kar1hsu/backplane/actions/workflows/ci.yml?query=branch%3Amain)
 
 简体中文 | [English](README.en-US.md)
 
@@ -8,7 +8,9 @@ Backplane 是一个可以直接用于业务开发的 Go 模块化后台管理框
 
 它已经准备好后台项目最常见、也最容易重复造轮子的部分：用户与角色、按钮级 RBAC、权限策略自动同步、运行时系统配置、操作审计、任务队列、文件上传和 Docker 部署。你可以保留这些基础能力，把精力放在自己的业务模块上。
 
-本文对应 `2.0.0` 分支，管理端使用 Element Plus。本版重做了系统配置的列表和编辑体验，并新增数据字典管理。[Naive UI 版文档](https://github.com/kar1hsu/backplane/blob/naive-ui/README.md)
+本文对应 `main` 主分支，当前为 2.0.0，管理端使用 Element Plus。本版重做了系统配置的列表和编辑体验，并新增数据字典管理。
+
+日常开发使用 `main`，`2.0.0` 保留为版本分支。[`1.0.0` 归档](https://github.com/kar1hsu/backplane/tree/1.0.0) 完整保留旧版代码和部署文档，仅作留档。当前版本仍处于开发阶段，首次使用需按下文初始化空库。
 
 ## 界面预览
 
@@ -64,10 +66,10 @@ Backplane 是一个可以直接用于业务开发的 Go 模块化后台管理框
 
 默认使用内置 PostgreSQL 和 Redis。API 和 Admin 各运行一个容器，Worker 和 Scheduler 可在同一台服务器上扩容，默认各一个容器。首次安装或升级时，应用等待一次性任务 `migrate` 成功后启动。
 
-安装 Git 和 Docker 后，执行以下命令完成首次安装。已有仓库可用 `git fetch origin` 和 `git switch 2.0.0` 切换到本版，升级步骤见下文。
+安装 Git 和 Docker 后，执行以下命令完成首次安装。已有仓库可用 `git fetch origin` 和 `git switch main` 切换到主分支；从旧版切换时，请使用空库初始化，具体说明见下文。
 
 ```bash
-git clone --branch 2.0.0 https://github.com/kar1hsu/backplane.git
+git clone --branch main https://github.com/kar1hsu/backplane.git
 cd backplane/deploy
 
 cp .env.example .env
@@ -173,7 +175,7 @@ make dev DEV_ARGS='--worker --scheduler'
 如需手动连接已有数据库，准备 MySQL 8+ 或 PostgreSQL 14+、Redis 6+，然后使用原来的分步流程：
 
 ```bash
-git clone --branch 2.0.0 https://github.com/kar1hsu/backplane.git
+git clone --branch main https://github.com/kar1hsu/backplane.git
 cd backplane
 
 cp config/config.yaml.example config/config.yaml
@@ -290,7 +292,7 @@ backplane/
 
 ## 质量检查
 
-向 `2.0.0` 或 `master` 推送提交，或向这两个分支发起或更新 PR，都会触发 GitHub Actions CI。工作流独立构建并测试五个服务，检查 Compose 配置，并在 MySQL 和 PostgreSQL 上验证空库初始化、连续执行两次迁移和完整权限目录。Admin 的 HTTP 验收复用生产装配，检查普通角色的允许与拒绝访问、审计入库及 Gin 路由和 `sys_api` 的一致性。调度集成测试使用真实 Redis 验证并发投递、完成后重复投递和次日计划。只有 Admin 构建需要 `web/admin` 的前端产物。可在仓库根目录运行以下命令检查前端和 Go 代码。
+向 `main` 或 `2.0.0` 推送提交，或向这两个分支发起或更新 PR，都会触发 GitHub Actions CI。`1.0.0` 归档保留旧版文件，不跟随主分支更新。工作流独立构建并测试五个服务，检查 Compose 配置，并在 MySQL 和 PostgreSQL 上验证空库初始化、连续执行两次迁移和完整权限目录。Admin 的 HTTP 验收复用生产装配，检查普通角色的允许与拒绝访问、审计入库及 Gin 路由和 `sys_api` 的一致性。调度集成测试使用真实 Redis 验证并发投递、完成后重复投递和次日计划。只有 Admin 构建需要 `web/admin` 的前端产物。可在仓库根目录运行以下命令检查前端和 Go 代码。
 
 ```bash
 npm ci --prefix web/admin

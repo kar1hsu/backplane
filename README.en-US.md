@@ -1,6 +1,6 @@
 # Backplane
 
-[![2.0.0 CI](https://github.com/kar1hsu/backplane/actions/workflows/ci.yml/badge.svg?branch=2.0.0)](https://github.com/kar1hsu/backplane/actions/workflows/ci.yml?query=branch%3A2.0.0)
+[![main CI](https://github.com/kar1hsu/backplane/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/kar1hsu/backplane/actions/workflows/ci.yml?query=branch%3Amain)
 
 English | [简体中文](README.md)
 
@@ -8,7 +8,9 @@ Backplane is a modular Go admin framework. All applications share one Go module 
 
 It provides the infrastructure most admin projects repeatedly rebuild: users and roles, button-level RBAC, automatic policy synchronization, runtime settings, operation auditing, task queues, file uploads, and Docker deployment. Keep the foundation and focus on your business modules.
 
-This guide covers the `2.0.0` branch and its Element Plus admin panel. This version redesigns the runtime settings list and editor and adds data dictionary management. [Naive UI documentation](https://github.com/kar1hsu/backplane/blob/naive-ui/README.en-US.md)
+This guide covers the `main` branch, currently version 2.0.0, and its Element Plus admin panel. This version redesigns the runtime settings list and editor and adds data dictionary management.
+
+Use `main` for ongoing development. The `2.0.0` branch remains as a version branch. The [`1.0.0` archive](https://github.com/kar1hsu/backplane/tree/1.0.0) preserves the complete previous codebase and deployment documentation for reference. The current version is still under development; start with an empty database as described below.
 
 ## Screenshots
 
@@ -64,10 +66,10 @@ The screenshots show a fresh installation with sample users, roles, settings, an
 
 The default deployment uses bundled PostgreSQL and Redis. API and Admin each run in one container. Worker and Scheduler support multiple replicas on the same server and default to one container each. On first installation or upgrade, the applications start after the one-off `migrate` job succeeds.
 
-Install Git and Docker, then run the following commands for a first installation. For an existing checkout, run `git fetch origin` and `git switch 2.0.0` to switch to this version, then follow the upgrade steps below.
+Install Git and Docker, then run the following commands for a first installation. For an existing checkout, run `git fetch origin` and `git switch main` to use the main branch. When switching from an older version, initialize an empty database as described below.
 
 ```bash
-git clone --branch 2.0.0 https://github.com/kar1hsu/backplane.git
+git clone --branch main https://github.com/kar1hsu/backplane.git
 cd backplane/deploy
 
 cp .env.example .env
@@ -173,7 +175,7 @@ Log in as `admin` with the initial `BACKPLANE_DEV_ADMIN_PASSWORD` from `tmp/dev/
 To connect to an existing database manually, prepare MySQL 8+ or PostgreSQL 14+, and Redis 6+, then follow the individual steps:
 
 ```bash
-git clone --branch 2.0.0 https://github.com/kar1hsu/backplane.git
+git clone --branch main https://github.com/kar1hsu/backplane.git
 cd backplane
 
 cp config/config.yaml.example config/config.yaml
@@ -290,7 +292,7 @@ backplane/
 
 ## Quality Checks
 
-GitHub Actions runs CI on pushes to `2.0.0` and `master`, and on pull requests targeting either branch. The workflow builds and tests each application independently, checks Compose, and verifies empty-database initialization, repeated migration runs, and the complete permission catalog on both MySQL and PostgreSQL. Admin HTTP acceptance tests share production assembly and check ordinary-role access, denied requests, persisted audit records, and agreement between Gin routes and `sys_api`. Scheduler integration tests use real Redis to verify concurrent submissions, late retries after completion, and the next day's occurrence. Only Admin requires the frontend built from `web/admin`. Run the frontend and Go checks from the repository root.
+GitHub Actions runs CI on pushes to `main` and `2.0.0`, and on pull requests targeting either branch. The `1.0.0` archive retains its original files and does not follow main-branch changes. The workflow builds and tests each application independently, checks Compose, and verifies empty-database initialization, repeated migration runs, and the complete permission catalog on both MySQL and PostgreSQL. Admin HTTP acceptance tests share production assembly and check ordinary-role access, denied requests, persisted audit records, and agreement between Gin routes and `sys_api`. Scheduler integration tests use real Redis to verify concurrent submissions, late retries after completion, and the next day's occurrence. Only Admin requires the frontend built from `web/admin`. Run the frontend and Go checks from the repository root.
 
 ```bash
 npm ci --prefix web/admin
