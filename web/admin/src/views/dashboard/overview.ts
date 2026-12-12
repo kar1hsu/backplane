@@ -9,8 +9,8 @@ export function enabledRoleNames(roles?: RoleRecord[] | null) {
   return roles?.filter(role => role.status === 1).map(role => role.name).join('、') || ''
 }
 
-export function dashboardMenus(tree: MenuNode[], can: Can) {
-  const pages = new Map<string, MenuNode>()
+export function dashboardMenuPaths(tree: MenuNode[], can: Can) {
+  const paths = new Set<string>()
   function visit(items: MenuNode[]) {
     for (const menu of items) {
       if (menu.status !== 1 || menu.visible !== 1) continue
@@ -21,11 +21,11 @@ export function dashboardMenus(tree: MenuNode[], can: Can) {
       if (menu.type !== 1 || (menu.permission && !can(menu.permission))) continue
       const path = menu.path
       if (!path.startsWith('/') || path.startsWith('//') || ['/', '/dashboard', '/login'].includes(path)) continue
-      if (!pages.has(path)) pages.set(path, menu)
+      paths.add(path)
     }
   }
   visit(tree)
-  return pages
+  return paths
 }
 
 // An omitted section is hidden. A failed query stays visible as unavailable,

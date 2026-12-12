@@ -1,19 +1,17 @@
 <script setup lang="ts">
 import { computed, onActivated, onDeactivated, onMounted, watch } from 'vue'
-import { Refresh, UserFilled } from '@element-plus/icons-vue'
+import { ArrowRight, Refresh, UserFilled } from '@element-plus/icons-vue'
 import { getDashboard } from '@/api/dashboard'
 import { formatDateTime } from '@/utils/date-time'
 import { useUserStore } from '@/store/user'
-import { resolveIcon } from '@/utils/icons'
-import { dashboardMenus, dashboardSections, enabledRoleNames, serviceStatus, useDashboard } from './dashboard/overview'
+import { dashboardMenuPaths, dashboardSections, enabledRoleNames, serviceStatus, useDashboard } from './dashboard/overview'
 
 defineOptions({ name: 'Dashboard' })
 
 const user = useUserStore()
 const profile = computed(() => user.userInfo)
 const roles = computed(() => enabledRoleNames(profile.value?.roles))
-const menus = computed(() => dashboardMenus(user.menuTree, user.hasPermission))
-const shortcuts = computed(() => [...menus.value.values()].slice(0, 8))
+const menuPaths = computed(() => dashboardMenuPaths(user.menuTree, user.hasPermission))
 const { snapshot, loading, error, refresh, clear } = useDashboard(getDashboard)
 const sections = computed(() => dashboardSections(snapshot.value, user.hasPermission))
 const formatTime = (value: string | null) => formatDateTime(value, snapshot.value?.timezone)
@@ -80,7 +78,7 @@ watch(() => user.token, clear, { flush: 'sync' })
       </div>
     </header>
 
-    <el-card shadow="never" class="account-card">
+    <el-card shadow="never">
       <div v-if="profile" class="account">
         <div class="identity">
           <el-avatar :size="42" :src="profile.avatar || undefined"><el-icon><UserFilled /></el-icon></el-avatar>
@@ -100,16 +98,6 @@ watch(() => user.token, clear, { flush: 'sync' })
         </div>
       </div>
       <div v-else class="muted">{{ loading ? '正在获取账号信息…' : '暂未获取账号信息' }}</div>
-      <nav class="shortcuts" aria-label="常用入口">
-        <span class="muted">常用入口</span>
-        <div v-if="shortcuts.length" class="links">
-          <router-link v-for="item in shortcuts" :key="item.path" :to="item.path">
-            <el-icon v-if="resolveIcon(item.icon)"><component :is="resolveIcon(item.icon)" /></el-icon>
-            {{ item.name }}
-          </router-link>
-        </div>
-        <span v-else class="muted">暂无可用菜单</span>
-      </nav>
     </el-card>
 
     <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
@@ -129,7 +117,9 @@ watch(() => user.token, clear, { flush: 'sync' })
         <template #header>
           <div class="heading">
             <h3>运行状态</h3>
-            <router-link v-if="menus.has('/ops/tasks')" to="/ops/tasks">任务运维</router-link>
+            <router-link v-if="menuPaths.has('/ops/tasks')" to="/ops/tasks">
+              任务运维<el-icon aria-hidden="true"><ArrowRight /></el-icon>
+            </router-link>
           </div>
         </template>
         <dl class="services">
@@ -147,7 +137,9 @@ watch(() => user.token, clear, { flush: 'sync' })
         <template #header>
           <div class="heading">
             <h3>全站最近登录</h3>
-            <router-link v-if="menus.has('/system/loginlog')" to="/system/loginlog">登录日志</router-link>
+            <router-link v-if="menuPaths.has('/system/loginlog')" to="/system/loginlog">
+              登录日志<el-icon aria-hidden="true"><ArrowRight /></el-icon>
+            </router-link>
           </div>
         </template>
         <div v-if="sections.logins === null" class="empty" role="status">登录记录暂时无法获取，请稍后刷新</div>
@@ -182,7 +174,7 @@ watch(() => user.token, clear, { flush: 'sync' })
 h2, h3, dl, dd, p { margin: 0; }
 h2 { font-size: 20px; font-weight: 500; }
 h3 { font-size: 16px; font-weight: 600; }
-.toolbar, .heading, .updated, .identity, .shortcuts, .links { display: flex; align-items: center; gap: 12px; }
+.toolbar, .heading, .updated, .identity { display: flex; align-items: center; gap: 12px; }
 .toolbar, .heading { justify-content: space-between; flex-wrap: wrap; }
 .updated, .label, .muted, .empty, .nickname, .ip, .unknown { color: var(--el-text-color-regular); }
 .updated, .label, .nickname, .ip { font-size: 13px; }
@@ -192,13 +184,6 @@ h3 { font-size: 16px; font-weight: 600; }
 .identity strong { font-size: 16px; font-weight: 600; }
 .nickname, .ip { margin-left: 10px; }
 .label { display: block; margin-bottom: 4px; }
-.shortcuts { padding-top: 16px; margin-top: 16px; border-top: 1px solid var(--el-border-color-lighter); gap: 24px; }
-.shortcuts > span:first-child { flex: none; }
-.links { flex-wrap: wrap; gap: 10px 22px; }
-a { color: var(--el-color-primary); text-decoration: none; }
-.links a { display: inline-flex; align-items: center; gap: 6px; color: var(--el-text-color-primary); }
-.links .el-icon { color: var(--el-color-primary); font-size: 16px; }
-a:hover, a:focus-visible { color: var(--el-color-primary); text-decoration: underline; }
 .metrics { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
 .metrics div { padding-inline: clamp(12px, 2cqi, 36px); border-left: 1px solid var(--el-border-color-lighter); }
 .metrics div:first-child { padding-left: 0; border-left: 0; }
@@ -210,6 +195,22 @@ a:hover, a:focus-visible { color: var(--el-color-primary); text-decoration: unde
 .split { grid-template-columns: minmax(260px, 1fr) minmax(0, 2fr); }
 .details :deep(.el-card__header) { padding-block: 13px; }
 .details :deep(.el-card__body) { padding-block: 10px; }
+.heading a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding-inline: 6px;
+  line-height: 24px;
+  border-radius: var(--el-border-radius-base);
+  color: var(--el-color-primary);
+  text-decoration: none;
+  transition: color 0.15s, background-color 0.15s;
+}
+.heading a:hover, .heading a:focus-visible {
+  color: var(--el-color-primary-dark-2);
+  background-color: var(--el-color-primary-light-9);
+}
+.heading a:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: 2px; }
 .services { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); column-gap: 32px; }
 .split .services { grid-template-columns: minmax(0, 1fr); }
 .services div { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 14px 0; gap: 8px; }
@@ -235,8 +236,6 @@ td { border-top: 1px solid var(--el-border-color-lighter); }
 }
 @container dashboard (max-width: 560px) {
   .account { grid-template-columns: minmax(0, 1fr); gap: 14px; }
-  .shortcuts { align-items: flex-start; flex-direction: column; gap: 8px; }
-  .links { column-gap: 14px; }
   .split .services { grid-template-columns: minmax(0, 1fr); }
   thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   table, tbody { display: block; }

@@ -350,7 +350,7 @@ The response format remains `{ code, message, data }`. [api-client.ts](web/admin
 
 ### Dashboard and Task Operations
 
-Signed-in users see their account, active roles, most recent login, and shortcuts. `GET /admin/dashboard` checks access to each source endpoint using the current roles. It omits sections without permission and lists any authorized sections that failed to load in `unavailable`.
+Signed-in users see their account, active roles, and most recent login. The service status and recent logins cards link to Task Operations and Login Logs when the corresponding menus are available. `GET /admin/dashboard` checks access to each source endpoint using the current roles. It omits sections without permission and lists any authorized sections that failed to load in `unavailable`.
 
 | Source permission | Dashboard data |
 | --- | --- |

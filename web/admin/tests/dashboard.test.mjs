@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { effectScope } from 'vue'
-import { dashboardMenus, dashboardSections, enabledRoleNames, serviceStatus, useDashboard } from '../src/views/dashboard/overview.ts'
+import { dashboardMenuPaths, dashboardSections, enabledRoleNames, serviceStatus, useDashboard } from '../src/views/dashboard/overview.ts'
 
 const snapshot = {
   as_of: '2026-12-12T00:05:00+08:00', timezone: 'Asia/Shanghai', unavailable: [],
@@ -11,21 +11,21 @@ const snapshot = {
   logins: [{ username: 'alice', client_ip: '127.0.0.1', created_at: '2026-12-11T16:04:10Z', success: false }],
 }
 
-test('shortcuts follow visible authorized menu order and skip directories, buttons and duplicates', () => {
+test('dashboard card links require visible, authorized menu pages', () => {
   const page = (path, extra = {}) => ({ path, type: 1, status: 1, visible: 1, ...extra })
-  const menus = dashboardMenus([
+  const tree = [
     page('/system', { type: 0, children: [
-      page('/system/user', { name: '用户管理' }),
-      page('/system/role', { permission: 'system:role:list' }),
+      page('/system/loginlog', { permission: 'system:loginlog:list' }),
       page('/btn', { type: 2 }), page('/disabled', { status: 0 }), page('/dashboard'),
     ] }),
     page('/hidden', { type: 0, visible: 0, children: [page('/hidden/item')] }),
-    page('/empty', { type: 0 }), page('/system/user'), page('/login'), page('//external'),
+    page('/empty', { type: 0 }), page('/login'), page('//external'),
     page('/ops/tasks', { permission: 'ops:task:read' }),
-  ], perm => perm === 'ops:task:read')
-  assert.deepEqual([...menus.keys()], ['/system/user', '/ops/tasks'])
-  assert.equal(menus.get('/system/user').name, '用户管理')
-  assert.equal(dashboardMenus([], () => true).size, 0)
+  ]
+  assert.deepEqual(dashboardMenuPaths(tree, () => true), new Set(['/system/loginlog', '/ops/tasks']))
+  assert.deepEqual(dashboardMenuPaths(tree, perm => perm === 'ops:task:read'), new Set(['/ops/tasks']))
+  assert.equal(dashboardMenuPaths(tree, () => false).size, 0)
+  assert.equal(dashboardMenuPaths([], () => true).size, 0)
 })
 
 test('dashboard hides missing or unauthorized sections and keeps zero counts and empty histories', () => {
