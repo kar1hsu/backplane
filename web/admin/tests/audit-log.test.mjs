@@ -5,14 +5,15 @@ import { deviceName, emptyLogFilter, logDateRange, logParams, logQuery } from '.
 test('captures applied filters without pagination and keeps failed results when the form is reset', () => {
   const form = {
     username: ' alice ', module: ' 系统配置 ', client_ip: ' 127.0.0.1 ', success: 'false',
-    keyword: ' log.operation_retain_days ', range: ['2026-01-01 00:00:00', '2026-01-31 23:59:59'],
+    keyword: ' log.operation_retain_days ',
+    range: [new Date('2026-01-01T00:00:00+08:00'), new Date('2026-01-31T23:59:59+08:00')],
   }
   const applied = logQuery(form, 'log.operation_retain_days')
   Object.assign(form, emptyLogFilter())
   assert.deepEqual(applied, {
     config_key: 'log.operation_retain_days',
     username: 'alice', module: '系统配置', client_ip: '127.0.0.1', success: 'false',
-    keyword: 'log.operation_retain_days', start_time: '2026-01-01 00:00:00', end_time: '2026-01-31 23:59:59',
+    keyword: 'log.operation_retain_days', start_time: '2025-12-31T16:00:00Z', end_time: '2026-01-31T15:59:59Z',
   })
   assert.ok(Object.values(logQuery(form)).every(value => value === undefined))
 })
@@ -34,6 +35,9 @@ test('calendar shortcuts include today and cover the last second across a month 
   const today = new Date(2026, 2, 3, 0, 0, 0)
   const end = new Date(2026, 2, 3, 23, 59, 59)
   assert.deepEqual(logDateRange(1, now), [today, end])
+  const query = logQuery({ ...emptyLogFilter(), range: logDateRange(1, now) })
+  assert.equal(Date.parse(query.start_time), today.getTime())
+  assert.equal(Date.parse(query.end_time), end.getTime())
   assert.deepEqual(logDateRange(7, now), [new Date(2026, 1, 25), end])
   assert.equal(now.getHours(), 13)
 })

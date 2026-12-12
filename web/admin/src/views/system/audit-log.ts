@@ -3,8 +3,14 @@ import type { LogFilter } from '@/api/operationLog'
 export function emptyLogFilter() {
   return {
     username: '', module: '', client_ip: '', success: undefined as LogFilter['success'],
-    keyword: '', range: null as [string, string] | null,
+    keyword: '', range: null as [Date, Date] | null,
   }
+}
+
+// The picker has second precision. A fractional end time would exclude
+// records written later within the selected second.
+function logTimestamp(value?: Date) {
+  return value?.toISOString().replace(/\.\d{3}Z$/, 'Z')
 }
 
 export function logQuery(form: ReturnType<typeof emptyLogFilter>, configKey?: string): LogFilter {
@@ -15,8 +21,8 @@ export function logQuery(form: ReturnType<typeof emptyLogFilter>, configKey?: st
     client_ip: form.client_ip.trim() || undefined,
     success: form.success || undefined,
     keyword: form.keyword.trim() || undefined,
-    start_time: form.range?.[0],
-    end_time: form.range?.[1],
+    start_time: logTimestamp(form.range?.[0]),
+    end_time: logTimestamp(form.range?.[1]),
   }
 }
 

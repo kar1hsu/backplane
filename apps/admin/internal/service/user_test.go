@@ -64,6 +64,19 @@ func TestUserListFiltersAndDisabledStatus(t *testing.T) {
 	}
 }
 
+func TestUserListTreatsWildcardsAsText(t *testing.T) {
+	f := setupPrivilegeFixture(t)
+	user := model.SysUser{Username: "test_1!", Phone: "12%34"}
+	f.mustCreate(t, &user)
+	f.mustCreate(t, &model.SysUser{Username: "testA1!", Phone: "12334"})
+	for _, filter := range []UserFilter{{Username: "test_1"}, {Username: "_1!"}, {Phone: "%"}} {
+		rows, total, err := f.users.List(t.Context(), 1, 10, filter)
+		if err != nil || total != 1 || len(rows) != 1 || rows[0].ID != user.ID {
+			t.Fatalf("filter %+v: total = %d, err = %v", filter, total, err)
+		}
+	}
+}
+
 func TestProfileEditAndLastLogin(t *testing.T) {
 	f := setupLoginTest(t)
 	ctx := t.Context()

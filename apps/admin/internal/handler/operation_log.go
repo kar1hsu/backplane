@@ -1,8 +1,12 @@
 package handler
 
 import (
+	"context"
 	"encoding/csv"
 	"errors"
+	"io"
+	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -157,52 +161,58 @@ func logRow(kind model.LogKind, e *model.SysOperationLog) []string {
 	return fields
 }
 
+func (h *OperationLogHandler) writeCSV(ctx context.Context, dst io.Writer, filter *service.ListOperationLogRequest) error {
+	if _, err := io.WriteString(dst, "\uFEFF"); err != nil {
+		return err
+	}
+	writer := csv.NewWriter(dst)
+	writer.UseCRLF = true
+	if err := writer.Write(logColumns(filter.Kind)); err != nil {
+		return err
+	}
+	err := h.svc.Export(ctx, filter, func(entry *model.SysOperationLog) error {
+		return writer.Write(logRow(filter.Kind, entry))
+	})
+	if err != nil {
+		return err
+	}
+	writer.Flush()
+	return writer.Error()
+}
+
 func (h *OperationLogHandler) Export(kind model.LogKind) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		filter := logFilter(c, kind)
 		if filter == nil {
 			return
 		}
-		writer := csv.NewWriter(c.Writer)
-		writer.UseCRLF = true
-		started := false
-		start := func() error {
-			if started {
-				return nil
-			}
-			started = true
-			filename := string(kind) + "-logs-" + time.Now().Format("20060102-150405") + ".csv"
-			c.Header("Content-Disposition", `attachment; filename="`+filename+`"`)
-			c.Header("Content-Type", "text/csv; charset=utf-8")
-			c.Header("Cache-Control", "no-store")
-			if _, err := c.Writer.WriteString("\uFEFF"); err != nil {
-				return err
-			}
-			return writer.Write(logColumns(kind))
-		}
-		err := h.svc.Export(c.Request.Context(), filter, func(entry *model.SysOperationLog) error {
-			if err := start(); err != nil {
-				return err
-			}
-			return writer.Write(logRow(kind, entry))
-		})
-		// Empty exports still include column names.
-		if err == nil {
-			err = start()
-		}
-		if err == nil {
-			writer.Flush()
-			err = writer.Error()
-		}
-		if err != nil {
+		// Finish the query before committing download headers. Spool to disk so
+		// an interrupted scan can return JSON without buffering all rows in RAM.
+		fail := func(err error) {
 			h.log.Errorw("export logs", "kind", kind, "err", err)
-			if !c.Writer.Written() {
-				response.Fail(c, errcode.ErrServer, "导出日志失败")
-			} else {
-				// The CSV headers are already committed. Report the interrupted
-				// stream to the audit middleware without appending JSON to the file.
-				_ = c.Error(err)
-			}
+			response.Fail(c, errcode.ErrServer, "导出日志失败")
 		}
+		file, err := os.CreateTemp("", "backplane-logs-*.csv")
+		if err != nil {
+			fail(err)
+			return
+		}
+		defer func() {
+			_ = file.Close()
+			_ = os.Remove(file.Name())
+		}()
+		if err := h.writeCSV(c.Request.Context(), file, filter); err != nil {
+			fail(err)
+			return
+		}
+		size, err := file.Seek(0, io.SeekCurrent)
+		if err != nil {
+			fail(err)
+			return
+		}
+		filename := string(kind) + "-logs-" + time.Now().Format("20060102-150405") + ".csv"
+		c.Header("Content-Disposition", `attachment; filename="`+filename+`"`)
+		c.Header("Cache-Control", "no-store")
+		c.DataFromReader(http.StatusOK, size, "text/csv; charset=utf-8", io.NewSectionReader(file, 0, size), nil)
 	}
 }

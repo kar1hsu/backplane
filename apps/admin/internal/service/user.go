@@ -266,13 +266,20 @@ func (s *UserService) List(ctx context.Context, page, pageSize int, filter UserF
 	q := &sharedrepo.QueryOptions{
 		Order:    []string{"id DESC"},
 		Preloads: []string{"Roles"},
-		Search:   map[string]string{"username": filter.Username, "phone": filter.Phone},
+	}
+	for field, text := range map[string]string{"username": filter.Username, "phone": filter.Phone} {
+		if text != "" {
+			q.Conds = append(q.Conds, sharedrepo.Cond{
+				Query: field + " LIKE ? ESCAPE '!'",
+				Args:  []any{"%" + escapeLikeText(text) + "%"},
+			})
+		}
 	}
 	if filter.Status != nil {
 		q.Where = map[string]any{"status": *filter.Status}
 	}
 	if filter.RoleID != 0 {
-		q.Conds = []sharedrepo.Cond{{Query: "id IN (SELECT sys_user_id FROM sys_user_role WHERE sys_role_id = ?)", Args: []any{filter.RoleID}}}
+		q.Conds = append(q.Conds, sharedrepo.Cond{Query: "id IN (SELECT sys_user_id FROM sys_user_role WHERE sys_role_id = ?)", Args: []any{filter.RoleID}})
 	}
 	return s.userRepo.PageList(ctx, page, pageSize, q)
 }

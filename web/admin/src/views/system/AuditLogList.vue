@@ -169,7 +169,7 @@ onScopeDispose(() => download?.abort())
       </el-form-item>
       <el-form-item label="时间" class="time-filter">
         <el-date-picker v-model="filter.range" type="datetimerange" :shortcuts="shortcuts" :default-time="defaultTime"
-          range-separator="至" start-placeholder="开始" end-placeholder="结束" value-format="YYYY-MM-DD HH:mm:ss" />
+          range-separator="至" start-placeholder="开始" end-placeholder="结束" />
       </el-form-item>
       <el-form-item>
         <el-button type="primary" native-type="submit">查询</el-button>

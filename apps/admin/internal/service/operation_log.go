@@ -59,29 +59,28 @@ func (req *ListOperationLogRequest) query() *sharedrepo.QueryOptions {
 	if end := parseTimeRange(req.EndTime); !end.IsZero() {
 		// Include the entire second (or local calendar day) selected in the UI.
 		query := "created_at < ?"
-		switch len(req.EndTime) {
-		case len(time.DateOnly):
+		switch {
+		case len(req.EndTime) == len(time.DateOnly):
 			end = end.AddDate(0, 0, 1)
-		case len(time.DateTime):
-			end = end.Add(time.Second)
-		default:
-			// ParseInLocation also accepts explicit fractional seconds. Preserve
-			// that exact cutoff for clients providing a finer timestamp.
+		case strings.ContainsAny(req.EndTime, ".,"):
+			// An explicit fraction, even .000, requests an exact cutoff.
 			query = "created_at <= ?"
+		default:
+			end = end.Add(time.Second)
 		}
 		q.Conds = append(q.Conds, sharedrepo.Cond{Query: query, Args: []interface{}{end}})
 	}
 	if req.ConfigKey != "" {
 		// Match only the field name or a metadata suffix in the encoded change.
 		// A value containing the key, or a longer key, must not appear in its history.
-		field := `%"field":"` + escapeLogText(req.ConfigKey)
+		field := `%"field":"` + escapeLikeText(req.ConfigKey)
 		q.Conds = append(q.Conds, sharedrepo.Cond{
 			Query: "route IN ? AND (changes LIKE ? ESCAPE '!' OR changes LIKE ? ESCAPE '!')",
 			Args:  []any{[]string{"/admin/configs", "/admin/configs/:id"}, field + `"%`, field + " · %"},
 		})
 	}
 	if req.Keyword != "" {
-		kw := "%" + escapeLogText(req.Keyword) + "%"
+		kw := "%" + escapeLikeText(req.Keyword) + "%"
 		match := "(action LIKE ? ESCAPE '!' OR path LIKE ? ESCAPE '!' OR changes LIKE ? ESCAPE '!')"
 		if kind == model.LogLogin {
 			match = "(action LIKE ? ESCAPE '!' OR error_msg LIKE ? ESCAPE '!' OR user_agent LIKE ? ESCAPE '!')"
@@ -91,7 +90,7 @@ func (req *ListOperationLogRequest) query() *sharedrepo.QueryOptions {
 	return q
 }
 
-func escapeLogText(value string) string {
+func escapeLikeText(value string) string {
 	return strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(value)
 }
 
@@ -139,15 +138,15 @@ func (s *OperationLogService) Preview(ctx context.Context, days *int) (Retention
 	return RetentionPreview{Enabled: true, Days: *days, Cutoff: &cutoff, Count: count}, err
 }
 
-// parseTimeRange accepts "2006-01-02 15:04:05" or "2006-01-02" in local time and
-// returns the zero time on empty/invalid input (the filter then skips it).
+// Convert RFC3339 instants to the database timezone. Legacy dates and
+// timestamps without offsets are already expressed in that timezone.
 func parseTimeRange(s string) time.Time {
 	if s == "" {
 		return time.Time{}
 	}
-	for _, layout := range []string{time.DateTime, time.DateOnly} {
+	for _, layout := range []string{time.RFC3339, time.DateTime, time.DateOnly} {
 		if t, err := time.ParseInLocation(layout, s, time.Local); err == nil {
-			return t
+			return t.Local()
 		}
 	}
 	return time.Time{}

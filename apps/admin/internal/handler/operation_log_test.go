@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -91,14 +93,26 @@ func TestAuditFiltersExportAndPreview(t *testing.T) {
 		t.Fatalf("login filter: %+v", page)
 	}
 	read("/export?success=oops", errcode.ErrParam, nil)
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
 	for path, want := range map[string]int{"/export" + filter: 2, "/export?username=nobody": 1} {
 		w := get(path)
 		body := w.Body.String()
 		rows, err := csv.NewReader(strings.NewReader(strings.TrimPrefix(body, "\uFEFF"))).ReadAll()
-		if err != nil || !strings.HasPrefix(body, "\uFEFF") || strings.Contains(body, "do-not-export") ||
+		if err != nil || w.Header().Get("Content-Length") != strconv.Itoa(len(body)) ||
+			!strings.HasPrefix(body, "\uFEFF") || strings.Contains(body, "do-not-export") ||
 			len(rows) != want || (want == 2 && rows[1][3] != "编辑,配置") || !strings.Contains(w.Header().Get("Content-Disposition"), ".csv") {
 			t.Fatalf("export %s: %q, %v", path, body, err)
 		}
+	}
+	// SQLite allows non-numeric values in integer columns. The second row
+	// scanned (descending ID) fails after a valid row has already been read.
+	if err := db.Exec("UPDATE sys_operation_log SET latency_ms = 'invalid' WHERE id = 1").Error; err != nil {
+		t.Fatal(err)
+	}
+	read("/export", errcode.ErrServer, nil)
+	if files, err := os.ReadDir(tmp); err != nil || len(files) != 0 {
+		t.Fatalf("temporary export files left behind: %v, %v", files, err)
 	}
 	if err := db.Create(&model.SysConfig{Key: setting.OperationLogRetainDaysKey, Type: "int", Value: "7", Enabled: true}).Error; err != nil {
 		t.Fatal(err)
