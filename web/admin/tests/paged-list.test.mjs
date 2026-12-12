@@ -9,7 +9,7 @@ function setup(t) {
   const requests = []
   const list = scope.run(() => usePagedList((query, signal) => {
     const response = Promise.withResolvers()
-    requests.push({ query, signal, resolve: response.resolve })
+    requests.push({ query, signal, resolve: response.resolve, reject: response.reject })
     return response.promise
   }))
   return { list, requests }
@@ -71,4 +71,45 @@ test('keeps the latest page and loading state when superseded requests still fin
   assert.deepEqual(list.tableData.value, [21])
   assert.equal(list.total.value, 60)
   assert.equal(list.loading.value, false)
+})
+
+test('restores the displayed page and size after a failure and allows retry', async t => {
+  const { list, requests } = setup(t)
+  const first = list.fetchData(3, 10)
+  respond(requests[0], [21])
+  await first
+
+  const next = list.changePage(2, 20)
+  requests[1].reject(new Error('network'))
+  await next
+  assert.equal(list.page.value, 3)
+  assert.equal(list.pageSize.value, 10)
+  assert.equal(list.total.value, 60)
+  assert.deepEqual(list.tableData.value, [21])
+  assert.equal(list.loading.value, false)
+  list.changePage(3, 10)
+  assert.equal(requests.length, 2)
+
+  const retry = list.changePage(2, 20)
+  respond(requests[2], [21, 22])
+  await retry
+  assert.equal(list.page.value, 2)
+  assert.equal(list.pageSize.value, 20)
+  assert.deepEqual(list.tableData.value, [21, 22])
+})
+
+test('a failed initial page can be retried and an aborted request cannot roll back a newer page', async t => {
+  const { list, requests } = setup(t)
+  const first = list.fetchData()
+  requests[0].reject(new Error('network'))
+  await first
+  const retry = list.changePage(1, 10)
+  const latest = list.changePage(2, 10)
+  requests[1].reject(new Error('aborted'))
+  await retry
+  assert.equal(list.page.value, 2)
+  assert.equal(list.loading.value, true)
+  respond(requests[2], [11])
+  await latest
+  assert.deepEqual(list.tableData.value, [11])
 })

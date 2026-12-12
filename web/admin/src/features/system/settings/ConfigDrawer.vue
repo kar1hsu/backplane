@@ -17,6 +17,7 @@ const form = reactive({
   remark: source?.remark ?? '', enabled: source?.enabled ?? true,
 })
 const dictionary = computed(() => props.dictionaries.find(row => row.id === form.dictionary_id))
+const isRetention = computed(() => form.key === 'log.operation_retain_days')
 const validOptions = computed(() => dictionary.value?.items ?? [])
 const formRef = ref<FormInstance>()
 const saving = ref(false)
@@ -35,9 +36,9 @@ function changeType(next: ConfigType) {
 async function save() {
   if (!props.writable || saving.value || versionConflict.value || !(await formRef.value?.validate().catch(() => false))) return
   error.value = ''
-  const retiringSelection = source && form.type === 'select' && !form.enabled && source.dictionary_id === form.dictionary_id &&
-    form.dictionary_id !== null && form.value === source.value
-  if (!retiringSelection) {
+  const retiring = source && !form.enabled && form.value === source.value && source.dictionary_id === form.dictionary_id &&
+    (isRetention.value || (form.type === 'select' && form.dictionary_id !== null))
+  if (!retiring) {
     if (form.type === 'select' && !dictionary.value) {
       error.value = '请选择已启用的数据字典'
       return
@@ -87,6 +88,7 @@ async function save() {
       </el-form-item>
       <el-form-item label="配置值">
         <ConfigValueInput v-model="form.value" :type="form.type" :options="validOptions" :disabled="!writable || source?.editable === false" />
+        <el-text v-if="isRetention" type="info" size="small">请用 int 类型填写保留天数（0–3650），0 表示关闭自动清理。</el-text>
       </el-form-item>
       <el-form-item label="备注"><el-input v-model="form.remark" type="textarea" :rows="2" maxlength="255" /></el-form-item>
       <div class="pair">

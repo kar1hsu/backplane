@@ -16,6 +16,9 @@ func TestSQLInitialSchema(t *testing.T) {
 		{"sys_config", "enabled"},
 		{"sys_config", "revision"},
 		{"sys_user", "token_version"},
+		{"sys_user", "revision"},
+		{"sys_user", "last_login_at"},
+		{"sys_user", "last_login_ip"},
 		{"sys_operation_log", "resp_params"},
 	} {
 		if !migrator.HasColumn(column.table, column.name) {

@@ -8,9 +8,9 @@ Backplane is a modular Go admin framework. All applications share one Go module 
 
 It provides the infrastructure most admin projects repeatedly rebuild: users and roles, button-level RBAC, automatic policy synchronization, runtime settings, operation auditing, task queues, file uploads, and Docker deployment. Keep the foundation and focus on your business modules.
 
-This guide covers the `main` branch, currently version 2.0.0, and its Element Plus admin panel. This version redesigns the runtime settings list and editor and adds data dictionary management.
+This guide covers Backplane 2.0.0 and its Element Plus admin panel. It includes profile management, user filters, role copying, permission previews, menu-to-API bindings, runtime settings, and data dictionaries.
 
-Use `main` for ongoing development. The `2.0.0` branch remains as a version branch. The [`1.0.0` archive](https://github.com/kar1hsu/backplane/tree/1.0.0) preserves the complete previous codebase and deployment documentation for reference. The current version is still under development; start with an empty database as described below.
+`main` is the default branch. Development for this version takes place on `2.0.0`. The [`1.0.0` archive](https://github.com/kar1hsu/backplane/tree/1.0.0) preserves the complete previous codebase and deployment documentation for reference. The current version is still under development; start with an empty database as described below.
 
 ## Screenshots
 
@@ -35,7 +35,11 @@ The screenshots show a fresh installation with sample users, roles, settings, an
 | --- | --- |
 | ![Element Plus user management](docs/images/users-element-plus.png) | ![Element Plus role management](docs/images/roles-element-plus.png) |
 
-| Menus and button permissions | Operation logs |
+| User permission preview | Changes before saving a menu assignment |
+| --- | --- |
+| ![User permission preview](docs/images/permission-preview-element-plus.png) | ![Changes before saving a menu assignment](docs/images/role-changes-element-plus.png) |
+
+| Menu API bindings | Operation logs |
 | --- | --- |
 | ![Element Plus menu management](docs/images/menus-element-plus.png) | ![Element Plus operation logs](docs/images/operation-logs-element-plus.png) |
 
@@ -95,9 +99,9 @@ docker compose up -d --build --no-deps admin
 
 To build an image separately, run `docker compose build api` or `docker compose build admin` from `deploy`.
 
-The `migrate` job runs versioned SQL for MySQL or PostgreSQL and seeds permissions and the `admin` account. Its initial password comes from `ADMIN_PASSWORD`. If the value is empty, retrieve the generated password with `docker compose logs migrate` after the first migration. Change it after signing in.
+The `migrate` job runs versioned SQL for MySQL or PostgreSQL and seeds permissions and the `admin` account. Its initial password comes from `ADMIN_PASSWORD`. If the value is empty, retrieve the generated password with `docker compose logs migrate` after the first migration. After your first sign-in, open your profile at the top right, change your password, and sign in again.
 
-This version is under development. SQL initializes the current structure directly; it does not upgrade earlier development databases. Each dialect has one `0001_init.sql`, and the complete API catalog, menus, buttons, and role bindings live in the [RBAC bootstrap SQL](apps/migrate/internal/migration/sql/common/bootstrap/rbac.sql). The migration ledger records filenames and checksums. Repeated runs preserve existing accounts and application data. Use an empty database when switching to this initialization layout; export any development data you need to keep first.
+This version is under development. SQL initializes the current structure directly; it does not upgrade earlier development databases. Each dialect has one `0001_init.sql`, and the complete API catalog, menus, buttons, and role bindings live in the [RBAC bootstrap SQL](apps/migrate/internal/migration/sql/common/bootstrap/rbac.sql). The migration ledger records filenames and checksums. Repeated runs preserve existing accounts and application data. This schema adds a user revision, last login time, and last login IP. Development databases initialized with an earlier `0001_init.sql` will fail checksum validation. Back up any data you need and start with a new empty database.
 
 The System Management group lists Runtime Settings, Data Dictionaries, and Operation Logs in that order. Built-in management access is assigned to `admin`; grant other roles access through Role Management.
 
@@ -249,6 +253,25 @@ Recommended workflow:
 3. Define the database schema in `apps/migrate/internal/migration/sql/<dialect>/schema/0001_init.sql` and built-in permissions in `common/bootstrap/rbac.sql`. During development, maintain these complete definitions and verify them against an empty database. The ledger records versions and checksums, so rebuild development databases after changing initialization files. Separate SQL statements with a line containing `-- +statement`.
 4. Add the admin page, route, menu, and permission identifiers.
 5. Link APIs to menus so role assignment can synchronize Casbin policies automatically.
+
+### Users and Role Permissions
+
+- Filter users by username, phone number, role, or status. The list shows the most recent successful login time and IP. Editing sends only changed fields. Administrators can reset passwords separately. Changing your own password from the profile requires your current password.
+- Search registered pages in the menu editor or type a custom route. Move children before converting their parent to a button. Super administrators can link and unlink APIs.
+- To copy a role, enter a new name and code. Role creation, menu and button assignments, and policy generation run in one transaction. Direct API grants and super administrator status are excluded. Review added and removed items before saving menu assignments.
+- Preview the navigation and buttons granted by enabled roles. The API tab respects the operator's permission to read rules. Casbin does not track how each grant was created. A menu match means the method and path coincide with a menu binding.
+
+Custom clients need to send the following fields. Responses retain the `{ code, message, data }` format.
+
+| Endpoint | Request contract |
+| --- | --- |
+| `PUT /admin/users/:id` | Send the user’s `revision` and changed fields. A password reset sends only `revision` and `password`. |
+| `PUT /admin/profile` and `PUT /admin/profile/password` | Use the `revision` from `GET /admin/profile`. Profile updates accept `nickname` and `avatar`. Password changes take `old_password` and `new_password`. |
+| `PUT /admin/configs` | Each entry in `items` requires `id`, `key`, `revision`, and `value`. A conflict rolls back the entire batch. |
+| `POST /admin/roles` | Optional `menu_ids`. Assigning a nonempty list requires permission to assign menus. |
+| `GET /admin/roles/:id?preview=1` | Returns the role and its menus, plus effective `api_rules` when applicable and permitted. |
+
+On business code `409`, reload and review the latest values before submitting again. Set `log.operation_retain_days` to an integer from 0 to 3650. An absent or disabled setting or a value of 0 skips cleanup. The Worker reads the database before deleting any logs. A read failure or invalid value returns an error so the queue can retry.
 
 ### Typed Requests and Task Operations
 

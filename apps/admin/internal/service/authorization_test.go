@@ -96,7 +96,7 @@ func TestRoleAndAPIInputLimits(t *testing.T) {
 		"API update":    f.apis.Update(ctx, superAdmin, stored.ID, update),
 		"direct path":   f.roles.SetAPIs(ctx, superAdmin, role.ID, direct.APIs),
 		"direct method": f.roles.SetAPIs(ctx, superAdmin, role.ID, []RoleAPIItem{{Path: "/test", Method: "TRACE"}}),
-		"role code":     f.roles.Create(ctx, roleReq),
+		"role code":     f.roles.Create(ctx, superAdmin, roleReq),
 	} {
 		if err == nil {
 			t.Errorf("%s accepted invalid input", name)

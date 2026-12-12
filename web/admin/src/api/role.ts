@@ -16,7 +16,11 @@ export interface RoleRecord extends RoleFields {
   updated_at: string
 }
 
-export type CreateRoleBody = Pick<RoleFields, 'name' | 'code'> & Partial<Omit<RoleFields, 'name' | 'code'>>
+export interface RolePreviewRecord extends RoleRecord {
+  api_rules: { method: string; path: string; menu_match: boolean }[] | null
+}
+
+export type CreateRoleBody = Pick<RoleFields, 'name' | 'code'> & Partial<Omit<RoleFields, 'name' | 'code'>> & { menu_ids?: number[] }
 export type UpdateRoleBody = Partial<Omit<RoleFields, 'code'>>
 
 export function getRoleList(params: PageQuery, signal?: AbortSignal) {
@@ -27,8 +31,12 @@ export function getAllRoles() {
   return request.get<RoleRecord[]>('/admin/roles/all')
 }
 
-export function getRoleById(id: number) {
-  return request.get<RoleRecord>(`/admin/roles/${id}`)
+export function getRoleById(id: number, signal?: AbortSignal) {
+  return request.get<RoleRecord>(`/admin/roles/${id}`, { signal })
+}
+
+export function getRolePreview(id: number, signal?: AbortSignal) {
+  return request.get<RolePreviewRecord>(`/admin/roles/${id}`, { params: { preview: 1 }, signal })
 }
 
 export function createRole(data: CreateRoleBody) {

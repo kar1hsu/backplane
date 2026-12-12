@@ -12,7 +12,7 @@ interface MenuFields {
   status: number
 }
 
-interface MenuAPI {
+export interface MenuAPI {
   id: number
   path: string
   method: string
@@ -35,6 +35,14 @@ export type UpdateMenuBody = Partial<MenuFields> & { api_ids?: number[] }
 
 export function getMenuTree() {
   return request.get<MenuNode[]>('/admin/menus/tree')
+}
+
+export function getMenuById(id: number, signal?: AbortSignal) {
+  return request.get<MenuNode>(`/admin/menus/${id}`, { signal })
+}
+
+export function getAllMenuAPIs(signal?: AbortSignal) {
+  return request.get<MenuAPI[]>('/admin/apis/all', { signal })
 }
 
 export function createMenu(data: CreateMenuBody) {

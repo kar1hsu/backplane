@@ -26,6 +26,14 @@ export function getProfile() {
   return request.get<UserRecord>('/admin/profile')
 }
 
+export function updateProfile(data: Pick<UserRecord, 'revision' | 'nickname' | 'avatar'>) {
+  return request.put<null>('/admin/profile', data)
+}
+
+export function changePassword(data: { revision: number; old_password: string; new_password: string }) {
+  return request.put<null>('/admin/profile/password', data)
+}
+
 export function getUserMenuTree() {
   return request.get<MenuNode[]>('/admin/menus/user')
 }

@@ -129,7 +129,9 @@ async function saveBatch() {
   }
   saving.value = true
   try {
-    await batchUpdateConfigs(changes.value.map(row => ({ key: row.key, value: drafts.value[row.id], revision: row.revision })))
+    await batchUpdateConfigs(changes.value.map(row => ({
+      id: row.id, key: row.key, value: drafts.value[row.id], revision: row.revision,
+    })))
     ElMessage.success('修改已保存')
     endBatch()
     await load()

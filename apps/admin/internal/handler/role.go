@@ -26,8 +26,8 @@ func (h *RoleHandler) Create(c *gin.Context) {
 		response.Fail(c, errcode.ErrParam, "参数错误: "+err.Error())
 		return
 	}
-	if err := h.svc.Create(c.Request.Context(), &req); err != nil {
-		response.Fail(c, errcode.ErrServer, err.Error())
+	if err := h.svc.Create(c.Request.Context(), operatorFrom(c), &req); err != nil {
+		failWith(c, err)
 		return
 	}
 	response.OK(c, nil)
@@ -37,6 +37,15 @@ func (h *RoleHandler) GetByID(c *gin.Context) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
 		response.Fail(c, errcode.ErrParam, "参数错误")
+		return
+	}
+	if c.Query("preview") == "1" {
+		preview, err := h.svc.Preview(c.Request.Context(), operatorFrom(c), uint(id))
+		if err != nil {
+			failLookup(h.log, c, err, errcode.ErrRoleNotFound, "角色不存在")
+			return
+		}
+		response.OK(c, preview)
 		return
 	}
 	role, err := h.svc.GetByID(c.Request.Context(), uint(id))

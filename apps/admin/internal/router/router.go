@@ -44,6 +44,8 @@ func (routes Routes) RegisterRoutes(rg *gin.RouterGroup) {
 	{
 		authenticated.POST("/logout", routes.Auth.Logout)
 		authenticated.GET("/profile", routes.Auth.GetProfile)
+		authenticated.PUT("/profile", routes.Audit, routes.Auth.UpdateProfile)
+		authenticated.PUT("/profile/password", routes.Audit, routes.Auth.ChangePassword)
 		authenticated.GET("/permissions", routes.Auth.GetPermissions)
 		authenticated.GET("/menus/user", routes.Menus.GetUserMenuTree)
 		authenticated.GET("/roles/all", routes.Roles.ListAll)

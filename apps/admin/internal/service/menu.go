@@ -158,6 +158,15 @@ func (s *MenuService) Update(ctx context.Context, op Operator, id uint, req *Upd
 			values["sort"] = *req.Sort
 		}
 		if req.Type != nil {
+			if *req.Type == 2 && menu.Type != 2 {
+				hasChildren, err := s.menuRepo.HasChildren(ctx, id)
+				if err != nil {
+					return policyChange{}, err
+				}
+				if hasChildren {
+					return policyChange{}, errors.New("请先移走子项，再将菜单改为按钮")
+				}
+			}
 			values["type"] = *req.Type
 		}
 		if req.Visible != nil {

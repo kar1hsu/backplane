@@ -34,10 +34,10 @@ func TestPasswordMinimumSettingValidation(t *testing.T) {
 	}); err == nil {
 		t.Fatal("update accepted an impossible minimum")
 	}
-	if err := f.configs.BatchUpdate(ctx, []ConfigItem{{Key: record.Key, Value: "0", Revision: record.Revision}}); err == nil {
+	if err := f.configs.BatchUpdate(ctx, []ConfigItem{{ID: record.ID, Key: record.Key, Value: "0", Revision: record.Revision}}); err == nil {
 		t.Fatal("batch update accepted a minimum below the floor")
 	}
-	if err := f.configs.BatchUpdate(ctx, []ConfigItem{{Key: record.Key, Value: "72", Revision: record.Revision}}); err != nil {
+	if err := f.configs.BatchUpdate(ctx, []ConfigItem{{ID: record.ID, Key: record.Key, Value: "72", Revision: record.Revision}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.users.checkPasswordLength(ctx, strings.Repeat("a", 71)); err == nil {

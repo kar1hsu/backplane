@@ -31,7 +31,7 @@
         </el-table-column>
         <el-table-column label="操作" width="220" fixed="right">
           <template #default="{ row }">
-            <el-button v-if="userStore.hasPermission('system:menu:add')" link type="primary" @click="openDialog(undefined, row.id)">新增子项</el-button>
+            <el-button v-if="row.type !== 2 && userStore.hasPermission('system:menu:add')" link type="primary" @click="openDialog(undefined, row.id)">新增子项</el-button>
             <el-button v-if="userStore.hasPermission('system:menu:edit')" link type="primary" @click="openDialog(row)">编辑</el-button>
             <el-popconfirm v-if="userStore.hasPermission('system:menu:delete')" title="确认删除？" @confirm="handleDelete(row.id)">
               <template #reference>
@@ -43,7 +43,7 @@
       </el-table>
     </el-card>
 
-    <el-dialog v-model="dialogVisible" :title="form.id ? '编辑菜单' : '新增菜单'" width="580px" destroy-on-close>
+    <el-dialog v-model="dialogVisible" :title="form.id ? '编辑菜单' : '新增菜单'" width="min(580px, 94vw)" top="8vh" destroy-on-close>
       <el-form ref="formRef" :model="form" :rules="rules" label-width="90px">
         <el-form-item label="上级菜单">
           <el-tree-select
@@ -61,20 +61,62 @@
           <el-radio-group v-model="form.type">
             <el-radio :value="0">目录</el-radio>
             <el-radio :value="1">菜单</el-radio>
-            <el-radio :value="2">按钮</el-radio>
+            <el-radio :value="2" :disabled="hasChildren">按钮</el-radio>
           </el-radio-group>
+          <span v-if="hasChildren" class="form-hint">改为按钮前请先移走子项</span>
         </el-form-item>
         <el-form-item label="菜单名称" prop="name">
           <el-input v-model="form.name" />
         </el-form-item>
         <el-form-item label="路由路径">
-          <el-input v-model="form.path" />
+          <el-autocomplete
+            v-if="form.type === 1"
+            v-model="form.path"
+            :fetch-suggestions="suggestPages"
+            :debounce="0"
+            clearable
+            placeholder="搜索页面名称或输入自定义路径"
+            style="width: 100%"
+          >
+            <template #default="{ item }">
+              <span>{{ item.title }}</span>
+              <span class="form-hint">{{ item.value }}</span>
+            </template>
+          </el-autocomplete>
+          <el-input v-else v-model="form.path" />
+          <span v-if="unknownPage" class="path-warning">此路径尚未注册，当前访问会显示 404</span>
         </el-form-item>
         <el-form-item label="图标">
           <el-input v-model="form.icon" />
         </el-form-item>
         <el-form-item label="权限标识" v-if="form.type === 2">
           <el-input v-model="form.permission" />
+        </el-form-item>
+        <el-form-item v-if="userStore.isSuperAdmin" label="关联 API">
+          <template v-if="!apiLoading && originalAPIIds === null">
+            <span>加载失败，保存时将保留原关联</span>
+            <el-button link type="primary" @click="apiRetry++">重新加载</el-button>
+          </template>
+          <el-select
+            v-else
+            v-model="selectedAPIIds"
+            multiple
+            filterable
+            clearable
+            collapse-tags
+            collapse-tags-tooltip
+            :max-collapse-tags="2"
+            :disabled="apiLoading"
+            :placeholder="apiLoading ? '正在加载关联 API' : '按模块、操作、方法或路径搜索'"
+            style="width: 100%"
+          >
+            <el-option
+              v-for="api in apiOptions"
+              :key="api.id"
+              :value="api.id"
+              :label="[api.group, api.description, api.method, api.path].filter(Boolean).join(' ')"
+            />
+          </el-select>
         </el-form-item>
         <el-form-item label="排序">
           <el-input-number v-model="form.sort" :min="0" />
@@ -100,32 +142,41 @@
       </el-form>
       <template #footer>
         <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="submitLoading" @click="handleSubmit">确定</el-button>
+        <el-button type="primary" :loading="submitLoading" :disabled="apiLoading" @click="handleSubmit">确定</el-button>
       </template>
     </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage, type FormInstance } from 'element-plus'
-import { getMenuTree, createMenu, updateMenu, deleteMenu } from '@/api/menu'
+import { getMenuTree, getMenuById, getAllMenuAPIs, createMenu, updateMenu, deleteMenu, type MenuNode, type MenuAPI } from '@/api/menu'
 import { useUserStore } from '@/store/user'
 import { resolveIcon } from '@/utils/icons'
+import { menuAPIChanges, suggestMenuPages } from './menu-editor'
 
 defineOptions({ name: 'SystemMenu' })
 
 const userStore = useUserStore()
+const router = useRouter()
 
 const loading = ref(false)
 const submitLoading = ref(false)
 const dialogVisible = ref(false)
+const hasChildren = ref(false)
 const formRef = ref<FormInstance>()
-const treeData = ref<any[]>([])
+const treeData = ref<MenuNode[]>([])
+const apiOptions = ref<MenuAPI[]>([])
+const selectedAPIIds = ref<number[]>([])
+const originalAPIIds = ref<number[] | null>(null)
+const apiLoading = ref(false)
+const apiRetry = ref(0)
 
 // A menu cannot move under itself, one of its descendants or a button; the
 // backend rejects those too, this just keeps them out of the picker.
-function toParentOptions(nodes: any[], selfId: number, insideSelf = false): any[] {
+function toParentOptions(nodes: MenuNode[], selfId: number, insideSelf = false): MenuNode[] {
   return nodes.map((node) => {
     const blocked = insideSelf || (selfId !== 0 && node.id === selfId)
     return {
@@ -146,6 +197,40 @@ const defaultForm = {
 }
 const form = reactive({ ...defaultForm })
 
+function suggestPages(query: string) {
+  return suggestMenuPages(router.getRoutes(), query)
+}
+
+const unknownPage = computed(() => form.type === 1 && !!form.path && router.resolve(form.path).name === 'NotFound')
+
+watch([dialogVisible, () => userStore.isSuperAdmin, apiRetry], async ([visible, isAdmin], _, onCleanup) => {
+  apiOptions.value = []
+  selectedAPIIds.value = []
+  originalAPIIds.value = null
+  apiLoading.value = false
+  if (!visible || !isAdmin) return
+
+  // The tree omits API associations. Load the fresh detail for this dialog
+  // and cancel both requests on close to avoid mixing two menus' selections.
+  const request = new AbortController()
+  onCleanup(() => request.abort())
+  apiLoading.value = true
+  try {
+    const [options, detail] = await Promise.all([
+      getAllMenuAPIs(request.signal),
+      form.id ? getMenuById(form.id, request.signal) : undefined,
+    ])
+    if (request.signal.aborted) return
+    apiOptions.value = options.data || []
+    originalAPIIds.value = (detail?.data.apis || []).map(api => api.id)
+    selectedAPIIds.value = [...originalAPIIds.value]
+  } catch {
+    // The API client reports the error. Keep api_ids unset until a retry succeeds.
+  } finally {
+    if (!request.signal.aborted) apiLoading.value = false
+  }
+})
+
 const rules = {
   name: [{ required: true, message: '请输入菜单名称', trigger: 'blur' }],
 }
@@ -153,14 +238,15 @@ const rules = {
 async function fetchData() {
   loading.value = true
   try {
-    const res: any = await getMenuTree()
+    const res = await getMenuTree()
     treeData.value = res.data || []
   } finally {
     loading.value = false
   }
 }
 
-function openDialog(row?: any, parentId?: number) {
+function openDialog(row?: MenuNode, parentId?: number) {
+  hasChildren.value = !!row?.children?.length
   Object.assign(form, { ...defaultForm })
   if (row) {
     Object.assign(form, {
@@ -174,18 +260,26 @@ function openDialog(row?: any, parentId?: number) {
   dialogVisible.value = true
 }
 
+async function refreshMenus() {
+  await Promise.allSettled([fetchData(), userStore.fetchMenus(), userStore.fetchPermissions()])
+}
+
 async function handleSubmit() {
+  if (apiLoading.value || submitLoading.value) return
   await formRef.value?.validate()
   submitLoading.value = true
   try {
-    if (form.id) {
-      await updateMenu(form.id, form)
+    const { id, ...fields } = form
+    const changes = userStore.isSuperAdmin ? menuAPIChanges(originalAPIIds.value, selectedAPIIds.value) : {}
+    const body = { ...fields, ...changes }
+    if (id) {
+      await updateMenu(id, body)
     } else {
-      await createMenu(form)
+      await createMenu(body)
     }
     ElMessage.success('操作成功')
     dialogVisible.value = false
-    fetchData()
+    await refreshMenus()
   } finally {
     submitLoading.value = false
   }
@@ -194,8 +288,21 @@ async function handleSubmit() {
 async function handleDelete(id: number) {
   await deleteMenu(id)
   ElMessage.success('删除成功')
-  fetchData()
+  await refreshMenus()
 }
 
 onMounted(() => fetchData())
 </script>
+
+<style scoped>
+.form-hint {
+  margin-left: 12px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+.path-warning {
+  font-size: 12px;
+  color: var(--el-color-warning-dark-2);
+  line-height: 20px;
+}
+</style>

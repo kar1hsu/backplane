@@ -32,12 +32,16 @@
         <div class="header-right">
           <el-dropdown @command="handleCommand">
             <span class="user-info">
-              <el-icon><Avatar /></el-icon>
+              <el-avatar v-if="userStore.userInfo?.avatar" :src="userStore.userInfo.avatar" :size="26">
+                <el-icon><Avatar /></el-icon>
+              </el-avatar>
+              <el-icon v-else><Avatar /></el-icon>
               {{ userStore.userInfo?.nickname || userStore.userInfo?.username || '管理员' }}
             </span>
             <template #dropdown>
               <el-dropdown-menu>
-                <el-dropdown-item command="logout">退出登录</el-dropdown-item>
+                <el-dropdown-item command="profile">个人中心</el-dropdown-item>
+                <el-dropdown-item command="logout" divided>退出登录</el-dropdown-item>
               </el-dropdown-menu>
             </template>
           </el-dropdown>
@@ -53,6 +57,7 @@
       </el-main>
     </el-container>
   </el-container>
+  <ProfileDialog v-if="profileOpen" @close="profileOpen = false" />
 </template>
 
 <script setup lang="ts">
@@ -63,12 +68,14 @@ import { useUserStore } from '@/store/user'
 import { useTabStore } from '@/store/tab'
 import TabBar from './TabBar.vue'
 import MenuItem from './MenuItem.vue'
+import ProfileDialog from './ProfileDialog.vue'
 
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
 const tabStore = useTabStore()
 const isCollapse = ref(false)
+const profileOpen = ref(false)
 const refreshing = ref<string>()
 const cachedNames = computed(() => tabStore.cachedNames().filter(name => name !== refreshing.value))
 
@@ -98,6 +105,7 @@ onMounted(async () => {
 })
 
 async function handleCommand(command: string) {
+  if (command === 'profile') profileOpen.value = true
   if (command === 'logout') {
     await userStore.logout()
     tabStore.closeAll()

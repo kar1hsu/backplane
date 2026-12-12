@@ -3,6 +3,8 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
 	"unicode/utf8"
 
 	"github.com/casbin/casbin/v2"
@@ -24,11 +26,12 @@ func NewRoleService(roleRepo *repository.RoleRepo, menuRepo *repository.MenuRepo
 }
 
 type CreateRoleRequest struct {
-	Name   string `json:"name" binding:"required"`
-	Code   string `json:"code" binding:"required,max=64"`
-	Sort   int    `json:"sort"`
-	Status *int8  `json:"status" binding:"omitempty,oneof=0 1"`
-	Remark string `json:"remark"`
+	Name    string `json:"name" binding:"required"`
+	Code    string `json:"code" binding:"required,max=64"`
+	Sort    int    `json:"sort"`
+	Status  *int8  `json:"status" binding:"omitempty,oneof=0 1"`
+	Remark  string `json:"remark"`
+	MenuIDs []uint `json:"menu_ids"`
 }
 
 // UpdateRoleRequest: nil fields are left unchanged; a non-nil empty remark
@@ -53,7 +56,7 @@ type RoleAPIItem struct {
 	Method string `json:"method" binding:"required,max=16,oneof=GET POST PUT DELETE PATCH get post put delete patch"`
 }
 
-func (s *RoleService) Create(ctx context.Context, req *CreateRoleRequest) error {
+func (s *RoleService) Create(ctx context.Context, op Operator, req *CreateRoleRequest) error {
 	if req.Code == "" || utf8.RuneCountInString(req.Code) > 64 {
 		return errors.New("角色编码须为 1–64 个字符")
 	}
@@ -80,7 +83,7 @@ func (s *RoleService) Create(ctx context.Context, req *CreateRoleRequest) error 
 		Status: status,
 		Remark: req.Remark,
 	}
-	return s.roleRepo.Transaction(ctx, func(ctx context.Context) error {
+	insert := func(ctx context.Context) error {
 		if err := s.roleRepo.Create(ctx, role); err != nil {
 			if errors.Is(err, gorm.ErrDuplicatedKey) {
 				return errors.New("角色编码已存在")
@@ -93,11 +96,90 @@ func (s *RoleService) Create(ctx context.Context, req *CreateRoleRequest) error 
 			return s.roleRepo.UpdateColumns(ctx, role.ID, map[string]any{"status": status})
 		}
 		return nil
+	}
+	if len(req.MenuIDs) == 0 {
+		return s.roleRepo.Transaction(ctx, insert)
+	}
+	// POST /roles alone must not grant the separate right to assign menus.
+	// Check the new ID against the staged rules inside the same transaction.
+	return s.policies.update(ctx, func(ctx context.Context, enforcer *casbin.Enforcer) error {
+		if err := insert(ctx); err != nil {
+			return err
+		}
+		allowed, err := roleEndpointAllowed(op, enforcer.Enforce, http.MethodPut, fmt.Sprintf("/admin/roles/%d/menus", role.ID))
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return forbidden("无权分配角色菜单")
+		}
+		return s.setMenus(ctx, op, enforcer, role, req.MenuIDs)
 	})
+}
+
+func roleEndpointAllowed(op Operator, enforce func(...any) (bool, error), method, path string) (bool, error) {
+	if op.IsSuperAdmin() {
+		return true, nil
+	}
+	for _, code := range op.RoleCodes {
+		if ok, err := enforce(code, path, method); err != nil || ok {
+			return ok, err
+		}
+	}
+	return false, nil
 }
 
 func (s *RoleService) GetByID(ctx context.Context, id uint) (*model.SysRole, error) {
 	return s.roleRepo.GetByID(ctx, id)
+}
+
+type RolePreview struct {
+	*model.SysRole
+	// nil means the rules aren't visible or applicable, [] means no grants.
+	APIRules []RolePreviewRule `json:"api_rules"`
+}
+
+type RolePreviewRule struct {
+	RoleAPIItem
+	MenuMatch bool `json:"menu_match"`
+}
+
+func (s *RoleService) Preview(ctx context.Context, op Operator, id uint) (*RolePreview, error) {
+	allowed, err := roleEndpointAllowed(op, s.policies.enforcer.Enforce, http.MethodGet, fmt.Sprintf("/admin/roles/%d/apis", id))
+	if err != nil {
+		return nil, err
+	}
+	preload := "Menus"
+	if allowed {
+		preload = "Menus.APIs"
+	}
+	role, err := s.roleRepo.BaseRepo.GetByID(ctx, id, preload)
+	if err != nil {
+		return nil, err
+	}
+	preview := &RolePreview{SysRole: role}
+	if !allowed {
+		return preview, nil
+	}
+	// A direct assignment replaces all menu-derived rules. Casbin stores no
+	// provenance, so compare actual grants with enabled menus by exact key.
+	matches := make(map[RoleAPIItem]bool)
+	for i, menu := range role.Menus {
+		if menu.Status == 1 {
+			for _, api := range menu.APIs {
+				matches[RoleAPIItem{Path: api.Path, Method: api.Method}] = true
+			}
+		}
+		role.Menus[i].APIs = nil
+	}
+	if role.Status == 1 && role.Code != model.SuperAdminRoleCode {
+		rules := s.roleAPIs(role.Code)
+		preview.APIRules = make([]RolePreviewRule, 0, len(rules))
+		for _, rule := range rules {
+			preview.APIRules = append(preview.APIRules, RolePreviewRule{RoleAPIItem: rule, MenuMatch: matches[rule]})
+		}
+	}
+	return preview, nil
 }
 
 func (s *RoleService) Update(ctx context.Context, op Operator, id uint, req *UpdateRoleRequest) error {
@@ -174,37 +256,41 @@ func (s *RoleService) SetMenus(ctx context.Context, op Operator, roleID uint, me
 		if err != nil {
 			return notFoundOr(err, "角色不存在")
 		}
-		if err := checkRoleWritable(op, role); err != nil {
-			return err
-		}
-		if !op.IsSuperAdmin() {
-			owned, err := s.roleRepo.GetMenuIDsByCodes(ctx, op.RoleCodes)
-			if err != nil {
-				return err
-			}
-			ownedSet := make(map[uint]struct{}, len(owned))
-			for _, id := range owned {
-				ownedSet[id] = struct{}{}
-			}
-			for _, id := range menuIDs {
-				if _, ok := ownedSet[id]; !ok {
-					return forbidden("只能分配自己拥有的菜单权限")
-				}
-			}
-		}
-
-		menuIDs = uniqueIDs(menuIDs)
-		if n, err := s.menuRepo.CountIDs(ctx, menuIDs); err != nil {
-			return err
-		} else if n != int64(len(menuIDs)) {
-			return errors.New("菜单不存在")
-		}
-
-		if err := s.roleRepo.SetMenus(ctx, roleID, menuIDs); err != nil {
-			return err
-		}
-		return s.policies.rebuildRolePolicies(ctx, enforcer, []model.SysRole{*role})
+		return s.setMenus(ctx, op, enforcer, role, menuIDs)
 	})
+}
+
+func (s *RoleService) setMenus(ctx context.Context, op Operator, enforcer *casbin.Enforcer, role *model.SysRole, menuIDs []uint) error {
+	if err := checkRoleWritable(op, role); err != nil {
+		return err
+	}
+	if !op.IsSuperAdmin() {
+		owned, err := s.roleRepo.GetMenuIDsByCodes(ctx, op.RoleCodes)
+		if err != nil {
+			return err
+		}
+		ownedSet := make(map[uint]struct{}, len(owned))
+		for _, id := range owned {
+			ownedSet[id] = struct{}{}
+		}
+		for _, id := range menuIDs {
+			if _, ok := ownedSet[id]; !ok {
+				return forbidden("只能分配自己拥有的菜单权限")
+			}
+		}
+	}
+
+	menuIDs = uniqueIDs(menuIDs)
+	if n, err := s.menuRepo.CountIDs(ctx, menuIDs); err != nil {
+		return err
+	} else if n != int64(len(menuIDs)) {
+		return errors.New("菜单不存在")
+	}
+
+	if err := s.roleRepo.SetMenus(ctx, role.ID, menuIDs); err != nil {
+		return err
+	}
+	return s.policies.rebuildRolePolicies(ctx, enforcer, []model.SysRole{*role})
 }
 
 // SetAPIs grants raw API rules, bypassing menus, so it is super-admin only.
@@ -279,12 +365,16 @@ func (s *RoleService) GetAPIs(ctx context.Context, roleID uint) ([]RoleAPIItem, 
 		return nil, notFoundOr(err, "角色不存在")
 	}
 
-	policies := s.policies.enforcer.GetFilteredPolicy(0, role.Code)
+	return s.roleAPIs(role.Code), nil
+}
+
+func (s *RoleService) roleAPIs(code string) []RoleAPIItem {
+	policies := s.policies.enforcer.GetFilteredPolicy(0, code)
 	items := make([]RoleAPIItem, 0, len(policies))
 	for _, p := range policies {
 		if len(p) >= 3 {
 			items = append(items, RoleAPIItem{Path: p[1], Method: p[2]})
 		}
 	}
-	return items, nil
+	return items
 }

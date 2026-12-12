@@ -21,6 +21,7 @@ export interface ConfigRecord extends ConfigFields {
   revision: number
 }
 export interface ConfigChange {
+  id: number
   key: string
   value: string
   revision: number

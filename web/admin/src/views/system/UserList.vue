@@ -1,165 +1,155 @@
-<template>
-  <div>
-    <el-card>
-      <template #header>
-        <div style="display: flex; justify-content: space-between; align-items: center">
-          <span>用户管理</span>
-          <el-button v-if="userStore.hasPermission('system:user:add')" type="primary" @click="openDialog()">新增用户</el-button>
-        </div>
-      </template>
-      <el-table :data="tableData" v-loading="loading" stripe>
-        <el-table-column prop="id" label="ID" width="80" />
-        <el-table-column prop="username" label="用户名" width="140" />
-        <el-table-column prop="nickname" label="昵称" width="140" />
-        <el-table-column prop="email" label="邮箱" />
-        <el-table-column prop="phone" label="手机号" width="140" />
-        <el-table-column label="角色" width="180">
-          <template #default="{ row }">
-            <el-tag v-for="r in row.roles" :key="r.id" size="small" style="margin-right: 4px">{{ r.name }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="状态" width="80">
-          <template #default="{ row }">
-            <el-tag :type="row.status === 1 ? 'success' : 'danger'">{{ row.status === 1 ? '正常' : '禁用' }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column v-if="userStore.hasPermission('system:user:edit') || userStore.hasPermission('system:user:delete')" label="操作" width="180" fixed="right">
-          <template #default="{ row }">
-            <el-button v-if="userStore.hasPermission('system:user:edit')" link type="primary" @click="openDialog(row)">编辑</el-button>
-            <el-popconfirm v-if="userStore.hasPermission('system:user:delete')" title="确认删除？" @confirm="handleDelete(row.id)">
-              <template #reference>
-                <el-button link type="danger">删除</el-button>
-              </template>
-            </el-popconfirm>
-          </template>
-        </el-table-column>
-      </el-table>
-      <div style="margin-top: 16px; display: flex; justify-content: flex-end">
-        <el-pagination
-          v-model:current-page="page"
-          v-model:page-size="pageSize"
-          :total="total"
-          :page-sizes="[10, 20, 50]"
-          layout="total, sizes, prev, pager, next"
-          @change="changePage"
-        />
-      </div>
-    </el-card>
-
-    <el-dialog v-model="dialogVisible" :title="form.id ? '编辑用户' : '新增用户'" width="500px" destroy-on-close>
-      <el-form ref="formRef" :model="form" :rules="rules" label-width="80px">
-        <el-form-item label="用户名" prop="username">
-          <el-input v-model="form.username" :disabled="!!form.id" />
-        </el-form-item>
-        <el-form-item label="密码" :prop="form.id ? '' : 'password'">
-          <el-input v-model="form.password" type="password" show-password :placeholder="form.id ? '留空则不修改' : ''" />
-        </el-form-item>
-        <el-form-item label="昵称">
-          <el-input v-model="form.nickname" />
-        </el-form-item>
-        <el-form-item label="邮箱">
-          <el-input v-model="form.email" />
-        </el-form-item>
-        <el-form-item label="手机号">
-          <el-input v-model="form.phone" />
-        </el-form-item>
-        <el-form-item label="角色">
-          <el-select v-model="form.role_ids" multiple placeholder="请选择角色" style="width: 100%">
-            <el-option v-for="r in allRoles" :key="r.id" :label="r.name" :value="r.id" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="状态">
-          <el-radio-group v-model="form.status">
-            <el-radio :value="1">正常</el-radio>
-            <el-radio :value="0">禁用</el-radio>
-          </el-radio-group>
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="submitLoading" @click="handleSubmit">确定</el-button>
-      </template>
-    </el-dialog>
-  </div>
-</template>
-
 <script setup lang="ts">
-import { ref, reactive, onMounted } from 'vue'
-import { ElMessage, type FormInstance } from 'element-plus'
-import { getUserList, createUser, updateUser, deleteUser } from '@/api/user'
-import { getAllRoles } from '@/api/role'
+import { computed, onActivated, onMounted, reactive, ref, shallowRef, watch } from 'vue'
+import { ElMessage } from 'element-plus'
+import { getUserList, deleteUser, type UserFilter, type UserRecord } from '@/api/user'
+import { getAllRoles, type RoleRecord } from '@/api/role'
 import { useUserStore } from '@/store/user'
 import { usePagedList } from '@/utils/paged-list'
+import UserEditor from './UserEditor.vue'
+import RolePermissionPreview from './RolePermissionPreview.vue'
 
 defineOptions({ name: 'SystemUser' })
 
 const userStore = useUserStore()
+const filter = reactive<UserFilter>({})
+let applied: UserFilter = {}
+const { page, pageSize, tableData, total, loading, fetchData, changePage } = usePagedList(
+  (query, signal) => getUserList({ ...query, ...applied }, signal),
+)
+const roles = shallowRef<RoleRecord[]>([])
+const editor = shallowRef<{ user?: UserRecord; resetPassword: boolean }>()
+const permissionPreview = ref<InstanceType<typeof RolePermissionPreview>>()
+const mayEdit = computed(() => userStore.hasPermission('system:user:edit'))
+const mayDelete = computed(() => userStore.hasPermission('system:user:delete'))
+const mayPreview = computed(() => userStore.hasPermission('system:role:query') || userStore.hasPermission('system:role:edit'))
 
-const { page, pageSize, tableData, total, loading, fetchData, changePage } = usePagedList(getUserList)
-const submitLoading = ref(false)
-const dialogVisible = ref(false)
-const formRef = ref<FormInstance>()
-const allRoles = ref<any[]>([])
-
-const defaultForm = { id: 0, username: '', password: '', nickname: '', email: '', phone: '', status: 1, role_ids: [] as number[] }
-const form = reactive({ ...defaultForm })
-
-const rules = {
-  username: [{ required: true, message: '请输入用户名', trigger: 'blur' }],
-  password: [{ required: true, message: '请输入密码', trigger: 'blur' }],
+function search(reset = false) {
+  if (reset) Object.assign(filter, { username: '', phone: '', role_id: undefined, status: undefined })
+  applied = { ...filter }
+  void fetchData(1)
 }
 
 async function fetchRoles() {
-  try {
-    const res: any = await getAllRoles()
-    allRoles.value = res.data || []
-  } catch { /* ignore */ }
+  const { data } = await getAllRoles()
+  roles.value = data ?? []
 }
 
-function openDialog(row?: any) {
-  Object.assign(form, defaultForm)
-  if (row) {
-    Object.assign(form, {
-      id: row.id,
-      username: row.username,
-      nickname: row.nickname,
-      email: row.email,
-      phone: row.phone,
-      status: row.status,
-      role_ids: (row.roles || []).map((r: any) => r.id),
-      password: '',
-    })
-  }
-  dialogVisible.value = true
+function isAdmin(user: UserRecord) {
+  return user.roles?.some(role => role.code === 'admin')
 }
 
-async function handleSubmit() {
-  await formRef.value?.validate()
-  submitLoading.value = true
-  try {
-    if (form.id) {
-      const data: any = { ...form }
-      if (!data.password) delete data.password
-      await updateUser(form.id, data)
-    } else {
-      await createUser(form)
-    }
-    ElMessage.success('操作成功')
-    dialogVisible.value = false
-    fetchData()
-  } finally {
-    submitLoading.value = false
-  }
+function canEdit(user: UserRecord) {
+  return mayEdit.value && (userStore.isSuperAdmin || !isAdmin(user))
 }
 
-async function handleDelete(id: number) {
-  await deleteUser(id)
-  ElMessage.success('删除成功')
-  fetchData()
+function canDelete(user: UserRecord) {
+  return mayDelete.value && user.id !== userStore.userInfo?.id && !isAdmin(user)
 }
 
-onMounted(() => {
-  fetchData()
-  fetchRoles()
+function afterSave() {
+  const created = !editor.value?.user
+  editor.value = undefined
+  if (created) search(true)
+  else void fetchData()
+}
+
+async function remove(user: UserRecord) {
+  await deleteUser(user.id)
+  ElMessage.success('用户已删除')
+  await fetchData(tableData.value.length === 1 && page.value > 1 ? page.value - 1 : page.value)
+}
+
+// Keep the signed-in user's row in sync after saving the personal profile.
+watch(() => userStore.userInfo, user => {
+  if (user) tableData.value = tableData.value.map(row => row.id === user.id ? user : row)
 })
+onMounted(() => fetchData())
+onActivated(() => fetchRoles().catch(() => {}))
 </script>
+
+<template>
+  <el-card>
+    <template #header>
+      <div class="header">
+        <span>用户管理</span>
+        <el-button v-if="userStore.hasPermission('system:user:add')" type="primary" @click="editor = { resetPassword: false }">新增用户</el-button>
+      </div>
+    </template>
+    <el-form inline :model="filter" @submit.prevent="search()">
+      <el-form-item label="用户名"><el-input v-model.trim="filter.username" clearable maxlength="64" /></el-form-item>
+      <el-form-item label="手机号"><el-input v-model.trim="filter.phone" clearable maxlength="20" /></el-form-item>
+      <el-form-item label="角色">
+        <el-select v-model="filter.role_id" clearable filterable placeholder="全部角色">
+          <el-option v-for="role in roles" :key="role.id" :value="role.id" :label="role.name" />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="状态">
+        <el-select v-model="filter.status" clearable placeholder="全部状态" class="status-filter">
+          <el-option label="正常" :value="1" /><el-option label="禁用" :value="0" />
+        </el-select>
+      </el-form-item>
+      <el-form-item>
+        <el-button type="primary" native-type="submit">查询</el-button>
+        <el-button @click="search(true)">重置</el-button>
+      </el-form-item>
+    </el-form>
+    <el-table :data="tableData" v-loading="loading" stripe row-key="id">
+      <el-table-column prop="id" label="ID" width="68" />
+      <el-table-column prop="username" label="用户名" min-width="125" show-overflow-tooltip />
+      <el-table-column prop="nickname" label="昵称" min-width="110" show-overflow-tooltip />
+      <el-table-column prop="phone" label="手机号" min-width="128" show-overflow-tooltip>
+        <template #default="{ row }">{{ row.phone || '—' }}</template>
+      </el-table-column>
+      <el-table-column prop="email" label="邮箱" min-width="175" show-overflow-tooltip>
+        <template #default="{ row }">{{ row.email || '—' }}</template>
+      </el-table-column>
+      <el-table-column label="角色" min-width="146">
+        <template #default="{ row }">
+          <el-space wrap :size="4">
+            <el-tag v-for="role in row.roles" :key="role.id" size="small" :type="role.status ? 'primary' : 'info'">{{ role.name }}</el-tag>
+          </el-space>
+        </template>
+      </el-table-column>
+      <el-table-column label="状态" width="76">
+        <template #default="{ row }">
+          <el-tag :type="row.status === 1 ? 'success' : 'danger'">{{ row.status === 1 ? '正常' : '禁用' }}</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="最近登录" min-width="184">
+        <template #default="{ row }">
+          <template v-if="row.last_login_at">
+            {{ new Date(row.last_login_at).toLocaleString() }}
+            <div class="login-ip">{{ row.last_login_ip }}</div>
+          </template>
+          <span v-else>从未登录</span>
+        </template>
+      </el-table-column>
+      <el-table-column v-if="mayEdit || mayDelete || mayPreview" label="操作" :width="mayEdit ? 232 : 132" fixed="right">
+        <template #default="{ row }">
+          <el-button v-if="canEdit(row)" link type="primary" @click="editor = { user: row, resetPassword: false }">编辑</el-button>
+          <el-button v-if="mayPreview" link type="primary"
+            @click="permissionPreview?.open(row.roles, row.username, row.status)">权限</el-button>
+          <el-button v-if="canEdit(row) && row.id !== userStore.userInfo?.id" link type="primary"
+            @click="editor = { user: row, resetPassword: true }">重置密码</el-button>
+          <el-popconfirm v-if="canDelete(row)"
+            :title="'确认删除用户 ' + row.username + '？'" @confirm="remove(row)">
+            <template #reference><el-button link type="danger">删除</el-button></template>
+          </el-popconfirm>
+        </template>
+      </el-table-column>
+    </el-table>
+    <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :total="total" :page-sizes="[10, 20, 50]"
+      layout="total, sizes, prev, pager, next" @change="changePage" />
+    <UserEditor v-if="editor" v-bind="editor" :roles="roles" @close="editor = undefined" @saved="afterSave" />
+    <RolePermissionPreview ref="permissionPreview" />
+  </el-card>
+</template>
+
+<style scoped>
+.header { display: flex; justify-content: space-between; align-items: center; }
+.el-form-item { margin-right: 16px; }
+.el-input, .el-select { width: 144px; }
+.status-filter { width: 110px; }
+.el-pagination { margin-top: 16px; justify-content: flex-end; overflow-x: auto; }
+.login-ip { color: var(--el-text-color-secondary); font-size: 12px; }
+</style>

@@ -50,7 +50,19 @@ func (s *OperationLogService) List(ctx context.Context, page, pageSize int, req 
 		q.Conds = append(q.Conds, sharedrepo.Cond{Query: "created_at >= ?", Args: []interface{}{start}})
 	}
 	if end := parseTimeRange(req.EndTime); !end.IsZero() {
-		q.Conds = append(q.Conds, sharedrepo.Cond{Query: "created_at <= ?", Args: []interface{}{end}})
+		// Include the entire second (or local calendar day) selected in the UI.
+		query := "created_at < ?"
+		switch len(req.EndTime) {
+		case len(time.DateOnly):
+			end = end.AddDate(0, 0, 1)
+		case len(time.DateTime):
+			end = end.Add(time.Second)
+		default:
+			// ParseInLocation also accepts explicit fractional seconds. Preserve
+			// that exact cutoff for clients providing a finer timestamp.
+			query = "created_at <= ?"
+		}
+		q.Conds = append(q.Conds, sharedrepo.Cond{Query: query, Args: []interface{}{end}})
 	}
 	if req.Keyword != "" {
 		kw := "%" + req.Keyword + "%"
@@ -77,7 +89,7 @@ func parseTimeRange(s string) time.Time {
 	if s == "" {
 		return time.Time{}
 	}
-	for _, layout := range []string{"2006-01-02 15:04:05", "2006-01-02"} {
+	for _, layout := range []string{time.DateTime, time.DateOnly} {
 		if t, err := time.ParseInLocation(layout, s, time.Local); err == nil {
 			return t
 		}

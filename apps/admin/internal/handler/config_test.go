@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,9 +10,32 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/kar1hsu/backplane/apps/admin/internal/errcode"
+	"github.com/kar1hsu/backplane/apps/admin/internal/repository"
+	"github.com/kar1hsu/backplane/internal/setting"
 )
 
-func TestConfigWritesRequirePositiveRevision(t *testing.T) {
+func TestConfigFailureCodes(t *testing.T) {
+	for _, tt := range []struct {
+		err  error
+		code int
+	}{
+		{repository.ErrConfigChanged, http.StatusConflict},
+		{fmt.Errorf("%s: %w", setting.OperationLogRetainDaysKey, setting.ErrOperationLogRetainDays), errcode.ErrParam},
+	} {
+		w := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(w)
+		configFailure(ctx, tt.err)
+		var result struct {
+			Code    int    `json:"code"`
+			Message string `json:"message"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil || result.Code != tt.code || result.Message != tt.err.Error() {
+			t.Fatalf("error %v returned %s, decode error %v", tt.err, w.Body.String(), err)
+		}
+	}
+}
+
+func TestConfigWritesRequireIdentityAndPositiveRevision(t *testing.T) {
 	h := NewConfigHandler(nil)
 	engine := gin.New()
 	engine.PUT("/configs", h.BatchUpdate)
@@ -24,9 +48,12 @@ func TestConfigWritesRequirePositiveRevision(t *testing.T) {
 		{"update without revision", http.MethodPut, "/configs/1", `{"name":"Test","value":"updated"}`},
 		{"update with zero revision", http.MethodPut, "/configs/1", `{"name":"Test","revision":0}`},
 		{"update with string revision", http.MethodPut, "/configs/1", `{"name":"Test","revision":"1"}`},
-		{"batch with a missing revision", http.MethodPut, "/configs", `{"items":[{"key":"valid","revision":1},{"key":"missing"}]}`},
-		{"batch with a null revision", http.MethodPut, "/configs", `{"items":[{"key":"invalid","revision":null}]}`},
-		{"batch with a negative revision", http.MethodPut, "/configs", `{"items":[{"key":"invalid","revision":-1}]}`},
+		{"batch without id", http.MethodPut, "/configs", `{"items":[{"key":"missing","revision":1}]}`},
+		{"batch with zero id", http.MethodPut, "/configs", `{"items":[{"id":0,"key":"invalid","revision":1}]}`},
+		{"batch without key", http.MethodPut, "/configs", `{"items":[{"id":1,"revision":1}]}`},
+		{"batch with a missing revision", http.MethodPut, "/configs", `{"items":[{"id":1,"key":"valid","revision":1},{"id":2,"key":"missing"}]}`},
+		{"batch with a null revision", http.MethodPut, "/configs", `{"items":[{"id":1,"key":"invalid","revision":null}]}`},
+		{"batch with a negative revision", http.MethodPut, "/configs", `{"items":[{"id":1,"key":"invalid","revision":-1}]}`},
 		{"delete without revision", http.MethodDelete, "/configs/1", ""},
 		{"delete with zero revision", http.MethodDelete, "/configs/1?revision=0", ""},
 		{"delete with a negative revision", http.MethodDelete, "/configs/1?revision=-1", ""},

@@ -86,8 +86,13 @@ func (h *UserHandler) Delete(c *gin.Context) {
 }
 
 func (h *UserHandler) List(c *gin.Context) {
+	var filter service.UserFilter
+	if err := c.ShouldBindQuery(&filter); err != nil {
+		response.Fail(c, errcode.ErrParam, "用户筛选条件无效")
+		return
+	}
 	p := GetPagination(c)
-	users, total, err := h.svc.List(c.Request.Context(), p.Page, p.PageSize)
+	users, total, err := h.svc.List(c.Request.Context(), p.Page, p.PageSize, filter)
 	if err != nil {
 		response.Fail(c, errcode.ErrServer, err.Error())
 		return

@@ -2,10 +2,12 @@ package handler
 
 import (
 	"errors"
+	"net/http"
 
 	"github.com/gin-gonic/gin"
 	"github.com/kar1hsu/backplane/apps/admin/internal/errcode"
 	"github.com/kar1hsu/backplane/apps/admin/internal/middleware"
+	"github.com/kar1hsu/backplane/apps/admin/internal/repository"
 	"github.com/kar1hsu/backplane/apps/admin/internal/response"
 	"github.com/kar1hsu/backplane/apps/admin/internal/service"
 	"go.uber.org/zap"
@@ -21,9 +23,11 @@ func operatorFrom(c *gin.Context) service.Operator {
 	}
 }
 
-// failWith answers a service error: permission rule violations become
-// errcode.ErrForbidden, everything else errcode.ErrServer.
 func failWith(c *gin.Context, err error) {
+	if errors.Is(err, repository.ErrUserChanged) {
+		response.Fail(c, http.StatusConflict, err.Error())
+		return
+	}
 	if service.IsForbidden(err) {
 		response.Fail(c, errcode.ErrForbidden, err.Error())
 		return

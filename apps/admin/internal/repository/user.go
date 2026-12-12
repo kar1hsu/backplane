@@ -2,6 +2,8 @@ package repository
 
 import (
 	"context"
+	"errors"
+	"time"
 
 	"github.com/kar1hsu/backplane/internal/model"
 	sharedrepo "github.com/kar1hsu/backplane/internal/repository"
@@ -55,14 +57,32 @@ func (d *UserRepo) GetAuthState(ctx context.Context, id uint) (*AuthState, error
 	return &AuthState{TokenVersion: user.TokenVersion, Status: user.Status, RoleCodes: codes}, nil
 }
 
-// UpdateColumns writes only the given columns. Callers pass just what changed
-// (and token_version as an expression), so a concurrent edit to another column
-// — e.g. a password reset — is not overwritten with a stale value.
-func (d *UserRepo) UpdateColumns(ctx context.Context, id uint, values map[string]interface{}) error {
+var ErrUserChanged = errors.New("用户资料已变更，请重新加载后再试")
+
+// UpdateAtRevision guards both user fields and role changes in the same transaction.
+func (d *UserRepo) UpdateAtRevision(ctx context.Context, id uint, revision int64, values map[string]any) error {
 	if len(values) == 0 {
 		return nil
 	}
-	return d.DB(ctx).Model(&model.SysUser{}).Where("id = ?", id).Updates(values).Error
+	values["revision"] = gorm.Expr("revision + 1")
+	res := d.DB(ctx).Model(&model.SysUser{}).Where("id = ? AND revision = ?", id, revision).Updates(values)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrUserChanged
+	}
+	return nil
+}
+
+// Successful logins are independent of edits and don't invalidate open forms.
+func (d *UserRepo) RecordLogin(ctx context.Context, id uint, ip string) error {
+	return d.DB(ctx).Model(&model.SysUser{}).Where("id = ?", id).
+		UpdateColumns(map[string]any{"last_login_at": time.Now(), "last_login_ip": ip}).Error
+}
+
+func (d *UserRepo) DisableOnCreate(ctx context.Context, id uint) error {
+	return d.DB(ctx).Model(&model.SysUser{}).Where("id = ?", id).UpdateColumn("status", 0).Error
 }
 
 // Delete soft-deletes the user, clears its role associations (sys_user_role),

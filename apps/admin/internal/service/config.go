@@ -60,6 +60,10 @@ func (s *ConfigService) validateConfigValue(ctx context.Context, key, typ, value
 	if typ != "select" && dictionaryID != nil {
 		return errors.New("只有字典单选配置可以绑定字典")
 	}
+	if key == setting.OperationLogRetainDaysKey {
+		_, err := setting.ParseOperationLogRetainDays(typ, value)
+		return err
+	}
 	if key == setting.PasswordMinLengthKey {
 		minimum, err := strconv.Atoi(value)
 		if typ != "int" || err != nil || minimum < minPasswordFloor || minimum > maxPasswordBytes {
@@ -115,6 +119,7 @@ func (s *ConfigService) List(ctx context.Context, group string) ([]model.SysConf
 }
 
 type ConfigItem struct {
+	ID       uint   `json:"id" binding:"gte=1"`
 	Key      string `json:"key" binding:"required"`
 	Value    string `json:"value"`
 	Revision int64  `json:"revision" binding:"gte=1"`
@@ -128,6 +133,9 @@ func (s *ConfigService) BatchUpdate(ctx context.Context, items []ConfigItem) err
 	}
 	keys := make([]string, 0, len(items))
 	for _, it := range items {
+		if it.ID == 0 {
+			return errors.New("配置 ID 须为正整数")
+		}
 		if it.Revision < 1 {
 			return errConfigRevision
 		}
@@ -147,13 +155,11 @@ func (s *ConfigService) BatchUpdate(ctx context.Context, items []ConfigItem) err
 	if err := s.repo.Transaction(ctx, func(ctx context.Context) error {
 		for _, it := range items {
 			c, ok := byKey[it.Key]
-			if !ok {
-				return fmt.Errorf("配置不存在或重复: %s", it.Key)
-			}
-			delete(byKey, it.Key)
-			if it.Revision != c.Revision {
+			// A deleted key can be reused by a different record at revision 1.
+			if !ok || it.ID != c.ID || it.Revision != c.Revision {
 				return repository.ErrConfigChanged
 			}
+			delete(byKey, it.Key)
 			if err := s.checkConfigEdit(ctx, &c, it.Value, c.DictionaryID, false); err != nil {
 				return err
 			}
@@ -287,8 +293,10 @@ func (s *ConfigService) checkConfigEdit(ctx context.Context, c *model.SysConfig,
 	if !c.Editable && !unchanged {
 		return fmt.Errorf("配置不允许修改: %s", c.Key)
 	}
-	// An obsolete selection can still be retired without choosing a new value.
-	if unchanged && disabling && c.Type == "select" && dictionaryID != nil && *dictionaryID > 0 {
+	// Allow retiring an invalid retention rule or obsolete selection without
+	// changing its immutable type or choosing a new value.
+	if unchanged && disabling && (c.Key == setting.OperationLogRetainDaysKey ||
+		(c.Type == "select" && dictionaryID != nil && *dictionaryID > 0)) {
 		return nil
 	}
 	if err := s.validateConfigValue(ctx, c.Key, c.Type, value, dictionaryID); err != nil {

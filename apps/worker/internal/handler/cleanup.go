@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/hibiken/asynq"
@@ -12,13 +13,16 @@ import (
 
 func Cleanup(log *zap.SugaredLogger, settings *setting.Reader, logs *repository.OperationLogRepo) asynq.HandlerFunc {
 	return func(ctx context.Context, _ *asynq.Task) error {
-		retainDays := settings.GetInt64(ctx, "log.operation_retain_days")
-		if retainDays <= 0 {
+		retainDays, err := settings.OperationLogRetainDays(ctx)
+		if err != nil {
+			return fmt.Errorf("read %s: %w", setting.OperationLogRetainDaysKey, err)
+		}
+		if retainDays == 0 {
 			log.Infow("[task] operation log cleanup skipped", "retain_days", retainDays)
 			return nil
 		}
 
-		cutoff := time.Now().AddDate(0, 0, -int(retainDays))
+		cutoff := time.Now().AddDate(0, 0, -retainDays)
 		deleted, err := logs.DeleteBefore(ctx, cutoff)
 		if err != nil {
 			return err

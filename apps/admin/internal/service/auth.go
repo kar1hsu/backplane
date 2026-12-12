@@ -110,6 +110,10 @@ func (s *AuthService) Login(ctx context.Context, req *LoginRequest, ip string) (
 		return nil, errors.New("生成 Token 失败")
 	}
 
+	if err := s.userRepo.RecordLogin(ctx, user.ID, ip); err != nil {
+		s.log.Warnw("login: record last login failed", "user_id", user.ID, "err", err)
+	}
+
 	return &LoginResponse{
 		Token:    token,
 		UserID:   user.ID,

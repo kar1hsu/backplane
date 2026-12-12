@@ -46,6 +46,7 @@ type CreateUserRequest struct {
 // UpdateUserRequest: nil fields are left unchanged; a non-nil empty string
 // clears the field.
 type UpdateUserRequest struct {
+	Revision int64   `json:"revision" binding:"min=1"`
 	Nickname *string `json:"nickname"`
 	Email    *string `json:"email"`
 	Phone    *string `json:"phone"`
@@ -105,7 +106,7 @@ func (s *UserService) Create(ctx context.Context, op Operator, req *CreateUserRe
 		if status == 0 {
 			// Create skips zero values on columns with a default (status has
 			// default:1), so a disabled user would be stored as enabled.
-			if err := s.userRepo.UpdateColumns(ctx, user.ID, map[string]interface{}{"status": 0}); err != nil {
+			if err := s.userRepo.DisableOnCreate(ctx, user.ID); err != nil {
 				return err
 			}
 		}
@@ -128,9 +129,15 @@ func (s *UserService) Update(ctx context.Context, op Operator, id uint, req *Upd
 	if hasSuperAdminRole(user.Roles) && !op.IsSuperAdmin() {
 		return forbidden("只有超级管理员可以修改超级管理员账号")
 	}
+	return s.updateUser(ctx, op, user, req)
+}
 
-	// The edit form always sends status and role_ids, so compare with the
-	// stored values: only real changes are guarded and revoke sessions.
+func (s *UserService) updateUser(ctx context.Context, op Operator, user *model.SysUser, req *UpdateUserRequest) error {
+	id := user.ID
+	if req.Revision != user.Revision {
+		return repository.ErrUserChanged
+	}
+	// Identical role sets and status values must not revoke sessions.
 	statusChanged := req.Status != nil && *req.Status != user.Status
 	rolesChanged := false
 	if req.RoleIDs != nil {
@@ -182,7 +189,7 @@ func (s *UserService) Update(ctx context.Context, op Operator, id uint, req *Upd
 	}
 
 	if err := s.userRepo.Transaction(ctx, func(ctx context.Context) error {
-		if err := s.userRepo.UpdateColumns(ctx, id, columns); err != nil {
+		if err := s.userRepo.UpdateAtRevision(ctx, id, req.Revision, columns); err != nil {
 			return err
 		}
 		if rolesChanged {
@@ -240,11 +247,26 @@ func (s *UserService) checkPasswordLength(ctx context.Context, password string) 
 	return nil
 }
 
-func (s *UserService) List(ctx context.Context, page, pageSize int) ([]model.SysUser, int64, error) {
-	return s.userRepo.PageList(ctx, page, pageSize, &sharedrepo.QueryOptions{
+type UserFilter struct {
+	Username string `form:"username" binding:"max=64"`
+	Phone    string `form:"phone" binding:"max=20"`
+	Status   *int8  `form:"status" binding:"omitempty,oneof=0 1"`
+	RoleID   uint   `form:"role_id"`
+}
+
+func (s *UserService) List(ctx context.Context, page, pageSize int, filter UserFilter) ([]model.SysUser, int64, error) {
+	q := &sharedrepo.QueryOptions{
 		Order:    []string{"id DESC"},
 		Preloads: []string{"Roles"},
-	})
+		Search:   map[string]string{"username": filter.Username, "phone": filter.Phone},
+	}
+	if filter.Status != nil {
+		q.Where = map[string]any{"status": *filter.Status}
+	}
+	if filter.RoleID != 0 {
+		q.Conds = []sharedrepo.Cond{{Query: "id IN (SELECT sys_user_id FROM sys_user_role WHERE sys_role_id = ?)", Args: []any{filter.RoleID}}}
+	}
+	return s.userRepo.PageList(ctx, page, pageSize, q)
 }
 
 func (s *UserService) GetProfile(ctx context.Context, id uint) (*model.SysUser, error) {
@@ -253,4 +275,41 @@ func (s *UserService) GetProfile(ctx context.Context, id uint) (*model.SysUser, 
 		return nil, notFoundOr(err, "用户不存在")
 	}
 	return user, nil
+}
+
+type UpdateProfileRequest struct {
+	Revision int64   `json:"revision" binding:"min=1"`
+	Nickname *string `json:"nickname" binding:"omitempty,max=64"`
+	Avatar   *string `json:"avatar" binding:"omitempty,max=255"`
+}
+
+func (s *UserService) UpdateProfile(ctx context.Context, op Operator, req *UpdateProfileRequest) error {
+	if req.Nickname == nil && req.Avatar == nil {
+		return errors.New("请选择要修改的个人资料")
+	}
+	return s.Update(ctx, op, op.UserID, &UpdateUserRequest{
+		Revision: req.Revision, Nickname: req.Nickname, Avatar: req.Avatar,
+	})
+}
+
+type ChangePasswordRequest struct {
+	Revision    int64  `json:"revision" binding:"min=1"`
+	OldPassword string `json:"old_password" binding:"required,max=128"`
+	NewPassword string `json:"new_password" binding:"required,min=6,max=72"`
+}
+
+func (s *UserService) ChangePassword(ctx context.Context, op Operator, req *ChangePasswordRequest) error {
+	user, err := s.GetProfile(ctx, op.UserID)
+	if err != nil {
+		return err
+	}
+	if !password.Check(req.OldPassword, user.Password) {
+		return errors.New("当前密码不正确")
+	}
+	if req.OldPassword == req.NewPassword {
+		return errors.New("新密码不能与当前密码相同")
+	}
+	return s.updateUser(ctx, op, user, &UpdateUserRequest{
+		Revision: req.Revision, Password: req.NewPassword,
+	})
 }

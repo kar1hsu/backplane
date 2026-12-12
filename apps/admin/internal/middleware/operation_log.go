@@ -303,7 +303,11 @@ func parseBizResult(respBody []byte) (int, string) {
 }
 
 func loadAPIMeta(repo *repository.ApiRepo, log *zap.SugaredLogger) map[string]apiMeta {
-	m := make(map[string]apiMeta)
+	// Authenticated self-service routes are outside the RBAC catalog.
+	m := map[string]apiMeta{
+		"PUT /admin/profile":          {module: "个人中心", action: "修改个人资料"},
+		"PUT /admin/profile/password": {module: "个人中心", action: "修改密码"},
+	}
 	apis, err := repo.ListAll(context.Background())
 	if err != nil {
 		log.Warnw("operation log: load api meta failed", "err", err)

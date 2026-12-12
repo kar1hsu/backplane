@@ -8,9 +8,9 @@ Backplane 是一个可以直接用于业务开发的 Go 模块化后台管理框
 
 它已经准备好后台项目最常见、也最容易重复造轮子的部分：用户与角色、按钮级 RBAC、权限策略自动同步、运行时系统配置、操作审计、任务队列、文件上传和 Docker 部署。你可以保留这些基础能力，把精力放在自己的业务模块上。
 
-本文对应 `main` 主分支，当前为 2.0.0，管理端使用 Element Plus。本版重做了系统配置的列表和编辑体验，并新增数据字典管理。
+本文对应 Backplane 2.0.0，管理端使用 Element Plus。本版提供个人中心、用户筛选、角色复制、权限预览、菜单关联 API、系统配置和数据字典管理。
 
-日常开发使用 `main`，`2.0.0` 保留为版本分支。[`1.0.0` 归档](https://github.com/kar1hsu/backplane/tree/1.0.0) 完整保留旧版代码和部署文档，仅作留档。当前版本仍处于开发阶段，首次使用需按下文初始化空库。
+`main` 为主分支，`2.0.0` 为当前版本的开发分支。[`1.0.0` 归档](https://github.com/kar1hsu/backplane/tree/1.0.0) 完整保留旧版代码和部署文档，仅作留档。当前版本仍处于开发阶段，首次使用需按下文初始化空库。
 
 ## 界面预览
 
@@ -35,7 +35,11 @@ Backplane 是一个可以直接用于业务开发的 Go 模块化后台管理框
 | --- | --- |
 | ![Element Plus 用户管理](docs/images/users-element-plus.png) | ![Element Plus 角色管理](docs/images/roles-element-plus.png) |
 
-| 菜单与按钮权限 | 操作日志 |
+| 用户权限预览 | 分配菜单前的变更对比 |
+| --- | --- |
+| ![用户权限预览](docs/images/permission-preview-element-plus.png) | ![分配菜单前的变更对比](docs/images/role-changes-element-plus.png) |
+
+| 菜单关联 API | 操作日志 |
 | --- | --- |
 | ![Element Plus 菜单管理](docs/images/menus-element-plus.png) | ![Element Plus 操作日志](docs/images/operation-logs-element-plus.png) |
 
@@ -95,9 +99,9 @@ docker compose up -d --build --no-deps admin
 
 如需只构建镜像，可在 `deploy` 目录执行 `docker compose build api` 或 `docker compose build admin`。
 
-`migrate` 按版本执行 MySQL 或 PostgreSQL 的 SQL 脚本，并初始化基础权限和超级管理员 `admin`。初始密码取自 `ADMIN_PASSWORD`，留空时可在首次初始化后通过 `docker compose logs migrate` 查看随机密码。登录后请修改密码。
+`migrate` 按版本执行 MySQL 或 PostgreSQL 的 SQL 脚本，并初始化基础权限和超级管理员 `admin`。初始密码取自 `ADMIN_PASSWORD`，留空时可在首次初始化后通过 `docker compose logs migrate` 查看随机密码。首次登录后，从右上角的「个人中心」修改密码，再用新密码登录。
 
-当前处于开发阶段，SQL 按当前结构直接初始化，不提供旧开发库的兼容升级。每种数据库使用一份 `0001_init.sql` 建表，完整的 API 目录、菜单、按钮和角色绑定统一放在 [权限初始化 SQL](apps/migrate/internal/migration/sql/common/bootstrap/rbac.sql)。数据库记录已执行文件和校验和，重复启动不会覆盖已有账号和业务数据。切换到这套初始化结构时，需要使用空库；有需保留的开发数据应先导出。
+当前处于开发阶段，SQL 按当前结构直接初始化，不提供旧开发库的兼容升级。每种数据库使用一份 `0001_init.sql` 建表，完整的 API 目录、菜单、按钮和角色绑定统一放在 [权限初始化 SQL](apps/migrate/internal/migration/sql/common/bootstrap/rbac.sql)。数据库记录已执行文件和校验和，重复启动不会覆盖已有账号和业务数据。本版为用户表增加了编辑版本号、最近登录时间和 IP。已执行过旧版 `0001_init.sql` 的开发库会触发校验和检查，请先导出需保留的数据，再使用新的空库。
 
 「系统管理」按系统配置、数据字典、操作日志的顺序显示这三个菜单。内置管理权限默认授予 `admin` 角色，其他角色可在「角色管理」中分配。
 
@@ -249,6 +253,25 @@ if err := app.Run(ctx, *cfgFile, yourmodule.New()); err != nil {
 3. 数据库结构定义在 `apps/migrate/internal/migration/sql/<dialect>/schema/0001_init.sql`，内置权限定义在 `common/bootstrap/rbac.sql`。开发阶段直接维护完整初始化定义，并用空库验收；数据库记录版本和校验和，修改初始化文件后需重建开发库。`-- +statement` 单独成行分隔 SQL 语句。
 4. 在管理端添加页面、路由、菜单和权限标识。
 5. 为菜单关联 API，角色授权时会自动同步对应的 Casbin Policy。
+
+### 用户管理与角色授权
+
+- 在用户管理中按用户名、手机号、角色或状态筛选，查看最近一次成功登录的时间与 IP。编辑资料只提交变更字段。重置密码使用单独的操作，个人中心改密需要当前密码。
+- 在菜单管理中可以搜索已注册页面或填写自定义路径。有子项的菜单需先移走子项，才能改为按钮。超级管理员可以在编辑时绑定或移除 API。
+- 复制角色时填写新名称和编码。系统在同一事务中创建角色、分配菜单和按钮，并按启用的菜单重新计算权限。直接授权和超级管理员身份不会复制。分配菜单时，确认新增和移除的项目后再保存。
+- 角色预览和用户权限预览显示启用角色的导航及按钮。API 规则仅对有查看权限的操作者可见。Casbin 没有记录授权来源，预览中的「菜单匹配」表示方法和路径与菜单关联一致。
+
+自定义管理客户端需同步以下请求字段，响应仍为 `{ code, message, data }`。
+
+| 接口 | 请求约定 |
+| --- | --- |
+| `PUT /admin/users/:id` | 传入用户的 `revision` 和修改字段。重置密码只传 `revision` 和 `password`。 |
+| `PUT /admin/profile`、`PUT /admin/profile/password` | 使用 `GET /admin/profile` 返回的 `revision`，前者更新 `nickname`、`avatar`，后者提交 `old_password`、`new_password`。 |
+| `PUT /admin/configs` | `items` 中每项均需 `id`、`key`、`revision` 和 `value`。任一项冲突会回滚整批。 |
+| `POST /admin/roles` | 可选 `menu_ids`。分配非空菜单需同时具备分配菜单的权限。 |
+| `GET /admin/roles/:id?preview=1` | 返回角色和菜单，有权查看时同时提供当前生效的 `api_rules`。 |
+
+遇到业务码 `409`，请加载最新数据并核对后重新提交。日志清理使用整数配置 `log.operation_retain_days`，允许 0 至 3650 天。未配置、停用或设为 0 时跳过。Worker 执行前直接读取数据库，读取失败或值无效时返回错误，交由队列重试。
 
 ### 请求类型与任务运维
 

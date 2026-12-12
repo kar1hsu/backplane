@@ -92,7 +92,12 @@ func TestUserUpdatePrivilegeGuards(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := svc.Update(ctx, tt.op, tt.target, &tt.req)
+			current, err := svc.GetByID(ctx, tt.target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tt.req.Revision = current.Revision
+			err = svc.Update(ctx, tt.op, tt.target, &tt.req)
 			switch {
 			case tt.wantForbidden:
 				if !IsForbidden(err) {
@@ -111,8 +116,7 @@ func TestUserUpdatePrivilegeGuards(t *testing.T) {
 	}
 }
 
-// The edit form always sends status and role_ids; only real changes may
-// revoke the user's sessions.
+// Only real status and role changes may revoke the user's sessions.
 func TestUserUpdateRevokesSessionsOnlyOnRealChanges(t *testing.T) {
 	f := setupPrivilegeFixture(t)
 	svc := f.users
@@ -120,7 +124,7 @@ func TestUserUpdateRevokesSessionsOnlyOnRealChanges(t *testing.T) {
 	active := int8(1)
 
 	if err := svc.Update(ctx, f.rootOp(), f.bob.ID, &UpdateUserRequest{
-		Nickname: ptr("Bob"), Status: &active, RoleIDs: []uint{f.auditorRole.ID},
+		Revision: f.bob.Revision, Nickname: ptr("Bob"), Status: &active, RoleIDs: []uint{f.auditorRole.ID},
 	}); err != nil {
 		t.Fatalf("Update(unchanged) error = %v", err)
 	}
@@ -129,7 +133,7 @@ func TestUserUpdateRevokesSessionsOnlyOnRealChanges(t *testing.T) {
 	}
 
 	if err := svc.Update(ctx, f.rootOp(), f.bob.ID, &UpdateUserRequest{
-		Status: &active, RoleIDs: []uint{f.editorRole.ID},
+		Revision: f.bob.Revision + 1, Status: &active, RoleIDs: []uint{f.editorRole.ID},
 	}); err != nil {
 		t.Fatalf("Update(roles) error = %v", err)
 	}

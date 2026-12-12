@@ -70,6 +70,32 @@ func (h *AuthHandler) GetProfile(c *gin.Context) {
 	response.OK(c, user)
 }
 
+func (h *AuthHandler) UpdateProfile(c *gin.Context) {
+	var req service.UpdateProfileRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Fail(c, errcode.ErrParam, "请检查昵称和头像地址")
+		return
+	}
+	if err := h.users.UpdateProfile(c.Request.Context(), operatorFrom(c), &req); err != nil {
+		failWith(c, err)
+		return
+	}
+	response.OK(c, nil)
+}
+
+func (h *AuthHandler) ChangePassword(c *gin.Context) {
+	var req service.ChangePasswordRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Fail(c, errcode.ErrParam, "请填写当前密码及 6 至 72 位的新密码")
+		return
+	}
+	if err := h.users.ChangePassword(c.Request.Context(), operatorFrom(c), &req); err != nil {
+		failWith(c, err)
+		return
+	}
+	response.OK(c, nil)
+}
+
 func (h *AuthHandler) GetPermissions(c *gin.Context) {
 	userID := middleware.GetUserID(c)
 

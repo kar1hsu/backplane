@@ -8,6 +8,9 @@ CREATE TABLE sys_user (
     phone VARCHAR(20),
     status SMALLINT DEFAULT 1,
     token_version BIGINT DEFAULT 0,
+    revision BIGINT NOT NULL DEFAULT 1,
+    last_login_at TIMESTAMPTZ,
+    last_login_ip VARCHAR(64),
     created_at TIMESTAMPTZ,
     updated_at TIMESTAMPTZ,
     deleted_at TIMESTAMPTZ

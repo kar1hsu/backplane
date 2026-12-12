@@ -10,6 +10,9 @@ interface UserFields {
 
 export interface UserRecord extends UserFields {
   id: number
+  revision: number
+  last_login_at: string | null
+  last_login_ip: string
   username: string
   avatar: string
   roles: RoleRecord[] | null
@@ -24,13 +27,25 @@ export interface CreateUserBody extends Partial<UserFields> {
 }
 
 export interface UpdateUserBody extends Partial<UserFields> {
+  revision: number
   password?: string
   avatar?: string
   role_ids?: number[]
 }
 
-export function getUserList(params: PageQuery, signal?: AbortSignal) {
+export interface UserFilter {
+  username?: string
+  phone?: string
+  status?: number
+  role_id?: number
+}
+
+export function getUserList(params: PageQuery & UserFilter, signal?: AbortSignal) {
   return request.get<PageResult<UserRecord>>('/admin/users', { params, signal })
+}
+
+export function getUser(id: number) {
+  return request.get<UserRecord>(`/admin/users/${id}`)
 }
 
 export function createUser(data: CreateUserBody) {

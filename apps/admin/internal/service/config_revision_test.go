@@ -111,16 +111,22 @@ func TestBuiltinReadOnlyConfigAllowsMetadataEdits(t *testing.T) {
 
 func TestBatchConfigConflictRollsBackAllValuesAndCache(t *testing.T) {
 	svc, ctx := setupServiceFixture(t).configs, t.Context()
+	ids := make(map[string]uint)
 	for _, key := range []string{"prices.low", "prices.high"} {
 		if err := svc.Create(ctx, &CreateConfigRequest{Name: key, Key: key, Type: "int", Value: "10"}); err != nil {
 			t.Fatal(err)
 		}
+		record, err := svc.repo.GetByKey(ctx, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[key] = record.ID
 	}
-	if err := svc.BatchUpdate(ctx, []ConfigItem{{Key: "prices.high", Value: "20", Revision: 1}}); err != nil {
+	if err := svc.BatchUpdate(ctx, []ConfigItem{{ID: ids["prices.high"], Key: "prices.high", Value: "20", Revision: 1}}); err != nil {
 		t.Fatal(err)
 	}
-	first := ConfigItem{Key: "prices.low", Value: "5", Revision: 1}
-	stale := ConfigItem{Key: "prices.high", Value: "30", Revision: 1}
+	first := ConfigItem{ID: ids["prices.low"], Key: "prices.low", Value: "5", Revision: 1}
+	stale := ConfigItem{ID: ids["prices.high"], Key: "prices.high", Value: "30", Revision: 1}
 	if err := svc.BatchUpdate(ctx, []ConfigItem{first, stale}); !errors.Is(err, repository.ErrConfigChanged) {
 		t.Fatalf("stale batch returned %v", err)
 	}
@@ -138,6 +144,102 @@ func TestBatchConfigConflictRollsBackAllValuesAndCache(t *testing.T) {
 		if value, hit := svc.cache.Get(want.key); !hit || value != want.value {
 			t.Fatalf("%s in cache after rollback = %q, present %v", want.key, value, hit)
 		}
+	}
+}
+
+func TestBatchConfigRejectsRecreatedKey(t *testing.T) {
+	svc, ctx := setupServiceFixture(t).configs, t.Context()
+	create := func(key, value string) *model.SysConfig {
+		t.Helper()
+		if err := svc.Create(ctx, &CreateConfigRequest{Key: key, Name: key, Value: value}); err != nil {
+			t.Fatal(err)
+		}
+		record, err := svc.repo.GetByKey(ctx, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return record
+	}
+	first := create("site.title", "title")
+	old := create(setting.SiteNameKey, "old")
+	items := []ConfigItem{
+		{ID: first.ID, Key: first.Key, Revision: first.Revision, Value: "edited title"},
+		{ID: old.ID, Key: old.Key, Revision: old.Revision, Value: "stale draft"},
+	}
+	if err := svc.Update(ctx, old.ID, &UpdateConfigRequest{
+		Name: old.Name, Value: old.Value, Revision: old.Revision, Enabled: ptr(false),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Delete(ctx, old.ID, old.Revision+1); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.BatchUpdate(ctx, items); !errors.Is(err, repository.ErrConfigChanged) {
+		t.Fatalf("batch with deleted record returned %v", err)
+	}
+	replacement := create(old.Key, "new")
+	if old.ID == replacement.ID || old.Revision != replacement.Revision {
+		t.Fatal("fixture must reuse the key and revision but have a different ID")
+	}
+	if err := svc.BatchUpdate(ctx, items); !errors.Is(err, repository.ErrConfigChanged) {
+		t.Fatalf("batch with replaced record returned %v", err)
+	}
+	for _, want := range []*model.SysConfig{first, replacement} {
+		got, err := svc.repo.GetByKey(ctx, want.Key)
+		if err != nil || got.ID != want.ID || got.Value != want.Value || got.Revision != want.Revision {
+			t.Fatalf("after rollback %s = %+v, error %v", want.Key, got, err)
+		}
+		if value, hit := svc.cache.Get(want.Key); !hit || value != want.Value {
+			t.Fatalf("cache after rollback %s = %q, present %v", want.Key, value, hit)
+		}
+	}
+}
+
+func TestOperationLogRetentionSetting(t *testing.T) {
+	svc, ctx := setupServiceFixture(t).configs, t.Context()
+	const key = setting.OperationLogRetainDaysKey
+	for _, tc := range []struct{ typ, value string }{
+		{"string", "30"}, {"int", ""}, {"int", "30天"}, {"int", "-1"}, {"int", "3651"}, {"int", "9223372036854775808"},
+	} {
+		err := svc.Create(ctx, &CreateConfigRequest{Key: key, Name: key, Type: tc.typ, Value: tc.value})
+		if !errors.Is(err, setting.ErrOperationLogRetainDays) {
+			t.Fatalf("create %+v returned %v", tc, err)
+		}
+	}
+	if err := svc.Create(ctx, &CreateConfigRequest{Key: key, Name: key, Type: "int", Value: "0"}); err != nil {
+		t.Fatal(err)
+	}
+	row, err := svc.repo.GetByKey(ctx, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Update(ctx, row.ID, &UpdateConfigRequest{
+		Name: key, Value: "3651", Revision: row.Revision,
+	}); !errors.Is(err, setting.ErrOperationLogRetainDays) {
+		t.Fatalf("invalid edit returned %v", err)
+	}
+	item := ConfigItem{ID: row.ID, Key: key, Revision: row.Revision, Value: "-1"}
+	if err := svc.BatchUpdate(ctx, []ConfigItem{item}); !errors.Is(err, setting.ErrOperationLogRetainDays) {
+		t.Fatalf("invalid batch returned %v", err)
+	}
+	item.Value = "3650"
+	if err := svc.BatchUpdate(ctx, []ConfigItem{item}); err != nil {
+		t.Fatalf("valid upper bound returned %v", err)
+	}
+}
+
+func TestInvalidRetentionRuleCanBeDisabled(t *testing.T) {
+	f := setupServiceFixture(t)
+	row := model.SysConfig{Key: setting.OperationLogRetainDaysKey, Name: "保留天数", Type: "string", Value: "30天", Enabled: true}
+	f.mustCreate(t, &row)
+	edit := UpdateConfigRequest{Name: row.Name, Value: row.Value, Revision: row.Revision, Enabled: ptr(false)}
+	if err := f.configs.Update(t.Context(), row.ID, &edit); err != nil {
+		t.Fatalf("disable malformed retention rule: %v", err)
+	}
+	edit.Revision++
+	edit.Enabled = ptr(true)
+	if err := f.configs.Update(t.Context(), row.ID, &edit); !errors.Is(err, setting.ErrOperationLogRetainDays) {
+		t.Fatalf("re-enabling malformed retention rule returned %v", err)
 	}
 }
 
@@ -217,10 +319,10 @@ func TestSelectUsesEnabledDictionaryItems(t *testing.T) {
 	if err := svc.Update(ctx, c.ID, &edit); err == nil {
 		t.Fatal("rebound to disabled dictionary")
 	}
-	if err := svc.BatchUpdate(ctx, []ConfigItem{{Key: c.Key, Value: "de", Revision: c.Revision}}); err == nil {
+	if err := svc.BatchUpdate(ctx, []ConfigItem{{ID: c.ID, Key: c.Key, Value: "de", Revision: c.Revision}}); err == nil {
 		t.Fatal("batch selected a disabled item")
 	}
-	if err := svc.BatchUpdate(ctx, []ConfigItem{{Key: c.Key, Value: "en", Revision: c.Revision}}); err != nil {
+	if err := svc.BatchUpdate(ctx, []ConfigItem{{ID: c.ID, Key: c.Key, Value: "en", Revision: c.Revision}}); err != nil {
 		t.Fatal(err)
 	}
 	if got, ok := svc.cache.Get(c.Key); !ok || got != "en" {

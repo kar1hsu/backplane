@@ -28,7 +28,7 @@ var ErrConfigChanged = errors.New("配置已被其他操作修改，请重新加
 
 func (d *ConfigRepo) UpdateAtRevision(ctx context.Context, cfg *model.SysConfig, fields map[string]any) error {
 	fields["revision"] = gorm.Expr("revision + 1")
-	res := d.DB(ctx).Model(cfg).Where("revision = ?", cfg.Revision).Updates(fields)
+	res := d.DB(ctx).Model(cfg).Where(map[string]any{"key": cfg.Key, "revision": cfg.Revision}).Updates(fields)
 	return configWriteResult(res)
 }
 

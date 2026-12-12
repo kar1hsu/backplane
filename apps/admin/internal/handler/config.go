@@ -10,6 +10,7 @@ import (
 	"github.com/kar1hsu/backplane/apps/admin/internal/repository"
 	"github.com/kar1hsu/backplane/apps/admin/internal/response"
 	"github.com/kar1hsu/backplane/apps/admin/internal/service"
+	"github.com/kar1hsu/backplane/internal/setting"
 )
 
 type ConfigHandler struct {
@@ -23,6 +24,10 @@ func NewConfigHandler(svc *service.ConfigService) *ConfigHandler {
 func configFailure(c *gin.Context, err error) {
 	if errors.Is(err, repository.ErrConfigChanged) {
 		response.Fail(c, http.StatusConflict, err.Error())
+		return
+	}
+	if errors.Is(err, setting.ErrOperationLogRetainDays) {
+		response.Fail(c, errcode.ErrParam, err.Error())
 		return
 	}
 	response.Fail(c, errcode.ErrServer, err.Error())
@@ -53,7 +58,7 @@ func (h *ConfigHandler) Create(c *gin.Context) {
 		return
 	}
 	if err := h.svc.Create(c.Request.Context(), &req); err != nil {
-		response.Fail(c, errcode.ErrServer, err.Error())
+		configFailure(c, err)
 		return
 	}
 	response.OK(c, nil)

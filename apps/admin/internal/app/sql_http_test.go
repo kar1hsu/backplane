@@ -136,6 +136,9 @@ func TestAdminSQLMigrationsAndHTTP(t *testing.T) {
 	t.Run("maximum length API authorization", func(t *testing.T) {
 		checkLongAPIGrant(t, db, server, adminToken)
 	})
+	t.Run("profile and concurrent user edits", func(t *testing.T) {
+		checkProfileEdits(t, db, server, adminToken, viewer)
+	})
 	t.Run("readiness and dependency recovery", func(t *testing.T) {
 		check := func(status int, databaseState, redisState string) {
 			t.Helper()
@@ -163,6 +166,43 @@ func TestAdminSQLMigrationsAndHTTP(t *testing.T) {
 		}
 		check(http.StatusServiceUnavailable, "down", "up")
 	})
+}
+
+func checkProfileEdits(t *testing.T, db *gorm.DB, server *httptest.Server, adminToken string, viewer adminFixture) {
+	t.Helper()
+	token := loginAdminIntegration(t, server, viewer.user.Username)
+	call := func(method, path, token, body string, code int) json.RawMessage {
+		t.Helper()
+		return requireAdminResponse(t, adminIntegrationRequest(t, server, method, path, token, body), http.StatusOK, code)
+	}
+	list := fmt.Sprintf("/admin/users?username=viewer&role_id=%d&status=1", viewer.role.ID)
+	var page struct {
+		Total int
+		List  []model.SysUser
+	}
+	if err := json.Unmarshal(call(http.MethodGet, list, adminToken, "", 0), &page); err != nil ||
+		page.Total != 1 || len(page.List) != 1 || page.List[0].LastLoginAt == nil || page.List[0].LastLoginIP == "" {
+		t.Fatalf("unexpected filtered users or missing login history: %v", err)
+	}
+	rev := page.List[0].Revision
+	profile := fmt.Sprintf(`{"revision":%d,"nickname":"Alice","avatar":"https://example.org/a.png"}`, rev)
+	call(http.MethodPut, "/admin/profile", token, profile, 0)
+	stale := fmt.Sprintf(`{"revision":%d,"nickname":"stale"}`, rev)
+	call(http.MethodPut, fmt.Sprintf("/admin/users/%d", viewer.user.ID), adminToken, stale, http.StatusConflict)
+	var user model.SysUser
+	if err := json.Unmarshal(call(http.MethodGet, "/admin/profile", token, "", 0), &user); err != nil ||
+		user.ID != viewer.user.ID || user.Revision != rev+1 || user.Nickname != "Alice" || user.Avatar != "https://example.org/a.png" {
+		t.Fatalf("profile changed unexpectedly: %v", err)
+	}
+	const newPassword = "updated-profile-test-password"
+	form := fmt.Sprintf(`{"revision":%d,"old_password":%q,"new_password":%q}`, user.Revision, integrationPassword, newPassword)
+	call(http.MethodPut, "/admin/profile/password", token, form, 0)
+	requireAdminResponse(t, adminIntegrationRequest(t, server, http.MethodGet, "/admin/profile", token, ""), http.StatusUnauthorized, http.StatusUnauthorized)
+	var log model.SysOperationLog
+	checkAdminSQL(t, "profile audit", db.Where("user_id = ? AND route = ?", user.ID, "/admin/profile/password").First(&log))
+	if !log.Success || log.Action != "修改密码" || strings.Contains(log.ReqParams, integrationPassword) || strings.Contains(log.ReqParams, newPassword) {
+		t.Fatal("password change audit is invalid")
+	}
 }
 
 func checkLongAPIGrant(t *testing.T, db *gorm.DB, server *httptest.Server, token string) {

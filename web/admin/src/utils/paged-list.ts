@@ -9,6 +9,7 @@ export function usePagedList<T>(fetchPage: (query: PageQuery, signal: AbortSigna
   const loading = ref(false)
   let pending: AbortController | undefined
   let requested: PageQuery | undefined
+  let displayed: PageQuery = { page: page.value, page_size: pageSize.value }
 
   async function fetchData(nextPage = page.value, nextPageSize = pageSize.value) {
     page.value = nextPage
@@ -24,8 +25,14 @@ export function usePagedList<T>(fetchPage: (query: PageQuery, signal: AbortSigna
       if (request.signal.aborted) return
       tableData.value = data.list ?? []
       total.value = data.total
+      displayed = requested
     } catch {
-      // The API client handles errors for requests that are still active.
+      if (request.signal.aborted) return
+      // Restore the controls to match the rows. Ignore the pager's resulting
+      // change event, but allow the failed request to be retried immediately.
+      requested = nextPage === displayed.page && nextPageSize === displayed.page_size ? undefined : displayed
+      page.value = displayed.page
+      pageSize.value = displayed.page_size
     } finally {
       if (request === pending) {
         pending = undefined
