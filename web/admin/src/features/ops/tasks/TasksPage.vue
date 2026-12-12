@@ -133,7 +133,12 @@ p.secondary { margin: 14px 0 0; line-height: 1.6; }
 .overview :deep(h3) { margin: 4px 0 10px; font-size: 15px; font-weight: 600; }
 .overview :deep(.el-table + h3) { margin-top: 24px; }
 .overview :deep(.el-pagination) { margin-top: 16px; justify-content: flex-end; overflow-x: auto; }
-.overview :deep(.controls) { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-bottom: 14px; }
+.overview :deep(.controls) {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px;
+  /* Element Plus 的按钮外框和键盘焦点环会超出按钮，需避开标签页的裁剪边界。 */
+  padding: 3px 3px 0;
+  margin-bottom: 14px;
+}
 .overview :deep(.task-id) { color: var(--el-text-color-secondary); font-size: 12px; overflow-wrap: anywhere; }
 @media (max-width: 680px) {
   .toolbar .secondary { order: 1; flex-basis: 100%; }

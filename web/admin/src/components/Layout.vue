@@ -187,5 +187,6 @@ async function handleCommand(command: string) {
 .layout-main {
   background: #f5f5f5;
   overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 </style>

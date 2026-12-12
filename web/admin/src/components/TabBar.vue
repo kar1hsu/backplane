@@ -136,11 +136,11 @@ onUnmounted(() => document.removeEventListener('click', hideCtxMenu))
   color: #666;
   background: #fafafa;
   border: 1px solid #e8e8e8;
-  border-bottom: none;
+  border-bottom: 2px solid transparent;
   border-radius: 4px 4px 0 0;
   cursor: pointer;
   white-space: nowrap;
-  transition: all 0.2s;
+  transition: color 0.2s, background-color 0.2s, border-bottom-color 0.2s;
 }
 .tab-item:hover {
   color: #409eff;
@@ -148,7 +148,7 @@ onUnmounted(() => document.removeEventListener('click', hideCtxMenu))
 .tab-item.active {
   color: #409eff;
   background: #fff;
-  border-bottom: 2px solid #409eff;
+  border-bottom-color: #409eff;
   font-weight: 500;
 }
 .tab-close {
