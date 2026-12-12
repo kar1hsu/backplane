@@ -1,7 +1,10 @@
 package service
 
 import (
+	"cmp"
+	"context"
 	"errors"
+	"maps"
 	"slices"
 	"time"
 
@@ -12,6 +15,7 @@ import (
 
 // Only inspection methods are available to this service.
 type taskInspector interface {
+	Servers() ([]*asynq.ServerInfo, error)
 	Queues() ([]string, error)
 	GetQueueInfo(string) (*asynq.QueueInfo, error)
 	ListRetryTasks(string, ...asynq.ListOption) ([]*asynq.TaskInfo, error)
@@ -20,22 +24,26 @@ type taskInspector interface {
 
 type TaskService struct {
 	inspector taskInspector
+	monitor   *task.Monitor
 	location  *time.Location
 }
 
-func NewTaskService(inspector taskInspector, location *time.Location) *TaskService {
-	return &TaskService{inspector: inspector, location: location}
+func NewTaskService(inspector taskInspector, monitor *task.Monitor, location *time.Location) *TaskService {
+	return &TaskService{inspector: inspector, monitor: monitor, location: location}
 }
 
 type ScheduleView struct {
 	task.Schedule
-	Timezone           string    `json:"timezone"`
-	NextRun            time.Time `json:"next_run"`
-	RetryWindowSeconds int64     `json:"retry_window_seconds"`
-	RetentionSeconds   int64     `json:"retention_seconds"`
+	LastDispatchedAt   *time.Time `json:"last_dispatched_at"`
+	Timezone           string     `json:"timezone"`
+	NextRun            time.Time  `json:"next_run"`
+	RetryWindowSeconds int64      `json:"retry_window_seconds"`
+	RetentionSeconds   int64      `json:"retention_seconds"`
 }
 
 type QueueView struct {
+	Status         string `json:"status"`
+	Consumers      int    `json:"consumers"`
 	Name           string `json:"name"`
 	Pending        int    `json:"pending"`
 	Active         int    `json:"active"`
@@ -47,32 +55,108 @@ type QueueView struct {
 	Paused         bool   `json:"paused"`
 }
 
-type TaskOverview struct {
-	Schedules []ScheduleView `json:"schedules"`
-	Queues    []QueueView    `json:"queues"`
+type ActiveTask struct {
+	ID        string    `json:"id"`
+	Type      string    `json:"type"`
+	Queue     string    `json:"queue"`
+	StartedAt time.Time `json:"started_at"`
 }
 
-func (s *TaskService) Overview() (*TaskOverview, error) {
-	result := &TaskOverview{Schedules: []ScheduleView{}, Queues: []QueueView{}}
+type WorkerView struct {
+	ID          string       `json:"id"`
+	Host        string       `json:"host"`
+	PID         int          `json:"pid"`
+	Concurrency int          `json:"concurrency"`
+	Status      string       `json:"status"`
+	StartedAt   time.Time    `json:"started_at"`
+	Queues      []string     `json:"queues"`
+	Active      []ActiveTask `json:"active"`
+}
+
+type TaskOverview struct {
+	AsOf                 time.Time                `json:"as_of"`
+	SchedulerHeartbeatAt *time.Time               `json:"scheduler_heartbeat_at"`
+	Schedulers           []task.SchedulerInstance `json:"schedulers"`
+	Schedules            []ScheduleView           `json:"schedules"`
+	Workers              []WorkerView             `json:"workers"`
+	Queues               []QueueView              `json:"queues"`
+	Executions           []task.Execution         `json:"executions"`
+}
+
+func (s *TaskService) Overview(ctx context.Context) (*TaskOverview, error) {
+	result, err := s.live(ctx, time.Now().In(s.location))
+	if err != nil {
+		return nil, err
+	}
+	history, err := s.monitor.History(ctx)
+	if err != nil {
+		return nil, err
+	}
+	result.Executions = history.Executions
+	result.SchedulerHeartbeatAt = history.LastHeartbeat
+	result.Schedules = []ScheduleView{}
 	for _, plan := range task.Schedules() {
 		parsed, err := cron.ParseStandard(plan.Cron)
 		if err != nil {
 			return nil, err
 		}
-		result.Schedules = append(result.Schedules, ScheduleView{
-			Schedule: plan, Timezone: s.location.String(), NextRun: parsed.Next(time.Now().In(s.location)),
+		view := ScheduleView{
+			Schedule: plan, Timezone: s.location.String(), NextRun: parsed.Next(result.AsOf),
 			RetryWindowSeconds: int64(task.ScheduleRetryWindow.Seconds()), RetentionSeconds: int64(task.ScheduleRetention.Seconds()),
-		})
+		}
+		if last, ok := history.Dispatched[plan.Name]; ok {
+			view.LastDispatchedAt = &last
+		}
+		result.Schedules = append(result.Schedules, view)
+	}
+	return result, nil
+}
+
+// live is also the source of the dashboard counters. It doesn't load historical
+// attempts, failed tasks or their errors for a dashboard request.
+func (s *TaskService) live(ctx context.Context, now time.Time) (*TaskOverview, error) {
+	schedulers, err := s.monitor.Schedulers(ctx, now)
+	if err != nil {
+		return nil, err
+	}
+	servers, err := s.inspector.Servers()
+	if err != nil {
+		return nil, err
 	}
 	queues, err := s.inspector.Queues()
 	if err != nil {
 		return nil, err
 	}
+	result := &TaskOverview{AsOf: now, Schedulers: schedulers, Workers: make([]WorkerView, 0, len(servers)), Queues: make([]QueueView, 0, len(queues))}
+	consumers := make(map[string]int)
+	for _, server := range servers {
+		worker := WorkerView{
+			ID: server.ID, Host: server.Host, PID: server.PID, Concurrency: server.Concurrency,
+			Status: server.Status, StartedAt: server.Started, Queues: slices.Sorted(maps.Keys(server.Queues)), Active: []ActiveTask{},
+		}
+		// Stopped servers can still be finishing a task but won't pick up new ones.
+		if server.Status == "active" {
+			for queue, weight := range server.Queues {
+				if weight > 0 {
+					consumers[queue]++
+				}
+			}
+		}
+		for _, running := range server.ActiveWorkers {
+			worker.Active = append(worker.Active, ActiveTask{ID: running.TaskID, Type: running.TaskType, Queue: running.Queue, StartedAt: running.Started})
+		}
+		slices.SortFunc(worker.Active, func(a, b ActiveTask) int { return a.StartedAt.Compare(b.StartedAt) })
+		result.Workers = append(result.Workers, worker)
+	}
+	slices.SortFunc(result.Workers, func(a, b WorkerView) int { return cmp.Compare(a.ID, b.ID) })
 	slices.Sort(queues)
 	for _, name := range queues {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		info, err := s.queueInfo(name)
 		if errors.Is(err, asynq.ErrQueueNotFound) {
-			continue // A queue can disappear while the snapshot is being read.
+			continue
 		}
 		if err != nil {
 			return nil, err
@@ -80,10 +164,24 @@ func (s *TaskService) Overview() (*TaskOverview, error) {
 		result.Queues = append(result.Queues, QueueView{
 			Name: name, Pending: info.Pending, Active: info.Active, Scheduled: info.Scheduled,
 			Retry: info.Retry, Archived: info.Archived, Completed: info.Completed,
-			LatencySeconds: int64(info.Latency.Seconds()), Paused: info.Paused,
+			LatencySeconds: max(0, int64(info.Latency.Seconds())), Paused: info.Paused,
+			Consumers: consumers[name], Status: queueStatus(info, consumers[name]),
 		})
 	}
 	return result, nil
+}
+
+func queueStatus(info *asynq.QueueInfo, consumers int) string {
+	switch {
+	case info.Paused:
+		return "paused"
+	case consumers > 0:
+		return "running"
+	case info.Pending > 0 || info.Scheduled > 0 || info.Retry > 0 || info.Aggregating > 0:
+		return "unserved"
+	default:
+		return "idle"
+	}
 }
 
 type FailedTask struct {

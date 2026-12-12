@@ -125,11 +125,11 @@ type RetentionPreview struct {
 func (s *OperationLogService) Preview(ctx context.Context, days *int) (RetentionPreview, error) {
 	var result RetentionPreview
 	if days == nil {
-		n, err := s.settings.OperationLogRetainDays(ctx)
+		rule, err := s.settings.OperationLogRetention(ctx)
 		if err != nil {
 			return result, err
 		}
-		days = &n
+		days = &rule.Days
 	}
 	if *days == 0 {
 		return result, nil

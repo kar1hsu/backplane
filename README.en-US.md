@@ -8,7 +8,7 @@ Backplane is a modular Go admin framework. All applications share one Go module 
 
 It provides the infrastructure most admin projects repeatedly rebuild: users and roles, button-level RBAC, automatic policy synchronization, runtime settings, operation auditing, task queues, file uploads, and Docker deployment. Keep the foundation and focus on your business modules.
 
-This guide covers Backplane 2.0.0 and its Element Plus admin panel. It includes profile management, user filters, role copying, permission previews, menu-to-API bindings, setting history, dictionary reference checks, and login auditing.
+This guide covers Backplane 2.0.0 and its Element Plus admin panel. It includes profile management, user filters, role copying, permission previews, menu-to-API bindings, setting history, dictionary reference checks, and login auditing. The dashboard shows system status and queue backlogs according to the current user’s permissions.
 
 `main` is the default branch. Development for this version takes place on `2.0.0`. The [`1.0.0` archive](https://github.com/kar1hsu/backplane/tree/1.0.0) preserves the complete previous codebase and deployment documentation for reference. The current version is still under development; start with an empty database as described below.
 
@@ -19,6 +19,10 @@ The screenshots show a fresh installation with sample users, roles, settings, an
 | Login | Dashboard |
 | --- | --- |
 | ![Element Plus login](docs/images/login-element-plus.png) | ![Element Plus dashboard](docs/images/admin-element-plus.png) |
+
+| Queue without a consumer | Recent cleanup attempts |
+| --- | --- |
+| ![A pending task with no worker listening](docs/images/task-alert-element-plus.png) | ![Deleted row counts and skipped cleanups](docs/images/task-executions-element-plus.png) |
 
 | Runtime settings | Data dictionaries |
 | --- | --- |
@@ -62,7 +66,7 @@ The screenshots show a fresh installation with sample users, roles, settings, an
 - **System management** covers users, roles, menus, APIs, and data dictionaries. Each dictionary groups options with a stored value, display label, sort order, and enabled status.
 - **Audit logs** separate login and logout events from admin operations. Each log has its own viewing and export permissions. Filter by account, IP, time, result, and keyword. Operation details show field changes for settings, dictionaries, and grants.
 - **Runtime settings** support group, keyword, and status filters, plus individual and bulk edits. Each setting keeps its original key and value type. Admin publishes enabled settings to Redis for services to read by key.
-- **Task system:** Asynq queues support immediate, delayed, and unique tasks. A dedicated scheduler enqueues cron tasks.
+- **Tasks** use Asynq for immediate, delayed, and unique jobs. Scheduler submits cron jobs and Workers consume queues. The read-only monitor shows live instances, backlog alerts, recent attempts, and failure reasons.
 - **File uploads** support local storage, date folders, randomized filenames, size limits, and MIME validation. The upload demo is disabled by default and can be enabled explicitly. [Build Your Business Module](#build-your-business-module)
 - **Delivery and deployment:** embedded frontend, MySQL / PostgreSQL support, and Docker Compose.
 
@@ -293,11 +297,27 @@ On business code `409`, reload and review the latest values before submitting ag
 
 Set `log.operation_retain_days` to an integer from 0 to 3650. An absent or disabled setting or a value of 0 skips cleanup. The Worker reads the database before deleting any logs. A read failure or invalid value returns an error so the queue can retry.
 
-### Typed Requests and Task Operations
+### Typed Requests
 
 The response format remains `{ code, message, data }`. [api-client.ts](web/admin/src/utils/api-client.ts) provides `ApiResponse<T>`, pagination types, and a common `ApiError` that distinguishes revision conflicts, validation, forbidden access, expired sessions, network failures, and server errors. User, role, menu, audit log, settings, and dictionary requests now have typed contracts. Pages can retain edits and show actionable errors. Run `npm test --prefix web/admin` with Node.js 22+ to check response and error handling.
 
-The “任务运维” page requires `ops:task:read` and shows configured Cron schedules and time zones, queue backlog, tasks awaiting retry, and archived failures. It only offers queries and manual refresh, without retry, delete, or pause controls or task payloads. The next scheduled time is calculated from configuration and does not indicate that a Scheduler process is running. It reads the same Redis as Worker and returns `503` if Redis is unavailable.
+### Dashboard and Task Operations
+
+Signed-in users see their account, active roles, most recent login, and shortcuts. `GET /admin/dashboard` checks access to each source endpoint using the current roles. It omits sections without permission and lists any authorized sections that failed to load in `unavailable`.
+
+| Source permission | Dashboard data |
+| --- | --- |
+| `system:operlog:list` | Visible operations and failures for the current day in the application time zone |
+| `system:loginlog:list` | Five latest login attempts across accounts, including failures and excluding logouts |
+| `ops:task:read` | Database, Redis, Worker and Scheduler status, plus pending, active, retry and archived counts |
+
+Task Operations uses `GET /admin/tasks` and `GET /admin/tasks/failures` with `ops:task:read`. Opening the page or selecting Refresh reloads the data. Both endpoints are read-only and omit task payloads.
+
+- **Overview** shows the pending count and longest wait per queue. An unpaused queue with pending, scheduled, aggregating, or retry tasks triggers a warning if no active Worker listens to it. For a warning on `low`, check that a Worker is online and its `task.queues` includes `low`.
+- **Instances** shows Worker concurrency, queue subscriptions and active tasks reported by Asynq. Scheduler sends a heartbeat on startup and every 10 seconds. It goes offline after 30 seconds without a heartbeat and unregisters on graceful shutdown. Only a confirmed enqueue updates the last dispatch time. Duplicate task IDs on other replicas leave it unchanged. The next run follows the cron expression and configured time zone.
+- **Recent executions** lists the latest 100 attempts reported by Workers, counting each retry separately. Cleanup shows the actual deletion count or a specific reason for skipping a missing, disabled or zero-day policy. **Failed tasks** lists retry and archived tasks per queue with the failure reason, retry count and next attempt time.
+
+Update Admin, Worker and Scheduler together. They share the Redis database and `redis.key_prefix`. No additional SQL is required for these features. Activity and execution history are reported asynchronously and each Redis key expires after seven days without updates. Redis outages or a full reporting buffer can leave gaps. Asynq continues to manage delivery, retries and consumption. If a dependency outage prevents authentication, check `GET /admin/ready`.
 
 ## Project Layout
 
@@ -323,7 +343,7 @@ backplane/
 │   ├── response/           # HTTP response format
 │   ├── server/             # HTTP server and module registration
 │   ├── setting/            # runtime settings
-│   └── task/               # task client, task types, and schedule definitions
+│   └── task/               # task types, schedule definitions, and execution history
 ├── web/                    # frontend projects by application
 │   └── admin/              # Vue 3 admin panel and embedded dist
 └── apps/

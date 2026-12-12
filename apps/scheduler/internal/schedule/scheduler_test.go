@@ -279,7 +279,7 @@ func TestRunCancelsInFlightEnqueue(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- s.Run(ctx) }()
+	go func() { done <- s.Run(ctx, nil) }()
 	select {
 	case <-client.started:
 	case <-time.After(time.Second):

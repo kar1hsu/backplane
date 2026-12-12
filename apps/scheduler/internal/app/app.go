@@ -11,6 +11,7 @@ import (
 	"github.com/kar1hsu/backplane/internal/cache"
 	"github.com/kar1hsu/backplane/internal/config"
 	"github.com/kar1hsu/backplane/internal/logging"
+	"github.com/kar1hsu/backplane/internal/task"
 )
 
 func Run(ctx context.Context, cfgFile string) error {
@@ -39,7 +40,7 @@ func Run(ctx context.Context, cfgFile string) error {
 		return err
 	}
 	log.Info("scheduler started")
-	err = scheduler.Run(ctx)
+	err = scheduler.Run(ctx, task.NewMonitor(redisClient, cfg.Redis.KeyPrefix))
 	log.Info("scheduler stopped")
 	return err
 }

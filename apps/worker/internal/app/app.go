@@ -75,6 +75,9 @@ func Run(ctx context.Context, cfgFile string) error {
 
 	settings := setting.NewReader(db, setting.NewCache(cache.NewRedisStore(redisClient, cfg.Redis.KeyPrefix)))
 	mux := asynq.NewServeMux()
+	observe, flush := handler.Observe(log, task.NewMonitor(redisClient, cfg.Redis.KeyPrefix))
+	defer flush()
+	mux.Use(observe)
 	mux.HandleFunc(task.TypeCleanup, handler.Cleanup(log, settings, repository.NewOperationLogRepo(db)))
 
 	server := asynq.NewServerFromRedisClient(redisClient, serverConfig(cfg.Task.Concurrency, cfg.Task.Queues, log))

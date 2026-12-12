@@ -16,6 +16,37 @@ func NewOperationLogRepo(db *gorm.DB) *OperationLogRepo {
 	return &OperationLogRepo{BaseRepo: NewBase[model.SysOperationLog](db)}
 }
 
+type OperationCounts struct {
+	Total  int64 `json:"total"`
+	Failed int64 `json:"failed"`
+}
+
+// OperationCounts uses the same visibility rules as the operation log list.
+func (d *OperationLogRepo) OperationCounts(ctx context.Context, from, until time.Time) (OperationCounts, error) {
+	var counts OperationCounts
+	err := d.DB(ctx).Model(&model.SysOperationLog{}).
+		Select("COUNT(*) AS total, COALESCE(SUM(CASE WHEN success THEN 0 ELSE 1 END), 0) AS failed").
+		Where("kind = ? AND created_at >= ? AND created_at < ?", model.LogOperation, from, until).
+		Scan(&counts).Error
+	return counts, err
+}
+
+type LoginSummary struct {
+	Username  string    `json:"username"`
+	ClientIP  string    `json:"client_ip"`
+	CreatedAt time.Time `json:"created_at"`
+	Success   bool      `json:"success"`
+}
+
+func (d *OperationLogRepo) RecentLogins(ctx context.Context, limit int) ([]LoginSummary, error) {
+	list := []LoginSummary{}
+	err := d.DB(ctx).Model(&model.SysOperationLog{}).
+		Select("username", "client_ip", "created_at", "success").
+		Where("kind = ? AND route = ?", model.LogLogin, "/admin/login").
+		Order("created_at DESC, id DESC").Limit(limit).Find(&list).Error
+	return list, err
+}
+
 // Export streams summaries only, without loading captured request/response
 // bodies, field diffs or the full result set into memory.
 func (d *OperationLogRepo) Export(ctx context.Context, q *QueryOptions, write func(*model.SysOperationLog) error) error {

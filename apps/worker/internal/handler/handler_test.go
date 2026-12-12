@@ -30,18 +30,20 @@ func TestCleanupUsesOperationLogRetention(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	zero, one := int64(0), int64(1)
 	for _, tc := range []struct {
 		name       string
 		config     *model.SysConfig
 		noTable    bool
 		invalid    bool
-		wantDelete bool
+		deleted    *int64
+		skipReason string
 	}{
-		{name: "missing"},
-		{name: "disabled", config: &model.SysConfig{Type: "int", Value: "7"}},
-		{name: "zero", config: &model.SysConfig{Enabled: true, Type: "int", Value: "0"}},
-		{name: "extended", config: &model.SysConfig{Enabled: true, Type: "int", Value: "3650"}},
-		{name: "active", config: &model.SysConfig{Enabled: true, Type: "int", Value: "30"}, wantDelete: true},
+		{name: "missing", skipReason: "未配置操作日志保留天数"},
+		{name: "disabled", config: &model.SysConfig{Type: "int", Value: "7"}, skipReason: "操作日志保留天数配置已停用"},
+		{name: "zero", config: &model.SysConfig{Enabled: true, Type: "int", Value: "0"}, skipReason: "操作日志保留天数设为 0"},
+		{name: "extended", config: &model.SysConfig{Enabled: true, Type: "int", Value: "3650"}, deleted: &zero},
+		{name: "active", config: &model.SysConfig{Enabled: true, Type: "int", Value: "30"}, deleted: &one},
 		{name: "wrong type", config: &model.SysConfig{Enabled: true, Type: "string", Value: "7"}, invalid: true},
 		{name: "empty", config: &model.SysConfig{Enabled: true, Type: "int"}, invalid: true},
 		{name: "invalid", config: &model.SysConfig{Enabled: true, Type: "int", Value: "7天"}, invalid: true},
@@ -84,26 +86,75 @@ func TestCleanupUsesOperationLogRetention(t *testing.T) {
 
 			settings := setting.NewReader(db, settingsCache)
 			handle := Cleanup(zap.NewNop().Sugar(), settings, repository.NewOperationLogRepo(db))
-			err = handle(t.Context(), asynq.NewTask(task.TypeCleanup, nil))
+			var run task.Execution
+			observed := executions(func(r task.Execution) { run = r })(handle)
+			err = observed.ProcessTask(t.Context(), asynq.NewTask(task.TypeCleanup, nil))
 			if tc.noTable || tc.invalid {
 				if err == nil || !strings.Contains(err.Error(), setting.OperationLogRetainDaysKey) ||
 					errors.Is(err, setting.ErrOperationLogRetainDays) != tc.invalid {
 					t.Fatalf("expected cleanup failure for %s, got %v", tc.name, err)
 				}
+				reason := "读取操作日志保留天数失败"
+				if tc.invalid {
+					reason = setting.ErrOperationLogRetainDays.Error()
+				}
+				if run.Status != "failed" || run.Reason != reason || run.Deleted != nil || strings.Contains(err.Error(), "sys_config") {
+					t.Fatalf("unexpected failure details: %+v, %v", run, err)
+				}
 			} else if err != nil {
 				t.Fatal(err)
+			} else if tc.deleted == nil {
+				if run.Status != "skipped" || run.Reason != tc.skipReason || run.Deleted != nil {
+					t.Fatalf("expected skipped cleanup, got %+v", run)
+				}
+			} else if run.Status != "success" || run.Reason != "" || run.Deleted == nil || *run.Deleted != *tc.deleted {
+				t.Fatalf("expected %d deletions, got %+v", *tc.deleted, run)
 			}
 			var paths []string
 			if err := db.Unscoped().Model(&model.SysOperationLog{}).Order("id").Pluck("path", &paths).Error; err != nil {
 				t.Fatal(err)
 			}
 			want := []string{"/old", "/recent"}
-			if tc.wantDelete {
+			if tc.deleted != nil && *tc.deleted > 0 {
 				want = []string{"/recent"}
 			}
 			if !slices.Equal(paths, want) {
 				t.Fatalf("paths = %v, want %v", paths, want)
 			}
 		})
+	}
+}
+
+func TestCleanupReportsPartialDeletionWithoutDatabaseDetails(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = pool.Close() })
+	if err := db.AutoMigrate(&model.SysOperationLog{}, &model.SysConfig{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.SysConfig{Key: setting.OperationLogRetainDaysKey, Type: "int", Value: "30", Enabled: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`WITH RECURSIVE logs(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM logs WHERE n < 5001)
+		INSERT INTO sys_operation_log (id, created_at) SELECT n, '2000-01-01' FROM logs`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`CREATE TRIGGER fail_last BEFORE DELETE ON sys_operation_log
+		WHEN OLD.id = 5001 BEGIN SELECT RAISE(ABORT, 'private database details'); END`).Error; err != nil {
+		t.Fatal(err)
+	}
+	var run task.Execution
+	handle := Cleanup(zap.NewNop().Sugar(), setting.NewReader(db, nil), repository.NewOperationLogRepo(db))
+	err = executions(func(r task.Execution) { run = r })(handle).ProcessTask(t.Context(), asynq.NewTask(task.TypeCleanup, nil))
+	if err == nil || strings.Contains(err.Error(), "private") || run.Status != "failed" ||
+		run.Reason != "删除过期操作日志失败" || run.Deleted == nil || *run.Deleted != 5000 {
+		t.Fatalf("partial cleanup = %+v, %v", run, err)
 	}
 }

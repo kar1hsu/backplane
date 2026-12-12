@@ -46,6 +46,7 @@ type Scheduler struct {
 	entries  []entry
 	log      *zap.SugaredLogger
 	now      func() time.Time
+	dispatch chan dispatch
 }
 
 func New(client enqueuer, location *time.Location, log *zap.SugaredLogger, jobs ...Job) (*Scheduler, error) {
@@ -87,9 +88,13 @@ func (s *Scheduler) start(at time.Time) error {
 	return nil
 }
 
-func (s *Scheduler) Run(ctx context.Context) error {
+func (s *Scheduler) Run(ctx context.Context, monitor observer) error {
 	if err := s.start(s.now()); err != nil {
 		return err
+	}
+	if monitor != nil {
+		stop := s.observe(monitor)
+		defer stop()
 	}
 	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
@@ -128,6 +133,13 @@ func (s *Scheduler) tick(ctx context.Context) {
 			_, err := s.client.EnqueueContext(attempt, job.Task,
 				asynq.Queue(job.Queue), asynq.TaskID(id), asynq.Retention(retention))
 			cancel()
+			if err == nil && s.dispatch != nil {
+				select {
+				case s.dispatch <- dispatch{name: job.Name, at: s.now()}:
+				default:
+					s.log.Warnw("scheduler observation queue full", "job", job.Name)
+				}
+			}
 			if ctx.Err() != nil {
 				return
 			}

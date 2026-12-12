@@ -21,7 +21,7 @@ func NewTaskHandler(svc *service.TaskService, log *zap.SugaredLogger) *TaskHandl
 
 func (h *TaskHandler) Overview(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
-	data, err := h.svc.Overview()
+	data, err := h.svc.Overview(c.Request.Context())
 	if err != nil {
 		h.log.Errorw("inspect task queues failed", "err", err)
 		response.Unavailable(c, "任务队列暂时不可用，请稍后重试")

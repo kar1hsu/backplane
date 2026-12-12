@@ -1,0 +1,96 @@
+package task
+
+import (
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/alicebob/miniredis/v2"
+	"github.com/redis/go-redis/v9"
+)
+
+func testMonitor(t *testing.T) (*Monitor, *miniredis.Miniredis) {
+	t.Helper()
+	srv := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: srv.Addr(), MaxRetries: -1})
+	t.Cleanup(func() { _ = client.Close() })
+	return NewMonitor(client, "dev:"), srv
+}
+
+func TestMonitorSchedulerExpiryAndHistory(t *testing.T) {
+	m, srv := testMonitor(t)
+	ctx := t.Context()
+	start := time.Unix(1740700000, 0)
+	check := func(want int, now time.Time) []SchedulerInstance {
+		t.Helper()
+		got, err := m.Schedulers(ctx, now)
+		if err != nil || got == nil || len(got) != want {
+			t.Fatalf("at %v got %+v, %v, want %d", now, got, err, want)
+		}
+		return got
+	}
+	check(0, start)
+	for _, id := range []string{"a", "b", "b"} {
+		if err := m.Heartbeat(ctx, id, start); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(2, start)
+	latest := start.Add(HeartbeatInterval)
+	if err := m.Heartbeat(ctx, "b", latest); err != nil {
+		t.Fatal(err)
+	}
+	online := check(1, start.Add(heartbeatTTL))
+	if online[0].ID != "b" || !online[0].HeartbeatAt.Equal(latest) {
+		t.Fatalf("online: %+v", online)
+	}
+	if err := m.Leave(ctx, "b"); err != nil {
+		t.Fatal(err)
+	}
+	check(0, start.Add(heartbeatTTL))
+	name := OperationLogCleanupSchedule().Name
+	if err := m.Dispatched(ctx, name, start); err != nil {
+		t.Fatal(err)
+	}
+	srv.FastForward(heartbeatTTL)
+	h, err := m.History(ctx)
+	if err != nil || h.LastHeartbeat == nil || !h.LastHeartbeat.Equal(latest) || !h.Dispatched[name].Equal(start) || h.Executions == nil {
+		t.Fatalf("history: %+v, %v", h, err)
+	}
+	srv.FastForward(historyTTL)
+	h, err = m.History(ctx)
+	if err != nil || h.LastHeartbeat != nil || len(h.Dispatched) != 0 {
+		t.Fatalf("expired: %+v %v", h, err)
+	}
+}
+
+func TestMonitorExecutionBoundAndPrefix(t *testing.T) {
+	m, srv := testMonitor(t)
+	ctx := t.Context()
+	var zero int64
+	for i := 0; i <= historyLimit; i++ {
+		if err := m.Record(ctx, Execution{ID: strconv.Itoa(i), Status: "success", Deleted: &zero}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h, err := m.History(ctx)
+	if err != nil || len(h.Executions) != historyLimit || h.Executions[0].ID != strconv.Itoa(historyLimit) || h.Executions[historyLimit-1].ID != "1" || h.Executions[0].Deleted == nil || *h.Executions[0].Deleted != 0 {
+		t.Fatalf("recent execution list: %+v, %v", h, err)
+	}
+	other, err := NewMonitor(m.client, "test:").History(ctx)
+	if err != nil || len(other.Executions) > 0 {
+		t.Fatalf("unexpected executions: %+v, %v", other, err)
+	}
+	srv.FastForward(historyTTL)
+	h, err = m.History(ctx)
+	if err != nil || len(h.Executions) > 0 {
+		t.Fatalf("expected expired history, got %+v, %v", h, err)
+	}
+	srv.SetError("test unavailable")
+	if _, err := m.Schedulers(ctx, time.Now()); err == nil {
+		t.Fatal("outage returned as zero schedulers")
+	}
+	if _, err := m.History(ctx); err == nil {
+		t.Fatal("outage returned as empty history")
+	}
+}

@@ -21,6 +21,7 @@ import (
 	sharedrepo "github.com/kar1hsu/backplane/internal/repository"
 	"github.com/kar1hsu/backplane/internal/server"
 	"github.com/kar1hsu/backplane/internal/setting"
+	"github.com/kar1hsu/backplane/internal/task"
 	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
@@ -95,6 +96,7 @@ func newRouter(ctx context.Context, cfg Config, db *gorm.DB, redisClient *redis.
 	userService := service.NewUserService(users, roles, settings, sessions)
 	menuService := service.NewMenuService(menus, roles, apis, users, policies)
 	authService := service.NewAuthService(users, settings, sessions, tokens, log)
+	tasks := service.NewTaskService(asynq.NewInspectorFromRedisClient(redisClient), task.NewMonitor(redisClient, cfg.Redis.KeyPrefix), location)
 
 	return router.New(cfg.Server, cfg.CORSOrigins, log, func(ctx context.Context) string {
 		return settings.Get(ctx, setting.SiteNameKey)
@@ -108,7 +110,8 @@ func newRouter(ctx context.Context, cfg Config, db *gorm.DB, redisClient *redis.
 		OperationLogs: handler.NewOperationLogHandler(service.NewOperationLogService(operationLogs, settings), log),
 		Configs:       handler.NewConfigHandler(configs),
 		Dictionaries:  handler.NewDictionaryHandler(service.NewDictionaryService(repository.NewDictionaryRepo(db), enforcer)),
-		Tasks:         handler.NewTaskHandler(service.NewTaskService(asynq.NewInspectorFromRedisClient(redisClient), location), log),
+		Tasks:         handler.NewTaskHandler(tasks, log),
+		Dashboard:     handler.Dashboard(service.NewDashboardService(enforcer, operationLogs, tasks, readiness, log)),
 		Authenticate:  middleware.AdminAuth(users, tokens, sessions),
 		Audit:         audit.OperationLog(apis),
 		Authorize:     middleware.CasbinRBAC(enforcer, log),

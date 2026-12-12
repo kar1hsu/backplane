@@ -50,6 +50,7 @@ func TestAdminRoutesAndStaticFallback(t *testing.T) {
 		{http.MethodGet, "/api", http.StatusNotFound, notFound},
 		{http.MethodGet, "/admin/missing", http.StatusNotFound, notFound},
 		{http.MethodGet, "/admin/profile", http.StatusUnauthorized, `"code":401`},
+		{http.MethodGet, "/admin/dashboard", http.StatusUnauthorized, `"code":401`},
 		{http.MethodGet, "/admin", http.StatusNotFound, notFound},
 		{http.MethodGet, "/probe/missing", http.StatusNotFound, notFound},
 		{http.MethodGet, "/probe/live", http.StatusOK, "module route"},

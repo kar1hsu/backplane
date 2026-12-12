@@ -54,6 +54,7 @@ func TestAdminRoutesLimitRequestBody(t *testing.T) {
 func testAdminRoutes() Routes {
 	return Routes{
 		Health:       handler.NewHealthHandler(nil),
+		Dashboard:    handler.Dashboard(nil),
 		Authenticate: middleware.AdminAuth(nil, nil, nil),
 		Audit:        func(c *gin.Context) { c.Next() },
 		Authorize:    func(c *gin.Context) { c.Next() },

@@ -22,6 +22,7 @@ type Routes struct {
 	Configs       *handler.ConfigHandler
 	Dictionaries  *handler.DictionaryHandler
 	Tasks         *handler.TaskHandler
+	Dashboard     gin.HandlerFunc
 	Authenticate  gin.HandlerFunc
 	Audit         gin.HandlerFunc
 	Authorize     gin.HandlerFunc
@@ -39,11 +40,11 @@ func (routes Routes) RegisterRoutes(rg *gin.RouterGroup) {
 	rg.GET("/ready", routes.Health.Ready)
 	rg.POST("/login", routes.Auth.Login)
 
-	// Authenticated routes (JWT only, no RBAC)
-	// For: user profile, option/dropdown data queries
+	// Signed-in routes. The dashboard filters each section by its source permission.
 	authenticated := rg.Group("", routes.Authenticate)
 	{
 		authenticated.POST("/logout", routes.Auth.Logout)
+		authenticated.GET("/dashboard", routes.Dashboard)
 		authenticated.GET("/profile", routes.Auth.GetProfile)
 		authenticated.PUT("/profile", routes.Audit, routes.Auth.UpdateProfile)
 		authenticated.PUT("/profile/password", routes.Audit, routes.Auth.ChangePassword)

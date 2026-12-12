@@ -21,17 +21,32 @@ func ParseOperationLogRetainDays(typ, value string) (int, error) {
 	return days, nil
 }
 
-// OperationLogRetainDays bypasses Redis. A stale cache entry must never authorize
+type RetentionRule struct {
+	Days       int
+	SkipReason string
+}
+
+// OperationLogRetention bypasses Redis. A stale cache entry must never authorize
 // deletion after the setting has been disabled or its retention extended.
-func (r *Reader) OperationLogRetainDays(ctx context.Context) (int, error) {
+func (r *Reader) OperationLogRetention(ctx context.Context) (RetentionRule, error) {
 	var row model.SysConfig
-	result := r.db.WithContext(ctx).Select("type", "value").
-		Where(map[string]any{"key": OperationLogRetainDaysKey, "enabled": true}).Limit(1).Find(&row)
+	result := r.db.WithContext(ctx).Select("enabled", "type", "value").
+		Where(map[string]any{"key": OperationLogRetainDaysKey}).Limit(1).Find(&row)
 	if result.Error != nil {
-		return 0, result.Error
+		return RetentionRule{}, result.Error
 	}
 	if result.RowsAffected == 0 {
-		return 0, nil
+		return RetentionRule{SkipReason: "未配置操作日志保留天数"}, nil
 	}
-	return ParseOperationLogRetainDays(row.Type, row.Value)
+	if !row.Enabled {
+		return RetentionRule{SkipReason: "操作日志保留天数配置已停用"}, nil
+	}
+	days, err := ParseOperationLogRetainDays(row.Type, row.Value)
+	if err != nil {
+		return RetentionRule{}, err
+	}
+	if days == 0 {
+		return RetentionRule{SkipReason: "操作日志保留天数设为 0"}, nil
+	}
+	return RetentionRule{Days: days}, nil
 }
