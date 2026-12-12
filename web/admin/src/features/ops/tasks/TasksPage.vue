@@ -66,7 +66,7 @@ onScopeDispose(() => pending?.abort())
           <span>最近心跳 {{ formatDateTime(overview.scheduler_heartbeat_at) }}</span>
           <span>Worker <strong>{{ summary.online }}</strong> 个在线</span>
           <span>在线并发上限 <strong>{{ summary.concurrency }}</strong></span>
-          <span>执行中 <strong>{{ summary.active.length }}</strong></span>
+          <span>执行中 <strong>{{ summary.activeCount }}</strong></span>
         </div>
         <el-alert v-if="summary.unserved.length" type="warning" show-icon :closable="false"
           :title="summary.unserved.join('、') + ' 队列有积压且无消费者，请检查 Worker 监听的队列。'" />

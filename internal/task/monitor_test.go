@@ -64,6 +64,34 @@ func TestMonitorSchedulerExpiryAndHistory(t *testing.T) {
 	}
 }
 
+func TestMonitorOutOfOrderHeartbeats(t *testing.T) {
+	m, _ := testMonitor(t)
+	ctx := t.Context()
+	latest := time.UnixMilli(1740700000123)
+	for _, beat := range []SchedulerInstance{
+		{ID: "b", HeartbeatAt: latest},
+		{ID: "a", HeartbeatAt: latest.Add(-time.Second)},
+		{ID: "b", HeartbeatAt: latest.Add(-2 * time.Second)},
+	} {
+		if err := m.Heartbeat(ctx, beat.ID, beat.HeartbeatAt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	online, err := m.Schedulers(ctx, latest)
+	if err != nil || len(online) != 2 || online[0].ID != "b" || !online[0].HeartbeatAt.Equal(latest) {
+		t.Fatalf("scheduler heartbeats = %+v, %v", online, err)
+	}
+	for _, instance := range online {
+		if err := m.Leave(ctx, instance.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	history, err := m.History(ctx)
+	if err != nil || history.LastHeartbeat == nil || !history.LastHeartbeat.Equal(latest) {
+		t.Fatalf("last heartbeat after shutdown = %v, %v", history.LastHeartbeat, err)
+	}
+}
+
 func TestMonitorExecutionBoundAndPrefix(t *testing.T) {
 	m, srv := testMonitor(t)
 	ctx := t.Context()

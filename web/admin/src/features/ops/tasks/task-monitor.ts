@@ -27,6 +27,7 @@ export function taskSummary(queues: TaskQueue[], workers: TaskWorker[]) {
   return {
     online: online.length,
     concurrency: online.reduce((sum, worker) => sum + worker.concurrency, 0),
+    activeCount: queues.reduce((sum, queue) => sum + (queue.active ?? 0), 0),
     // A worker that has stopped taking jobs can still be finishing one.
     active: workers.flatMap(worker => (worker.active ?? []).map(task => ({ ...task, worker: worker.id }))),
     unserved: queues.filter(queue => queue.status === 'unserved').map(queue => queue.name),

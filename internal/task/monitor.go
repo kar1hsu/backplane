@@ -51,13 +51,23 @@ type Execution struct {
 	Retried    int       `json:"retried"`
 }
 
+// Redis 6.0 lacks ZADD GT. Keep both the per-instance and shared timestamps
+// monotonic when heartbeats arrive out of order.
+const updateHeartbeat = `
+local previous = redis.call('ZSCORE', KEYS[1], ARGV[1])
+if not previous or tonumber(previous) < tonumber(ARGV[2]) then
+    redis.call('ZADD', KEYS[1], ARGV[2], ARGV[1])
+end
+return 1
+`
+
 func (m *Monitor) Heartbeat(ctx context.Context, instance string, at time.Time) error {
 	_, err := m.client.TxPipelined(ctx, func(p redis.Pipeliner) error {
 		p.ZRemRangeByScore(ctx, m.schedulers, "-inf", strconv.FormatInt(at.Add(-heartbeatTTL).UnixMilli(), 10))
-		p.ZAdd(ctx, m.schedulers, redis.Z{Score: float64(at.UnixMilli()), Member: instance})
+		p.Eval(ctx, updateHeartbeat, []string{m.schedulers}, instance, at.UnixMilli())
 		p.Expire(ctx, m.schedulers, heartbeatTTL)
 		// Keep the last heartbeat visible after the last instance exits.
-		p.ZAdd(ctx, m.activity, redis.Z{Score: float64(at.UnixMilli()), Member: "heartbeat"})
+		p.Eval(ctx, updateHeartbeat, []string{m.activity}, "heartbeat", at.UnixMilli())
 		p.Expire(ctx, m.activity, historyTTL)
 		return nil
 	})

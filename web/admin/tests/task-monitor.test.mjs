@@ -19,11 +19,18 @@ test('only active workers contribute capacity, and stopped workers can still fin
     { name: 'idle', status: 'idle', pending: 0 },
   ]
   assert.deepEqual(taskSummary(queues, workers), {
-    online: 1, concurrency: 8, active: [{ ...task, worker: 'b' }], unserved: ['delayed'],
+    online: 1, concurrency: 8, activeCount: 0, active: [{ ...task, worker: 'b' }], unserved: ['delayed'],
   })
-  assert.deepEqual(taskSummary([], []), { online: 0, concurrency: 0, active: [], unserved: [] })
+  assert.deepEqual(taskSummary([], []), { online: 0, concurrency: 0, activeCount: 0, active: [], unserved: [] })
   assert.equal(workerStatus('stopped'), '已停止')
   assert.equal(workerStatus('draining'), 'draining')
+})
+
+test('the running total follows queue counts while worker heartbeats lag behind', () => {
+  const queues = [{ name: 'low', active: 2 }, { name: 'default', active: 1 }]
+  const summary = taskSummary(queues, [{ id: 'worker', status: 'active', concurrency: 4, active: [] }])
+  assert.equal(summary.activeCount, 3)
+  assert.deepEqual(summary.active, [])
 })
 
 test('schedule times honor the configured timezone and a zero deletion count is explicit', () => {

@@ -20,6 +20,7 @@ defineProps<{
   </el-table>
 
   <h3>Worker 实例</h3>
+  <p class="hint">实例和任务明细来自 Worker 最近一次心跳，可能晚于队列统计。</p>
   <el-table :data="workers" row-key="id" stripe max-height="320" empty-text="暂无 Worker 实例">
     <el-table-column prop="id" label="实例 ID" min-width="192" />
     <el-table-column label="主机 / PID" min-width="148">
@@ -43,7 +44,7 @@ defineProps<{
   </el-table>
 
   <h3>正在处理的任务</h3>
-  <el-table :data="running" stripe max-height="320" empty-text="当前没有执行中的任务">
+  <el-table :data="running" stripe max-height="320" empty-text="最近一次心跳未上报执行中的任务">
     <el-table-column label="任务类型 / ID" min-width="214">
       <template #default="{ row }">{{ row.type }}<div class="task-id">{{ row.id }}</div></template>
     </el-table-column>
@@ -54,3 +55,7 @@ defineProps<{
     </el-table-column>
   </el-table>
 </template>
+
+<style scoped>
+.hint { margin: 0 0 10px; font-size: 13px; color: var(--el-text-color-secondary); }
+</style>
