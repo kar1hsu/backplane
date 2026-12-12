@@ -132,6 +132,8 @@ The list compares the database with Redis. A pending status after a save means t
 
 A select setting references one dictionary and stores the selected item value. Individual and bulk edits use enabled items from enabled dictionaries. Before disabling a dictionary or disabling, removing, or changing an item value, the editor checks references again and lists affected settings. Users without permission to list settings see reference counts only. Confirmation preserves the stored values. Retired selections remain visible until the setting is reassigned or disabled. A referenced dictionary cannot be deleted.
 
+When affected references change during confirmation, the editor shows the latest list for review. Custom clients can send the `references.version` from the dictionary details as `reference_version` on update. Send an empty string if there are no references. The server checks this version within the transaction and returns business code `409` on a mismatch, leaving the dictionary and its items unchanged.
+
 Route `/api/*` and any enabled local file prefix (default `/uploads/*`) to API. Route `/admin/*`, admin pages, and frontend assets to Admin.
 
 ### Database, Redis, and CORS Settings
@@ -339,6 +341,7 @@ On business code `409`, reload and review the latest values before submitting ag
 ### Audit logs and retention
 
 - `GET /admin/operation-logs` and `GET /admin/login-logs` list admin operations and authentication events respectively. Append `/:id` for details or `/export/csv` for all matching summaries. Each export requires its own permission. CSV files omit request and response bodies and field changes.
+- Log lists and exports use the same time range. The UI uses the browser’s time zone. The API accepts RFC 3339 timestamps with an offset and interprets dates and times without an offset in the server’s time zone. Admin prepares each CSV in the system temporary directory before sending it. Allow enough disk space for large exports.
 - Filter operation logs by `config_key` for exact setting history. The audit log omits raw settings request bodies, masks passwords and identifiable sensitive values, and marks oversized change lists as truncated. Clearing or purging operations removes their setting history. Login events are retained separately.
 - `GET /admin/operation-logs/retention/preview` counts operations eligible for deletion under the current database setting, including soft-deleted rows. Append `?days=30` to simulate a 30-day policy without changing settings or deleting data.
 
@@ -361,7 +364,7 @@ Signed-in users see their account, active roles, and most recent login. The serv
 Task Operations uses `GET /admin/tasks` and `GET /admin/tasks/failures` with `ops:task:read`. Opening the page or selecting Refresh reloads the data. Both endpoints are read-only and omit task payloads.
 
 - **Overview** shows the pending count and longest wait per queue. An unpaused queue with pending, scheduled, aggregating, or retry tasks triggers a warning if no active Worker listens to it. For a warning on `low`, check that a Worker is online and its `task.queues` includes `low`.
-- **Instances** shows Worker concurrency, queue subscriptions and active tasks reported by Asynq. Scheduler sends a heartbeat on startup and every 10 seconds. It goes offline after 30 seconds without a heartbeat and unregisters on graceful shutdown. Only a confirmed enqueue updates the last dispatch time. Duplicate task IDs on other replicas leave it unchanged. The next run follows the cron expression and configured time zone.
+- **Instances** shows Worker concurrency, queue subscriptions and active tasks reported by Asynq. The active count at the top comes from the queues. Worker details reflect the latest heartbeat and may lag behind. Scheduler sends a heartbeat on startup and every 10 seconds. It goes offline after 30 seconds without a heartbeat and unregisters on graceful shutdown. Only a confirmed enqueue updates the last dispatch time. Duplicate task IDs on other replicas leave it unchanged. The next run follows the cron expression and configured time zone.
 - **Recent executions** lists the latest 100 attempts reported by Workers, counting each retry separately. Cleanup shows the actual deletion count or a specific reason for skipping a missing, disabled or zero-day policy. **Failed tasks** lists retry and archived tasks per queue with the failure reason, retry count and next attempt time.
 
 Update Admin, Worker and Scheduler together. They share the Redis database and `redis.key_prefix`. No additional SQL is required for these features. Activity and execution history are reported asynchronously and each Redis key expires after seven days without updates. Redis outages or a full reporting buffer can leave gaps. Asynq continues to manage delivery, retries and consumption. If a dependency outage prevents authentication, check `GET /admin/ready`.
