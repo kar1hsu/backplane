@@ -85,6 +85,10 @@ func (s *RedisStore) HGet(key, field string) (string, error) {
 	return s.client.HGet(s.ctx(), s.key(key), field).Result()
 }
 
+func (s *RedisStore) HGetAll(ctx context.Context, key string) (map[string]string, error) {
+	return s.client.HGetAll(ctx, s.key(key)).Result()
+}
+
 func (s *RedisStore) HSet(key string, values ...interface{}) error {
 	return s.client.HSet(s.ctx(), s.key(key), values...).Err()
 }

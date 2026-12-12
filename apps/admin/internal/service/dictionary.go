@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/casbin/casbin/v2"
+	"github.com/kar1hsu/backplane/apps/admin/internal/audit"
 	"github.com/kar1hsu/backplane/apps/admin/internal/repository"
 	"github.com/kar1hsu/backplane/internal/model"
 	"gorm.io/gorm"
@@ -24,11 +27,12 @@ var (
 )
 
 type DictionaryService struct {
-	repo *repository.DictionaryRepo
+	repo     *repository.DictionaryRepo
+	enforcer *casbin.SyncedEnforcer
 }
 
-func NewDictionaryService(repo *repository.DictionaryRepo) *DictionaryService {
-	return &DictionaryService{repo: repo}
+func NewDictionaryService(repo *repository.DictionaryRepo, enforcer *casbin.SyncedEnforcer) *DictionaryService {
+	return &DictionaryService{repo: repo, enforcer: enforcer}
 }
 
 type DictionaryFields struct {
@@ -50,8 +54,22 @@ type UpdateDictionaryRequest struct {
 }
 
 type DictionaryDetail struct {
-	Record *model.SysDictionary      `json:"record"`
-	Items  []model.SysDictionaryItem `json:"items"`
+	Record     *model.SysDictionary      `json:"record"`
+	Items      []model.SysDictionaryItem `json:"items"`
+	References *DictionaryReferences     `json:"references,omitempty"`
+}
+
+type DictionaryReferences struct {
+	Total      int                         `json:"total"`
+	ItemCounts map[string]int              `json:"item_counts"`
+	Configs    []DictionaryConfigReference `json:"configs"`
+}
+
+type DictionaryConfigReference struct {
+	Name    string `json:"name"`
+	Key     string `json:"key"`
+	Enabled bool   `json:"enabled"`
+	Item    string `json:"item,omitempty"`
 }
 
 func validDictionaryText(text string, max int, allowEmpty bool) bool {
@@ -115,12 +133,42 @@ func (s *DictionaryService) detail(ctx context.Context, id uint) (*DictionaryDet
 	return &DictionaryDetail{Record: record, Items: record.Items}, nil
 }
 
-func (s *DictionaryService) GetByID(ctx context.Context, id uint) (*DictionaryDetail, error) {
+func (s *DictionaryService) GetByID(ctx context.Context, op Operator, id uint) (*DictionaryDetail, error) {
+	canRead, err := op.allowsEndpoint(s.enforcer.Enforce, http.MethodGet, "/admin/configs")
+	if err != nil {
+		return nil, err
+	}
 	var result *DictionaryDetail
-	err := s.repo.Transaction(ctx, func(ctx context.Context) error {
+	err = s.repo.Transaction(ctx, func(ctx context.Context) error {
 		var err error
 		result, err = s.detail(ctx, id)
-		return err
+		if err != nil {
+			return err
+		}
+		configs, err := s.repo.ConfigReferences(ctx, id)
+		if err != nil || len(configs) == 0 {
+			return err
+		}
+		// Never return a raw config value. An old selection can be absent
+		// from the dictionary. Only current dictionary items can be named.
+		refs := &DictionaryReferences{Total: len(configs), ItemCounts: make(map[string]int)}
+		for _, item := range result.Items {
+			refs.ItemCounts[item.Value] = 0
+		}
+		for _, config := range configs {
+			item := ""
+			if _, known := refs.ItemCounts[config.Value]; known {
+				item = config.Value
+				refs.ItemCounts[item]++
+			}
+			if canRead {
+				refs.Configs = append(refs.Configs, DictionaryConfigReference{
+					Name: config.Name, Key: config.Key, Enabled: config.Enabled, Item: item,
+				})
+			}
+		}
+		result.References = refs
+		return nil
 	})
 	return result, err
 }
@@ -167,8 +215,17 @@ func (s *DictionaryService) Update(ctx context.Context, id uint, req *UpdateDict
 		return nil, err
 	}
 
+	// Read the audit snapshot before the write transaction. The conditional
+	// update below still rejects a concurrent change without upgrading a read lock.
+	before, err := s.repo.ReadWithItems(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if before.Revision != req.Revision {
+		return nil, ErrDictionaryRevision
+	}
 	var result *DictionaryDetail
-	err := s.repo.Transaction(ctx, func(ctx context.Context) error {
+	err = s.repo.Transaction(ctx, func(ctx context.Context) error {
 		updated, err := s.repo.UpdateRevision(ctx, id, req.Revision, req.Code, strings.TrimSpace(req.Name), strings.TrimSpace(req.Description), req.Enabled)
 		if err != nil {
 			return err
@@ -183,6 +240,10 @@ func (s *DictionaryService) Update(ctx context.Context, id uint, req *UpdateDict
 			}
 			return ErrDictionaryRevision
 		}
+		audit.Add(ctx, before.Code+" · 名称", before.Name, strings.TrimSpace(req.Name))
+		audit.Add(ctx, before.Code+" · 说明", before.Description, strings.TrimSpace(req.Description))
+		audit.Add(ctx, before.Code+" · 启用状态", before.Enabled, req.Enabled)
+		audit.DictionaryItems(ctx, before.Code, before.Items, req.Items)
 		if err := s.repo.ClearItems(ctx, id); err != nil {
 			return err
 		}
@@ -215,7 +276,10 @@ func (s *DictionaryService) Delete(ctx context.Context, id uint, revision int64)
 			if current.Revision != revision {
 				return ErrDictionaryRevision
 			}
-			return ErrDictionaryEnabled
+			if current.Enabled {
+				return ErrDictionaryEnabled
+			}
+			return ErrDictionaryInUse
 		}
 		// Also clear children on SQLite connections with FK enforcement disabled.
 		return s.repo.ClearItems(ctx, id)

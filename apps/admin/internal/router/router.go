@@ -4,6 +4,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/kar1hsu/backplane/apps/admin/internal/handler"
 	"github.com/kar1hsu/backplane/apps/admin/internal/middleware"
+	"github.com/kar1hsu/backplane/internal/model"
 )
 
 // maxRequestBodyBytes bounds admin request bodies; every admin endpoint takes
@@ -89,10 +90,15 @@ func (routes Routes) RegisterRoutes(rg *gin.RouterGroup) {
 		auth.DELETE("/apis/:id", routes.APIs.Delete)
 
 		// Operation logs (audit)
-		auth.GET("/operation-logs", routes.OperationLogs.List)
-		auth.GET("/operation-logs/:id", routes.OperationLogs.GetByID)
+		auth.GET("/operation-logs", routes.OperationLogs.List(model.LogOperation))
+		auth.GET("/operation-logs/:id", routes.OperationLogs.GetByID(model.LogOperation))
+		auth.GET("/operation-logs/retention/preview", routes.OperationLogs.RetentionPreview)
+		auth.GET("/operation-logs/export/csv", routes.OperationLogs.Export(model.LogOperation))
 		auth.DELETE("/operation-logs/:id", routes.OperationLogs.Delete)
 		auth.DELETE("/operation-logs", routes.OperationLogs.Clear)
+		auth.GET("/login-logs", routes.OperationLogs.List(model.LogLogin))
+		auth.GET("/login-logs/:id", routes.OperationLogs.GetByID(model.LogLogin))
+		auth.GET("/login-logs/export/csv", routes.OperationLogs.Export(model.LogLogin))
 
 		// System configs
 		auth.GET("/configs", routes.Configs.List)

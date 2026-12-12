@@ -27,10 +27,10 @@ func openDictionaryDB(t *testing.T, path string) (*gorm.DB, *DictionaryService) 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = pool.Close() })
-	if err := db.AutoMigrate(&model.SysDictionary{}, &model.SysDictionaryItem{}); err != nil {
+	if err := db.AutoMigrate(&model.SysDictionary{}, &model.SysDictionaryItem{}, &model.SysConfig{}); err != nil {
 		t.Fatal(err)
 	}
-	return db, NewDictionaryService(repository.NewDictionaryRepo(db))
+	return db, NewDictionaryService(repository.NewDictionaryRepo(db), newGormEnforcer(t, db))
 }
 
 func TestDictionaryLifecycle(t *testing.T) {
@@ -107,7 +107,7 @@ func TestDictionaryLifecycle(t *testing.T) {
 	if err := svc.Delete(ctx, id, 3); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.GetByID(ctx, id); !errors.Is(err, gorm.ErrRecordNotFound) {
+	if _, err := svc.GetByID(ctx, superAdmin, id); !errors.Is(err, gorm.ErrRecordNotFound) {
 		t.Fatalf("read after delete: %v", err)
 	}
 	var count int64
@@ -153,9 +153,60 @@ func TestDictionaryConcurrentRevision(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := svc1.GetByID(ctx, id)
+	got, err := svc1.GetByID(ctx, superAdmin, id)
 	if err != nil || conflicts != 1 || successes != 1 || got.Record.Revision != 2 || len(got.Items) != 1 || got.Items[0].Label != got.Record.Name {
 		t.Fatalf("concurrent update: successes=%d conflicts=%d detail=%+v err=%v", successes, conflicts, got, err)
+	}
+}
+
+func TestDictionaryChangesPreserveReferences(t *testing.T) {
+	db, svc := openDictionaryDB(t, filepath.Join(t.TempDir(), "references.db"))
+	ctx := t.Context()
+	initial, err := svc.Create(ctx, &CreateDictionaryRequest{Code: "order.status", DictionaryFields: DictionaryFields{
+		Name: "状态", Enabled: true, Items: []model.SysDictionaryItem{
+			{Value: "A", Label: "大写", Enabled: true}, {Value: "a", Label: "小写", Enabled: true},
+		},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := initial.Record.ID
+	configs := []model.SysConfig{
+		{Key: "order.first", Value: "A", Enabled: true, Type: "select", DictionaryID: &id},
+		{Key: "order.second", Value: "a", Enabled: false, Type: "select", DictionaryID: &id},
+		{Key: "unrelated", Value: "A", Enabled: true},
+	}
+	if err := db.Create(&configs).Error; err != nil {
+		t.Fatal(err)
+	}
+	before, err := svc.GetByID(ctx, superAdmin, id)
+	if err != nil || before.References == nil || len(before.References.Configs) != 2 ||
+		before.References.ItemCounts["A"] != 1 || before.References.ItemCounts["a"] != 1 {
+		t.Fatalf("initial references = %+v, %v", before, err)
+	}
+	if _, err := svc.Update(ctx, id, &UpdateDictionaryRequest{Revision: 1, DictionaryFields: DictionaryFields{
+		Name: "状态", Enabled: false, Items: []model.SysDictionaryItem{{Value: "A", Label: "大写", Enabled: false}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	after, err := svc.GetByID(ctx, superAdmin, id)
+	if err != nil || after.References == nil || after.References.Total != 2 ||
+		after.References.ItemCounts["A"] != 1 || len(after.References.ItemCounts) != 1 || after.References.Configs[1].Item != "" {
+		t.Fatalf("updated references = %+v, %v", after, err)
+	}
+	for _, original := range configs[:2] {
+		var stored model.SysConfig
+		if err := db.First(&stored, original.ID).Error; err != nil || stored.DictionaryID == nil || *stored.DictionaryID != id ||
+			stored.Value != original.Value || stored.Enabled != original.Enabled || stored.Revision != original.Revision {
+			t.Fatalf("configuration changed: %+v, %v", stored, err)
+		}
+	}
+	if err := db.Unscoped().Delete(&configs[0]).Error; err != nil {
+		t.Fatal(err)
+	}
+	// The disabled config still holds a reference even though its item is gone.
+	if err := svc.Delete(ctx, id, 2); !errors.Is(err, ErrDictionaryInUse) {
+		t.Fatalf("deleted a dictionary with a disabled config: %v", err)
 	}
 }
 
@@ -180,7 +231,7 @@ func TestDictionaryItemFailureRollsBackRecordAndItems(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "injected failure") {
 		t.Fatalf("expected database failure: %v", err)
 	}
-	got, err := svc.GetByID(ctx, detail.Record.ID)
+	got, err := svc.GetByID(ctx, superAdmin, detail.Record.ID)
 	if err != nil || got.Record.Revision != 1 || got.Record.Name != create.Name || !got.Record.Enabled || len(got.Items) != 1 || got.Items[0].Value != "original" {
 		t.Fatalf("rollback: %+v, %v", got, err)
 	}

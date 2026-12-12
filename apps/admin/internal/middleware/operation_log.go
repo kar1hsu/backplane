@@ -14,6 +14,8 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/gin-gonic/gin"
+	"github.com/kar1hsu/backplane/apps/admin/internal/audit"
+	"github.com/kar1hsu/backplane/apps/admin/internal/errcode"
 	"github.com/kar1hsu/backplane/apps/admin/internal/repository"
 	"github.com/kar1hsu/backplane/internal/model"
 	sharedrepo "github.com/kar1hsu/backplane/internal/repository"
@@ -27,24 +29,9 @@ const maxBodyCapture = 8 << 10 // 8KB
 // response unwind indefinitely.
 const writeLogTimeout = 3 * time.Second
 
-// sensitiveKeyParts: a key is redacted (value -> ***) in captured query
-// strings and JSON / form bodies when its lowercased name contains any of
-// these, covering password, old_password, access_token, client_secret, ...
-var sensitiveKeyParts = []string{"password", "passwd", "secret", "token", "authorization", "api_key", "apikey"}
-
 // omittedBody replaces a body that cannot be parsed for redaction (not JSON, or
 // cut off at maxBodyCapture). Storing it raw could leak the secrets inside.
 const omittedBody = "[内容无法解析或超过 8KB，已省略]"
-
-func isSensitiveKey(key string) bool {
-	key = strings.ToLower(key)
-	for _, part := range sensitiveKeyParts {
-		if strings.Contains(key, part) {
-			return true
-		}
-	}
-	return false
-}
 
 type apiMeta struct {
 	module string
@@ -60,7 +47,7 @@ func NewAuditLog(repo *sharedrepo.OperationLogRepo, log *zap.SugaredLogger) *Aud
 	return &AuditLog{repo: repo, log: log}
 }
 
-// OperationLog records every mutating admin request (POST/PUT/DELETE/PATCH) into
+// OperationLog records mutating Admin requests and log exports into
 // sys_operation_log. It must sit AFTER AdminAuth (to know the operator) and
 // BEFORE CasbinRBAC (so permission-denied attempts are still audited).
 //
@@ -74,13 +61,16 @@ func (a *AuditLog) OperationLog(apiRepo *repository.ApiRepo) gin.HandlerFunc {
 	meta := loadAPIMeta(apiRepo, a.log)
 
 	return func(c *gin.Context) {
-		if !shouldLog(c.Request.Method) {
+		export := c.Request.Method == http.MethodGet && strings.HasSuffix(c.FullPath(), "/export/csv")
+		if !export && !shouldLog(c.Request.Method) {
 			c.Next()
 			return
 		}
 
 		start := time.Now()
 		reqParams := captureRequest(c)
+		auditCtx, changes := audit.Begin(c.Request.Context())
+		c.Request = c.Request.WithContext(auditCtx)
 
 		blw := &bodyLogWriter{ResponseWriter: c.Writer, body: &bytes.Buffer{}}
 		c.Writer = blw
@@ -89,29 +79,37 @@ func (a *AuditLog) OperationLog(apiRepo *repository.ApiRepo) gin.HandlerFunc {
 
 		m := meta[c.Request.Method+" "+c.FullPath()]
 		bizCode, bizMsg := parseBizResult(blw.body.Bytes())
+		if export && bizCode == 0 && len(c.Errors) > 0 {
+			bizCode, bizMsg = errcode.ErrServer, "导出日志中断"
+		}
 		status := c.Writer.Status()
 
 		entry := &model.SysOperationLog{
-			TraceID:    c.GetString("trace_id"),
-			UserID:     GetUserID(c),
-			Username:   GetUsername(c),
-			RoleCodes:  strings.Join(GetRoleCodes(c), ","),
-			Module:     m.module,
-			Action:     m.action,
-			Method:     c.Request.Method,
-			Route:      c.FullPath(),
-			Path:       c.Request.URL.Path,
-			TargetID:   c.Param("id"),
-			ReqParams:  reqParams,
-			RespParams: captureResponse(blw.body.Bytes()),
-			Status:     status,
-			BizCode:    bizCode,
-			Success:    status == http.StatusOK && bizCode == 0,
-			ClientIP:   c.ClientIP(),
-			UserAgent:  c.Request.UserAgent(),
-			LatencyMs:  time.Since(start).Milliseconds(),
+			Kind:      model.LogOperation,
+			TraceID:   c.GetString("trace_id"),
+			UserID:    GetUserID(c),
+			Username:  GetUsername(c),
+			RoleCodes: strings.Join(GetRoleCodes(c), ","),
+			Module:    m.module,
+			Action:    m.action,
+			Method:    c.Request.Method,
+			Route:     c.FullPath(),
+			Path:      c.Request.URL.Path,
+			TargetID:  c.Param("id"),
+			ReqParams: reqParams,
+			Status:    status,
+			BizCode:   bizCode,
+			Success:   status == http.StatusOK && bizCode == 0,
+			ClientIP:  c.ClientIP(),
+			UserAgent: c.Request.UserAgent(),
+			LatencyMs: time.Since(start).Milliseconds(),
 		}
-		if !entry.Success {
+		if !export || !strings.HasPrefix(c.Writer.Header().Get("Content-Type"), "text/csv") {
+			entry.RespParams = captureResponse(blw.body.Bytes())
+		}
+		if entry.Success {
+			entry.Changes = changes.Rows()
+		} else {
 			entry.ErrorMsg = bizMsg
 		}
 
@@ -131,6 +129,7 @@ func (a *AuditLog) OperationLog(apiRepo *repository.ApiRepo) gin.HandlerFunc {
 // no authenticated user — so auth handlers record it directly. Best-effort.
 func (a *AuditLog) RecordLogin(c *gin.Context, action string, userID uint, username string, success bool, errMsg string) {
 	entry := &model.SysOperationLog{
+		Kind:      model.LogLogin,
 		TraceID:   c.GetString("trace_id"),
 		UserID:    userID,
 		Username:  username,
@@ -195,7 +194,10 @@ func shouldLog(method string) bool {
 func captureRequest(c *gin.Context) string {
 	var bodyStr string
 	ct := c.ContentType()
-	if c.Request.Body != nil && (strings.Contains(ct, "application/json") || strings.Contains(ct, "x-www-form-urlencoded")) {
+	// A config update may supply a value without a key. Its redacted diff
+	// comes from the service, which knows the stored key even for batch edits.
+	configWrite := c.FullPath() == "/admin/configs" || c.FullPath() == "/admin/configs/:id"
+	if !configWrite && c.Request.Method != http.MethodGet && c.Request.Body != nil && (strings.Contains(ct, "application/json") || strings.Contains(ct, "x-www-form-urlencoded")) {
 		buf, _ := io.ReadAll(io.LimitReader(c.Request.Body, maxBodyCapture))
 		// Restore: captured prefix + whatever remains unread, so the handler
 		// still sees the full body even when it exceeds the capture cap.
@@ -247,7 +249,7 @@ func redactJSON(raw []byte) string {
 	if err := json.Unmarshal(raw, &v); err != nil {
 		return omittedBody
 	}
-	redactValue(v)
+	audit.Redact(v)
 	b, err := json.Marshal(v)
 	if err != nil {
 		return omittedBody
@@ -262,28 +264,11 @@ func redactForm(raw string) string {
 		return omittedBody
 	}
 	for k := range values {
-		if isSensitiveKey(k) {
+		if audit.Sensitive(k) {
 			values[k] = []string{"***"}
 		}
 	}
 	return values.Encode()
-}
-
-func redactValue(v interface{}) {
-	switch t := v.(type) {
-	case map[string]interface{}:
-		for k := range t {
-			if isSensitiveKey(k) {
-				t[k] = "***"
-			} else {
-				redactValue(t[k])
-			}
-		}
-	case []interface{}:
-		for _, item := range t {
-			redactValue(item)
-		}
-	}
 }
 
 // parseBizResult extracts the {code,message} envelope from a response body to

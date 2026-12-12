@@ -1,0 +1,125 @@
+package handler
+
+import (
+	"encoding/csv"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/glebarez/sqlite"
+	"github.com/kar1hsu/backplane/apps/admin/internal/errcode"
+	"github.com/kar1hsu/backplane/apps/admin/internal/service"
+	"github.com/kar1hsu/backplane/internal/model"
+	sharedrepo "github.com/kar1hsu/backplane/internal/repository"
+	"github.com/kar1hsu/backplane/internal/setting"
+	"go.uber.org/zap"
+	"gorm.io/gorm"
+)
+
+func TestAuditFiltersExportAndPreview(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = pool.Close() })
+	if err := db.AutoMigrate(&model.SysOperationLog{}, &model.SysConfig{}); err != nil {
+		t.Fatal(err)
+	}
+	handler := NewOperationLogHandler(service.NewOperationLogService(sharedrepo.NewOperationLogRepo(db), setting.NewReader(db, nil)), zap.NewNop().Sugar())
+	router := gin.New()
+	router.GET("/logs", handler.List(model.LogOperation))
+	router.GET("/export", handler.Export(model.LogOperation))
+	router.GET("/preview", handler.RetentionPreview)
+	router.GET("/login", handler.List(model.LogLogin))
+	get := func(path string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		return w
+	}
+	read := func(path string, code int, dest any) {
+		t.Helper()
+		w := get(path)
+		var envelope struct {
+			Code int
+			Data json.RawMessage
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &envelope); err != nil || w.Code != 200 || envelope.Code != code {
+			t.Fatalf("%s: %s, %v", path, w.Body.String(), err)
+		}
+		if dest != nil {
+			if err := json.Unmarshal(envelope.Data, dest); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for i, field := range []string{"site.long_name · 备注", "site.longxname", "site.long_name"} {
+		entry := model.SysOperationLog{
+			Username: "editor", ClientIP: "127.0.0.1", Module: "settings", Action: "编辑,配置",
+			Route: "/admin/configs/:id", Path: "/admin/configs/1", Success: true,
+			ReqParams: "do-not-export", RespParams: "do-not-export",
+			Changes: []model.AuditChange{{Field: field, Before: "do-not-export", After: "updated"}},
+		}
+		if i == 2 {
+			entry.Kind = model.LogLogin
+			entry.UserAgent = "browser"
+		}
+		entry.CreatedAt = time.Now().AddDate(0, 0, -10)
+		if err := db.Create(&entry).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	const filter = "?username=editor&client_ip=127.0.0.1&module=settings&keyword=updated&config_key=site.long_name&success=true"
+	var page struct {
+		Total int
+		List  []model.SysOperationLog
+	}
+	read("/logs"+filter, 0, &page)
+	if page.Total != 1 || len(page.List) != 1 || page.List[0].ID != 1 {
+		t.Fatalf("bad filter: %+v", page)
+	}
+	read("/login?keyword=browser", 0, &page)
+	if page.Total != 1 || page.List[0].Kind != model.LogLogin {
+		t.Fatalf("login filter: %+v", page)
+	}
+	read("/export?success=oops", errcode.ErrParam, nil)
+	for path, want := range map[string]int{"/export" + filter: 2, "/export?username=nobody": 1} {
+		w := get(path)
+		body := w.Body.String()
+		rows, err := csv.NewReader(strings.NewReader(strings.TrimPrefix(body, "\uFEFF"))).ReadAll()
+		if err != nil || !strings.HasPrefix(body, "\uFEFF") || strings.Contains(body, "do-not-export") ||
+			len(rows) != want || (want == 2 && rows[1][3] != "编辑,配置") || !strings.Contains(w.Header().Get("Content-Disposition"), ".csv") {
+			t.Fatalf("export %s: %q, %v", path, body, err)
+		}
+	}
+	if err := db.Create(&model.SysConfig{Key: setting.OperationLogRetainDaysKey, Type: "int", Value: "7", Enabled: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for path, days := range map[string]int{"/preview": 7, "/preview?days=20": 20, "/preview?days=0": 0} {
+		var p service.RetentionPreview
+		read(path, 0, &p)
+		if p.Days != days || p.Enabled != (days != 0) || (p.Cutoff == nil) != (days == 0) || (days == 7 && p.Count != 2) || (days != 7 && p.Count != 0) {
+			t.Fatalf("preview %s: %+v", path, p)
+		}
+	}
+	read("/preview?days=3651", errcode.ErrParam, nil)
+}
+
+func TestCSVCell(t *testing.T) {
+	for _, v := range []string{"=1+1", " +2", "\t-3", "@sample"} {
+		if csvCell(v) != "'"+v {
+			t.Errorf("unescaped cell %q", v)
+		}
+	}
+	if csvCell("普通文本") != "普通文本" {
+		t.Error("unexpected plain text formatting")
+	}
+}

@@ -30,7 +30,7 @@ func TestBootstrapRollsBackAndRetries(t *testing.T) {
 		t.Fatal(err)
 	}
 	catalogCount(t, db, "SELECT COUNT(*) FROM sys_user WHERE username = 'admin'", 1)
-	catalogCount(t, db, "SELECT COUNT(*) FROM sys_role_menu", 28)
+	catalogCount(t, db, "SELECT COUNT(*) FROM sys_role_menu", 31)
 }
 
 func TestBootstrapDoesNotRestoreModifiedGrants(t *testing.T) {

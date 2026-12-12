@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -40,20 +41,37 @@ func TestOperationLogPurge(t *testing.T) {
 	}
 	repo := NewOperationLogRepo(db)
 	ctx := context.Background()
+	login := model.SysOperationLog{Kind: model.LogLogin, Path: "/admin/login"}
+	login.CreatedAt = now.AddDate(0, 0, -50)
+	if err := db.Create(&login).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.DeleteOperation(ctx, login.ID); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("delete login through operation endpoint = %v", err)
+	}
+	if err := repo.DeleteOperation(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := repo.CountBefore(ctx, now.AddDate(0, 0, -30)); err != nil || n != 7 {
+		t.Fatalf("preview including soft-deleted operations = %d, %v", n, err)
+	}
 
 	removed, err := repo.DeleteBefore(ctx, now.AddDate(0, 0, -30))
 	if err != nil || removed != 7 {
 		t.Fatalf("DeleteBefore() = %d, %v; want 7", removed, err)
 	}
-	if n := countLogs(t, db); n != 3 {
-		t.Fatalf("logs after retention purge = %d, want 3", n)
+	if n := countLogs(t, db); n != 4 {
+		t.Fatalf("logs after retention purge = %d, want 4", n)
 	}
 
 	if err := repo.Clear(ctx); err != nil {
 		t.Fatalf("Clear() error = %v", err)
 	}
-	if n := countLogs(t, db); n != 0 {
-		t.Fatalf("logs after Clear = %d, want 0", n)
+	if n := countLogs(t, db); n != 1 {
+		t.Fatalf("logs after Clear = %d, want 1", n)
+	}
+	if err := db.First(&model.SysOperationLog{}, login.ID).Error; err != nil {
+		t.Fatalf("login event missing: %v", err)
 	}
 }
 

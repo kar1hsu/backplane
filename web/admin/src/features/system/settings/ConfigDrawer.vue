@@ -1,13 +1,20 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
-import { ElMessage, type FormInstance } from 'element-plus'
+import type { FormInstance } from 'element-plus'
 import { ApiError } from '@/utils/request'
-import { configTypes, configTypeLabel, createConfig, type ConfigDictionary, updateConfig, type ConfigRecord, type ConfigType } from './api'
+import { configTypes, configTypeLabel, createConfig, updateConfig, type ConfigDictionary, type ConfigRecord, type ConfigTemplate, type ConfigType, type ConfigWriteResult } from './api'
 import { messageOf, validateValue } from './form'
 import ConfigValueInput from './ConfigValueInput.vue'
 
-const props = defineProps<{ record?: ConfigRecord; writable: boolean; dictionaries: ConfigDictionary[] }>()
-const emit = defineEmits<{ close: []; saved: []; reload: [] }>()
+const props = defineProps<{
+  record?: ConfigRecord
+  writable: boolean
+  dictionaries: ConfigDictionary[]
+  templates: ConfigTemplate[]
+  existing: Map<string, ConfigRecord>
+  initialTemplate?: ConfigTemplate
+}>()
+const emit = defineEmits<{ close: []; saved: [result: ConfigWriteResult, key: string]; reload: [] }>()
 const source = props.record
 const type = source?.type ?? 'string'
 const form = reactive({
@@ -18,6 +25,7 @@ const form = reactive({
 })
 const dictionary = computed(() => props.dictionaries.find(row => row.id === form.dictionary_id))
 const isRetention = computed(() => form.key === 'log.operation_retain_days')
+const definition = computed(() => props.templates.find(item => item.key === form.key))
 const validOptions = computed(() => dictionary.value?.items ?? [])
 const formRef = ref<FormInstance>()
 const saving = ref(false)
@@ -33,6 +41,17 @@ function changeType(next: ConfigType) {
   form.value = defaults[next]
   error.value = ''
 }
+function useTemplate(key: string) {
+  const item = props.templates.find(template => template.key === key)
+  Object.assign(form, {
+    key, name: item?.name ?? '', group: item?.group ?? '', type: item?.type ?? 'string',
+    value: item?.default_value ?? '', remark: item?.remark ?? '', dictionary_id: null,
+  })
+  formRef.value?.clearValidate()
+  error.value = ''
+}
+if (!source && props.initialTemplate) useTemplate(props.initialTemplate.key)
+
 async function save() {
   if (!props.writable || saving.value || versionConflict.value || !(await formRef.value?.validate().catch(() => false))) return
   error.value = ''
@@ -49,10 +68,10 @@ async function save() {
   const { key, ...fields } = form
   saving.value = true
   try {
-    if (source) await updateConfig(source.id, { ...fields, revision: source.revision })
-    else await createConfig({ ...fields, key: key.trim() })
-    ElMessage.success('配置已保存')
-    emit('saved')
+    const { data } = source
+      ? await updateConfig(source.id, { ...fields, revision: source.revision })
+      : await createConfig({ ...fields, key: key.trim() })
+    emit('saved', data, key.trim())
   } catch (cause) {
     versionConflict.value = !!source && cause instanceof ApiError && cause.kind === 'conflict'
     error.value = messageOf(cause)
@@ -66,8 +85,19 @@ async function save() {
   <el-drawer :model-value="true" :title="!source ? '新增配置' : writable ? '编辑配置' : '查看配置'"
     size="min(520px, 100vw)" :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving" @close="emit('close')">
     <el-form ref="formRef" :model="form" :rules="rules" label-position="top" :disabled="!writable || saving">
+      <el-form-item v-if="!source" label="配置模板">
+        <el-select :model-value="definition?.key ?? ''" aria-label="配置模板" placeholder="自定义配置" @change="useTemplate">
+          <el-option label="自定义配置" value="" />
+          <el-option v-for="item in templates" :key="item.key" :value="item.key" :disabled="existing.has(item.key)"
+            :label="item.name + ' · ' + item.key + (existing.has(item.key) ? '（已配置）' : '')" />
+        </el-select>
+      </el-form-item>
       <el-form-item label="配置键" prop="key">
         <el-input v-model="form.key" :disabled="!!source" maxlength="128" placeholder="如 site.name" />
+        <div v-if="definition" class="definition">
+          {{ definition.service }} · {{ definition.type }} · 默认{{ definition.fallback }}<br />
+          {{ definition.effective_at }}
+        </div>
       </el-form-item>
       <el-form-item label="名称" prop="name"><el-input v-model="form.name" maxlength="128" /></el-form-item>
       <div class="pair">
@@ -88,7 +118,7 @@ async function save() {
       </el-form-item>
       <el-form-item label="配置值">
         <ConfigValueInput v-model="form.value" :type="form.type" :options="validOptions" :disabled="!writable || source?.editable === false" />
-        <el-text v-if="isRetention" type="info" size="small">请用 int 类型填写保留天数（0–3650），0 表示关闭自动清理。</el-text>
+        <div v-if="definition && form.remark !== definition.remark" class="definition">{{ definition.remark }}</div>
       </el-form-item>
       <el-form-item label="备注"><el-input v-model="form.remark" type="textarea" :rows="2" maxlength="255" /></el-form-item>
       <div class="pair">
@@ -110,4 +140,5 @@ async function save() {
 
 <style scoped>
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.definition { margin-top: 5px; font-size: 13px; line-height: 1.6; color: var(--el-text-color-regular); }
 </style>

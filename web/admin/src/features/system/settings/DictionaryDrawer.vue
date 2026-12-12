@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
+import { reactive, ref, shallowRef } from 'vue'
 import { ElMessage, type FormInstance } from 'element-plus'
 import { ApiError } from '@/utils/request'
-import { createDictionary, updateDictionary, type DictionaryDetail, type DictionaryItem } from './api'
+import { createDictionary, getDictionary, updateDictionary, type DictionaryDetail, type DictionaryItem } from './api'
 import { messageOf, validateItems } from './form'
+import DictionaryReferences from './DictionaryReferences.vue'
+import { dictionaryChanges, dictionaryUsage, type DictionaryUsage } from './dictionary-references'
 
 const props = defineProps<{ detail?: DictionaryDetail; writable: boolean }>()
 const emit = defineEmits<{ close: []; saved: [recordId: number]; reload: [] }>()
@@ -12,11 +14,12 @@ let nextKey = 0
 const form = reactive({
   code: record?.code ?? '', name: record?.name ?? '',
   description: record?.description ?? '', enabled: record?.enabled ?? true,
-  items: (props.detail?.items ?? []).map(item => ({ ...item, rowKey: ++nextKey })),
+  items: (props.detail?.items ?? []).map(item => ({ ...item, originalValue: item.value, rowKey: ++nextKey })),
 })
 const formRef = ref<FormInstance>()
 const error = ref('')
 const saving = ref(false)
+const impact = shallowRef<DictionaryUsage>()
 const versionConflict = ref(false)
 const rules = {
   code: [{ required: true, max: 64, pattern: /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/, message: '请输入最长 64 位的小写标识，可包含数字、下划线与点分段', trigger: 'blur' }],
@@ -25,9 +28,9 @@ const rules = {
 function addItem() {
   if (form.items.length >= 200) return
   const lastSort = form.items[form.items.length - 1]?.sort ?? -10
-  form.items.push({ value: '', label: '', sort: Math.min(lastSort + 10, 9999), enabled: true, rowKey: ++nextKey })
+  form.items.push({ value: '', originalValue: '', label: '', sort: Math.min(lastSort + 10, 9999), enabled: true, rowKey: ++nextKey })
 }
-async function save() {
+async function save(confirmed = false) {
   if (!props.writable || saving.value || versionConflict.value || !(await formRef.value?.validate().catch(() => false))) return
   error.value = validateItems(form.items)
   if (error.value) return
@@ -37,6 +40,21 @@ async function save() {
   }
   saving.value = true
   try {
+    if (props.detail && !confirmed) {
+      const changes = dictionaryChanges(props.detail, form.enabled, form.items)
+      if (changes) {
+        // Config bindings may change without advancing the dictionary revision.
+        const { data: latest } = await getDictionary(props.detail.record.id)
+        if (latest.record.revision !== props.detail.record.revision) {
+          versionConflict.value = true
+          error.value = '字典已被其他人修改，请刷新后重试'
+          return
+        }
+        impact.value = dictionaryUsage(latest, changes)
+        if (impact.value) return
+      }
+    }
+    impact.value = undefined
     const { data } = record
       ? await updateDictionary(record, body)
       : await createDictionary({ ...body, code: form.code })
@@ -53,8 +71,8 @@ async function save() {
 
 <template>
   <el-drawer :model-value="true" :title="record ? '编辑字典' : '新增字典'" size="min(720px, 100vw)"
-    :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving" @close="emit('close')">
-    <el-form ref="formRef" :model="form" :rules="rules" label-position="top" :disabled="saving || !writable">
+    :close-on-click-modal="false" :close-on-press-escape="!saving && !impact" :show-close="!saving" @close="emit('close')">
+    <el-form ref="formRef" :model="form" :rules="rules" label-position="top" :disabled="saving || !writable || !!impact">
       <div class="fields">
         <el-form-item label="分类标识" prop="code"><el-input v-model="form.code" maxlength="64" :disabled="!!record" placeholder="如 order.status" /></el-form-item>
         <el-form-item label="分类名称" prop="name"><el-input v-model="form.name" maxlength="64" /></el-form-item>
@@ -88,9 +106,20 @@ async function save() {
     <template #footer>
       <el-button :disabled="saving" @click="emit('close')">取消</el-button>
       <el-button v-if="versionConflict" type="primary" @click="emit('reload')">放弃修改并重新加载</el-button>
-      <el-button v-else type="primary" :loading="saving" :disabled="!writable" @click="save">保存</el-button>
+      <el-button v-else type="primary" :loading="saving" :disabled="!writable || !!impact" @click="save()">保存</el-button>
     </template>
   </el-drawer>
+  <el-dialog v-if="impact" :model-value="true" title="确认字典变更" width="min(760px, 94vw)" append-to-body
+    :close-on-click-modal="false" @close="impact = undefined">
+    <el-alert type="warning" :closable="false" show-icon
+      :title="record?.enabled && !form.enabled ? '停用分类后，该分类的所有选项将不可选。' : '本次变更涉及已被引用的字典项。'"
+      description="保存不会修改配置值。已启用的配置仍按旧值生效，已停用的配置也会保留旧值。" />
+    <DictionaryReferences :usage="impact" confirming />
+    <template #footer>
+      <el-button @click="impact = undefined">返回编辑</el-button>
+      <el-button type="primary" :loading="saving" :disabled="!writable" @click="save(true)">确认并保存</el-button>
+    </template>
+  </el-dialog>
 </template>
 
 <style scoped src="./settings.css"></style>

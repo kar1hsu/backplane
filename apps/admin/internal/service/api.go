@@ -8,6 +8,7 @@ import (
 
 	"github.com/casbin/casbin/v2"
 
+	"github.com/kar1hsu/backplane/apps/admin/internal/audit"
 	"github.com/kar1hsu/backplane/apps/admin/internal/repository"
 	"github.com/kar1hsu/backplane/internal/model"
 	sharedrepo "github.com/kar1hsu/backplane/internal/repository"
@@ -113,6 +114,18 @@ func (s *APIService) Update(ctx context.Context, op Operator, id uint, req *Upda
 		api, err := s.apiRepo.GetByID(ctx, id)
 		if err != nil {
 			return policyChange{}, notFoundOr(err, "API 不存在")
+		}
+		if req.Path != "" {
+			audit.Add(ctx, "路径", api.Path, req.Path)
+		}
+		if method != "" {
+			audit.Add(ctx, "请求方法", api.Method, method)
+		}
+		if req.Group != "" {
+			audit.Add(ctx, "模块", api.Group, req.Group)
+		}
+		if req.Description != "" {
+			audit.Add(ctx, "操作", api.Description, req.Description)
 		}
 		if err := s.apiRepo.UpdateColumns(ctx, id, values); err != nil {
 			return policyChange{}, err

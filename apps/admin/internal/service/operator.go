@@ -23,6 +23,20 @@ func (o Operator) holdsRole(code string) bool {
 	return slices.Contains(o.RoleCodes, code)
 }
 
+// Composite operations must also honor the permissions of each underlying
+// endpoint. The enforcer can be the live snapshot or a staged transaction.
+func (o Operator) allowsEndpoint(enforce func(...any) (bool, error), method, path string) (bool, error) {
+	if o.IsSuperAdmin() {
+		return true, nil
+	}
+	for _, code := range o.RoleCodes {
+		if ok, err := enforce(code, path, method); err != nil || ok {
+			return ok, err
+		}
+	}
+	return false, nil
+}
+
 func requireSuperAdmin(op Operator, msg string) error {
 	if op.IsSuperAdmin() {
 		return nil

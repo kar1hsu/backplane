@@ -16,8 +16,28 @@ func NewOperationLogRepo(db *gorm.DB) *OperationLogRepo {
 	return &OperationLogRepo{BaseRepo: NewBase[model.SysOperationLog](db)}
 }
 
-// List/PageList/GetByID/Create come from BaseRepo. Time-range and keyword-OR
-// filters are expressed via QueryOptions.Conds (see the service layer).
+// Export streams summaries only, without loading captured request/response
+// bodies, field diffs or the full result set into memory.
+func (d *OperationLogRepo) Export(ctx context.Context, q *QueryOptions, write func(*model.SysOperationLog) error) error {
+	db := q.applyAll(d.DB(ctx).Model(&model.SysOperationLog{})).
+		Select("id", "created_at", "username", "module", "action", "method", "path",
+			"success", "client_ip", "user_agent", "latency_ms", "error_msg", "trace_id")
+	rows, err := db.Rows()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var entry model.SysOperationLog
+		if err := db.ScanRows(rows, &entry); err != nil {
+			return err
+		}
+		if err := write(&entry); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
 
 // purgeBatchSize bounds each hard-delete so purging a large backlog does not
 // hold one huge transaction and table lock.
@@ -29,8 +49,23 @@ func (d *OperationLogRepo) DeleteBefore(ctx context.Context, t time.Time) (int64
 	return d.purge(ctx, "created_at < ?", t)
 }
 
-// Clear hard-deletes (Unscoped) all operation logs so "清空" truly empties the
-// table.
+// CountBefore includes soft-deleted rows because the retention worker reclaims them too.
+func (d *OperationLogRepo) CountBefore(ctx context.Context, t time.Time) (int64, error) {
+	var count int64
+	err := d.DB(ctx).Unscoped().Model(&model.SysOperationLog{}).
+		Where("kind = ? AND created_at < ?", model.LogOperation, t).Count(&count).Error
+	return count, err
+}
+
+func (d *OperationLogRepo) DeleteOperation(ctx context.Context, id uint) error {
+	res := d.DB(ctx).Where("kind = ? AND id = ?", model.LogOperation, id).Delete(&model.SysOperationLog{})
+	if res.Error == nil && res.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return res.Error
+}
+
+// Clear removes operation logs including soft-deleted rows, leaving login events intact.
 func (d *OperationLogRepo) Clear(ctx context.Context) error {
 	_, err := d.purge(ctx, "1 = 1")
 	return err
@@ -42,13 +77,13 @@ func (d *OperationLogRepo) purge(ctx context.Context, query string, args ...inte
 	for {
 		var ids []uint
 		if err := d.DB(ctx).Unscoped().Model(&model.SysOperationLog{}).
-			Where(query, args...).Order("id").Limit(purgeBatchSize).Pluck("id", &ids).Error; err != nil {
+			Where("kind = ?", model.LogOperation).Where(query, args...).Order("id").Limit(purgeBatchSize).Pluck("id", &ids).Error; err != nil {
 			return total, err
 		}
 		if len(ids) == 0 {
 			return total, nil
 		}
-		res := d.DB(ctx).Unscoped().Where("id IN ?", ids).Delete(&model.SysOperationLog{})
+		res := d.DB(ctx).Unscoped().Where("kind = ? AND id IN ?", model.LogOperation, ids).Delete(&model.SysOperationLog{})
 		if res.Error != nil {
 			return total, res.Error
 		}

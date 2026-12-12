@@ -21,6 +21,7 @@ type Store interface {
 
 	// ── Hash ──
 	HGet(key, field string) (string, error)
+	HGetAll(ctx context.Context, key string) (map[string]string, error)
 	HSet(key string, values ...interface{}) error
 	ReplaceHash(ctx context.Context, key string, fields map[string]string) error
 	HDel(key string, fields ...string) error

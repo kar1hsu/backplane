@@ -12,6 +12,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
+	"github.com/kar1hsu/backplane/apps/admin/internal/audit"
 	"github.com/kar1hsu/backplane/apps/admin/internal/repository"
 	"github.com/kar1hsu/backplane/internal/model"
 	sharedrepo "github.com/kar1hsu/backplane/internal/repository"
@@ -30,8 +31,9 @@ func NewConfigService(repo *repository.ConfigRepo, cache *setting.Cache) *Config
 }
 
 var (
-	configKeyPattern  = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$`)
-	errConfigRevision = errors.New("配置版本须为正整数")
+	configKeyPattern     = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$`)
+	errConfigRevision    = errors.New("配置版本须为正整数")
+	ErrConfigSyncPending = errors.New("配置已保存，缓存待同步")
 )
 
 func validateConfigKey(key string) error {
@@ -75,15 +77,15 @@ func (s *ConfigService) validateConfigValue(ctx context.Context, key, typ, value
 		return nil
 	case "int":
 		if _, err := strconv.ParseInt(value, 10, 64); err != nil {
-			return fmt.Errorf("值必须是整数: %q", value)
+			return errors.New("值必须是整数")
 		}
 	case "float":
 		if n, err := strconv.ParseFloat(value, 64); err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
-			return fmt.Errorf("值必须是数字: %q", value)
+			return errors.New("值必须是数字")
 		}
 	case "bool":
 		if value != "true" && value != "false" {
-			return fmt.Errorf("值必须是 true 或 false: %q", value)
+			return errors.New("值必须是 true 或 false")
 		}
 	case "json":
 		if value != "" && !json.Valid([]byte(value)) {
@@ -163,6 +165,7 @@ func (s *ConfigService) BatchUpdate(ctx context.Context, items []ConfigItem) err
 			if err := s.checkConfigEdit(ctx, &c, it.Value, c.DictionaryID, false); err != nil {
 				return err
 			}
+			audit.Config(ctx, c.Key, c.Type, &c.Value, &it.Value)
 			if err := s.repo.UpdateAtRevision(ctx, &c, map[string]any{"value": it.Value}); err != nil {
 				return err
 			}
@@ -222,6 +225,8 @@ func (s *ConfigService) Create(ctx context.Context, req *CreateConfigRequest) er
 		}
 		return err
 	}
+	audit.Config(ctx, c.Key, c.Type, nil, &c.Value)
+	audit.Add(ctx, c.Key+" · 启用状态", nil, c.Enabled)
 	return s.refreshAfterWrite(ctx, req.Key)
 }
 
@@ -277,6 +282,13 @@ func (s *ConfigService) Update(ctx context.Context, id uint, req *UpdateConfigRe
 		if err := s.checkConfigEdit(ctx, c, req.Value, dictionaryID, disabling); err != nil {
 			return err
 		}
+		audit.Config(ctx, c.Key, c.Type, &c.Value, &req.Value)
+		audit.Changed(ctx, c.Key+" · 启用状态", c.Enabled, req.Enabled)
+		audit.Add(ctx, c.Key+" · 关联字典 ID", c.DictionaryID, dictionaryID)
+		audit.Add(ctx, c.Key+" · 名称", c.Name, req.Name)
+		audit.Add(ctx, c.Key+" · 分组", c.Group, req.Group)
+		audit.Add(ctx, c.Key+" · 排序", c.Sort, req.Sort)
+		audit.Add(ctx, c.Key+" · 备注", c.Remark, req.Remark)
 		return s.repo.UpdateAtRevision(ctx, c, fields)
 	}); err != nil {
 		return err
@@ -325,12 +337,13 @@ func (s *ConfigService) Delete(ctx context.Context, id uint, revision int64) err
 	if err := s.repo.DeleteAtRevision(ctx, c); err != nil {
 		return err
 	}
+	audit.Config(ctx, c.Key, c.Type, &c.Value, nil)
 	return s.refreshAfterWrite(ctx, c.Key)
 }
 
 func (s *ConfigService) refreshAfterWrite(ctx context.Context, key string) error {
 	if err := s.Refresh(context.WithoutCancel(ctx), key); err != nil {
-		return fmt.Errorf("配置已保存，缓存刷新失败，请刷新缓存: %w", err)
+		return fmt.Errorf("%w: %w", ErrConfigSyncPending, err)
 	}
 	return nil
 }

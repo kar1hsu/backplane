@@ -52,6 +52,13 @@ func (r *DictionaryRepo) ReadWithItems(ctx context.Context, id uint) (*model.Sys
 	return &record, err
 }
 
+func (r *DictionaryRepo) ConfigReferences(ctx context.Context, id uint) ([]model.SysConfig, error) {
+	var configs []model.SysConfig
+	err := r.DB(ctx).Select("name", "key", "enabled", "value").
+		Where("dictionary_id = ?", id).Order("id ASC").Find(&configs).Error
+	return configs, err
+}
+
 func (r *DictionaryRepo) InsertItems(ctx context.Context, id uint, items []model.SysDictionaryItem) error {
 	if len(items) == 0 {
 		return nil
@@ -81,6 +88,9 @@ func (r *DictionaryRepo) UpdateRevision(ctx context.Context, id uint, revision i
 }
 
 func (r *DictionaryRepo) DeleteDisabled(ctx context.Context, id uint, revision int64) (bool, error) {
-	res := r.DB(ctx).Where("id = ? AND revision = ? AND enabled = ?", id, revision, false).Delete(&model.SysDictionary{})
+	// Guard the write even on SQLite connections without FK enforcement.
+	refs := r.DB(ctx).Model(&model.SysConfig{}).Select("1").Where("dictionary_id = ?", id)
+	res := r.DB(ctx).Where("id = ? AND revision = ? AND enabled = ?", id, revision, false).
+		Where("NOT EXISTS (?)", refs).Delete(&model.SysDictionary{})
 	return res.RowsAffected == 1, res.Error
 }

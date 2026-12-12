@@ -24,6 +24,11 @@ func (c *Cache) Get(key string) (string, bool) {
 	return value, err == nil
 }
 
+// Snapshot reads all fields in one command, including obsolete keys and empty values.
+func (c *Cache) Snapshot(ctx context.Context) (map[string]string, error) {
+	return c.store.HGetAll(ctx, configHashKey)
+}
+
 func (c *Cache) Set(key, value string) error {
 	return c.store.HSet(configHashKey, key, value)
 }

@@ -2,36 +2,43 @@ package service
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/kar1hsu/backplane/internal/model"
 	sharedrepo "github.com/kar1hsu/backplane/internal/repository"
+	"github.com/kar1hsu/backplane/internal/setting"
 )
 
 type OperationLogService struct {
-	repo *sharedrepo.OperationLogRepo
+	repo     *sharedrepo.OperationLogRepo
+	settings *setting.Reader
 }
 
-func NewOperationLogService(repo *sharedrepo.OperationLogRepo) *OperationLogService {
-	return &OperationLogService{repo: repo}
+func NewOperationLogService(repo *sharedrepo.OperationLogRepo, settings *setting.Reader) *OperationLogService {
+	return &OperationLogService{repo: repo, settings: settings}
 }
 
 type ListOperationLogRequest struct {
+	Kind      model.LogKind
 	Username  string
 	Module    string
 	ClientIP  string
 	Success   *bool
 	Keyword   string
+	ConfigKey string
 	StartTime string
 	EndTime   string
 }
 
-// List builds a QueryOptions from the request and delegates to BaseRepo.PageList.
-// Equality filters go in Where; the time range and the keyword OR (which Where /
-// Search can't express) go in Conds.
-func (s *OperationLogService) List(ctx context.Context, page, pageSize int, req *ListOperationLogRequest) ([]model.SysOperationLog, int64, error) {
+// The route selects the log kind. Listing and exporting share exactly the same filters.
+func (req *ListOperationLogRequest) query() *sharedrepo.QueryOptions {
+	kind := req.Kind
+	if kind == "" {
+		kind = model.LogOperation
+	}
 	q := &sharedrepo.QueryOptions{
-		Where: map[string]interface{}{},
+		Where: map[string]interface{}{"kind": kind},
 		Order: []string{"id DESC"},
 	}
 	if req.Username != "" {
@@ -64,23 +71,72 @@ func (s *OperationLogService) List(ctx context.Context, page, pageSize int, req 
 		}
 		q.Conds = append(q.Conds, sharedrepo.Cond{Query: query, Args: []interface{}{end}})
 	}
-	if req.Keyword != "" {
-		kw := "%" + req.Keyword + "%"
-		q.Conds = append(q.Conds, sharedrepo.Cond{Query: "action LIKE ? OR path LIKE ?", Args: []interface{}{kw, kw}})
+	if req.ConfigKey != "" {
+		// Match only the field name or a metadata suffix in the encoded change.
+		// A value containing the key, or a longer key, must not appear in its history.
+		field := `%"field":"` + escapeLogText(req.ConfigKey)
+		q.Conds = append(q.Conds, sharedrepo.Cond{
+			Query: "route IN ? AND (changes LIKE ? ESCAPE '!' OR changes LIKE ? ESCAPE '!')",
+			Args:  []any{[]string{"/admin/configs", "/admin/configs/:id"}, field + `"%`, field + " · %"},
+		})
 	}
-	return s.repo.PageList(ctx, page, pageSize, q)
+	if req.Keyword != "" {
+		kw := "%" + escapeLogText(req.Keyword) + "%"
+		match := "(action LIKE ? ESCAPE '!' OR path LIKE ? ESCAPE '!' OR changes LIKE ? ESCAPE '!')"
+		if kind == model.LogLogin {
+			match = "(action LIKE ? ESCAPE '!' OR error_msg LIKE ? ESCAPE '!' OR user_agent LIKE ? ESCAPE '!')"
+		}
+		q.Conds = append(q.Conds, sharedrepo.Cond{Query: match, Args: []any{kw, kw, kw}})
+	}
+	return q
 }
 
-func (s *OperationLogService) GetByID(ctx context.Context, id uint) (*model.SysOperationLog, error) {
-	return s.repo.GetByID(ctx, id)
+func escapeLogText(value string) string {
+	return strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(value)
+}
+
+func (s *OperationLogService) List(ctx context.Context, page, pageSize int, req *ListOperationLogRequest) ([]model.SysOperationLog, int64, error) {
+	return s.repo.PageList(ctx, page, pageSize, req.query())
+}
+
+func (s *OperationLogService) Export(ctx context.Context, req *ListOperationLogRequest, write func(*model.SysOperationLog) error) error {
+	return s.repo.Export(ctx, req.query(), write)
+}
+
+func (s *OperationLogService) GetByID(ctx context.Context, kind model.LogKind, id uint) (*model.SysOperationLog, error) {
+	return s.repo.GetOne(ctx, &sharedrepo.QueryOptions{Where: map[string]any{"kind": kind, "id": id}})
 }
 
 func (s *OperationLogService) Delete(ctx context.Context, id uint) error {
-	return s.repo.Delete(ctx, id)
+	return s.repo.DeleteOperation(ctx, id)
 }
 
 func (s *OperationLogService) Clear(ctx context.Context) error {
 	return s.repo.Clear(ctx)
+}
+
+type RetentionPreview struct {
+	Enabled bool       `json:"enabled"`
+	Days    int        `json:"days"`
+	Cutoff  *time.Time `json:"cutoff"`
+	Count   int64      `json:"count"`
+}
+
+func (s *OperationLogService) Preview(ctx context.Context, days *int) (RetentionPreview, error) {
+	var result RetentionPreview
+	if days == nil {
+		n, err := s.settings.OperationLogRetainDays(ctx)
+		if err != nil {
+			return result, err
+		}
+		days = &n
+	}
+	if *days == 0 {
+		return result, nil
+	}
+	cutoff := time.Now().AddDate(0, 0, -*days)
+	count, err := s.repo.CountBefore(ctx, cutoff)
+	return RetentionPreview{Enabled: true, Days: *days, Cutoff: &cutoff, Count: count}, err
 }
 
 // parseTimeRange accepts "2006-01-02 15:04:05" or "2006-01-02" in local time and

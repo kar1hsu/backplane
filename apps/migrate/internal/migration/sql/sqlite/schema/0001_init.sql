@@ -153,6 +153,8 @@ CREATE INDEX idx_sys_config_dictionary ON sys_config (dictionary_id);
 -- +statement
 CREATE TABLE sys_operation_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind VARCHAR(16) NOT NULL DEFAULT 'operation',
+    changes TEXT,
     trace_id VARCHAR(32),
     user_id INTEGER,
     username VARCHAR(64),
@@ -176,6 +178,9 @@ CREATE TABLE sys_operation_log (
     updated_at DATETIME,
     deleted_at DATETIME
 );
+
+-- +statement
+CREATE INDEX idx_sys_operation_log_kind_id ON sys_operation_log (kind, id);
 
 -- +statement
 CREATE INDEX idx_sys_operation_log_created_at ON sys_operation_log (created_at);

@@ -71,7 +71,7 @@ func (h *DictionaryHandler) GetByID(c *gin.Context) {
 	if !ok {
 		return
 	}
-	data, err := h.svc.GetByID(c.Request.Context(), id)
+	data, err := h.svc.GetByID(c.Request.Context(), operatorFrom(c), id)
 	if err != nil {
 		dictionaryError(c, err)
 		return

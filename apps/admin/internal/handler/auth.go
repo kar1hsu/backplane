@@ -27,6 +27,7 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	var req service.LoginRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		// Public endpoint: do not echo validator internals back to the client.
+		h.audit.RecordLogin(c, "登录", 0, req.Username, false, "登录参数无效")
 		response.Fail(c, errcode.ErrParam, "请输入有效的用户名和密码")
 		return
 	}
@@ -48,6 +49,7 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 	parts := strings.SplitN(authHeader, " ", 2)
 	if len(parts) == 2 {
 		if err := h.svc.Logout(c.Request.Context(), parts[1]); err != nil {
+			h.audit.RecordLogin(c, "登出", middleware.GetUserID(c), middleware.GetUsername(c), false, "退出登录失败")
 			response.Fail(c, errcode.ErrServer, "退出登录失败")
 			return
 		}

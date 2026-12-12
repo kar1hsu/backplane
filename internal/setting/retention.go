@@ -8,14 +8,14 @@ import (
 	"github.com/kar1hsu/backplane/internal/model"
 )
 
-const maxOperationLogRetainDays = 3650
+const MaxOperationLogRetainDays = 3650
 
-var ErrOperationLogRetainDays = fmt.Errorf("操作日志保留天数须使用 int 类型，范围为 0–%d 天，0 表示关闭清理", maxOperationLogRetainDays)
+var ErrOperationLogRetainDays = fmt.Errorf("操作日志保留天数须使用 int 类型，范围为 0–%d 天，0 表示关闭清理", MaxOperationLogRetainDays)
 
 // ParseOperationLogRetainDays applies the same limits when saving and executing cleanup.
 func ParseOperationLogRetainDays(typ, value string) (int, error) {
 	days, err := strconv.Atoi(value)
-	if typ != "int" || err != nil || days < 0 || days > maxOperationLogRetainDays {
+	if typ != "int" || err != nil || days < 0 || days > MaxOperationLogRetainDays {
 		return 0, ErrOperationLogRetainDays
 	}
 	return days, nil

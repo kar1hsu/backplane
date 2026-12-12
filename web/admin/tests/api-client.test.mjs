@@ -128,3 +128,43 @@ test('does not report intentionally aborted requests as network failures', async
   await assert.rejects(response, { name: 'ApiError' })
   assert.deepEqual(reported, [])
 })
+
+test('CSV downloads keep the original bytes, transport interceptors and filter parameters', async () => {
+  const csv = '\uFEFF账号,结果\r\nalice,成功\r\n'
+  let received
+  const transport = axios.create({
+    adapter: 'fetch',
+    baseURL: 'https://backplane.test',
+    env: { fetch: async request => {
+      received = request
+      return new Response(csv, { headers: {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': 'attachment; filename="login-logs-20261212-085101.csv"',
+      } })
+    } },
+  })
+  transport.interceptors.request.use(config => {
+    config.headers.Authorization = 'Bearer test'
+    return config
+  })
+  const client = createApiClient(transport, assert.fail)
+  const { file, filename } = await client.getCSV('/logs/export/csv', { params: { success: 'false', username: 'alice' } })
+  assert.equal(filename, 'login-logs-20261212-085101.csv')
+  assert.equal(received.headers.get('Authorization'), 'Bearer test')
+  assert.equal(received.url, 'https://backplane.test/logs/export/csv?success=false&username=alice')
+  assert.deepEqual(new Uint8Array(await file.arrayBuffer()), new TextEncoder().encode(csv))
+})
+
+test('CSV errors use the JSON error handler for business errors and expired sign-in', async () => {
+  for (const [status, code, kind] of [[200, 10001, 'validation'], [401, 10003, 'unauthorized']]) {
+    const { client, reported } = clientWithResponse(status, { code, message: '导出失败', data: null })
+    await assert.rejects(client.getCSV('/logs/export/csv'), { name: 'ApiError', status, code, kind, message: '导出失败' })
+    assert.equal(reported.length, 1)
+    assert.equal(reported[0].error.kind, kind)
+  }
+})
+
+test('rejects HTML instead of downloading it as a CSV', async () => {
+  const { client } = clientWithFetch(async () => new Response('<html></html>', { headers: { 'Content-Type': 'text/html' } }))
+  await assert.rejects(client.getCSV('/logs/export/csv'), { name: 'ApiError', kind: 'invalid_response' })
+})

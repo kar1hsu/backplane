@@ -98,8 +98,14 @@ function normalizeError(cause: unknown): ApiError {
 }
 
 export function createApiClient(transport: AxiosInstance, onError: (error: ApiError, suppressToast: boolean) => void) {
+  function report(cause: unknown, options: ApiRequestOptions): never {
+    const error = normalizeError(cause)
+    if (!options.signal?.aborted) onError(error, options.suppressErrorToast ?? false)
+    throw error
+  }
+
   async function send<T>(method: Method, url: string, data?: unknown, options: ApiRequestOptions = {}): Promise<ApiResponse<T>> {
-    const { suppressErrorToast = false, ...config } = options
+    const { suppressErrorToast, ...config } = options
     try {
       const response = await transport.request<unknown, AxiosResponse<unknown>, unknown>({ ...config, method, url, data })
       const body = response.data
@@ -108,13 +114,37 @@ export function createApiClient(transport: AxiosInstance, onError: (error: ApiEr
       if (body.code !== 0) throw responseError(response.status, body)
       return body as ApiResponse<T>
     } catch (cause) {
-      const error = normalizeError(cause)
-      if (!config.signal?.aborted) onError(error, suppressErrorToast)
-      throw error
+      report(cause, options)
+    }
+  }
+
+  async function getCSV(url: string, options: ApiRequestOptions = {}) {
+    const { suppressErrorToast, ...config } = options
+    try {
+      // Read HTTP errors as well so JSON envelopes inside a Blob still reach
+      // the same authorization and error handlers as regular requests.
+      const { data, status, headers } = await transport.request<Blob>({
+        ...config, method: 'GET', url, responseType: 'blob', validateStatus: () => true,
+      })
+      const ok = status >= 200 && status < 300
+      const type = String(headers['content-type'] || data.type).split(';')[0].trim().toLowerCase()
+      if (ok && type === 'text/csv') {
+        const filename = String(headers['content-disposition'] || '').match(/\bfilename="?([\w.-]+\.csv)"?/i)?.[1]
+        return { file: data, filename }
+      }
+      let body: unknown
+      if (type === 'application/json') {
+        try { body = JSON.parse(await data.text()) } catch { /* Malformed response. */ }
+      }
+      if (!ok || (isEnvelope(body) && body.code !== 0)) throw responseError(status, body)
+      throw new ApiError(fallbackMessages.invalid_response, 'invalid_response', undefined, status)
+    } catch (cause) {
+      report(cause, options)
     }
   }
 
   return {
+    getCSV,
     get: <T = unknown>(url: string, options?: ApiRequestOptions) => send<T>('GET', url, undefined, options),
     post: <T = unknown>(url: string, data?: unknown, options?: ApiRequestOptions) => send<T>('POST', url, data, options),
     put: <T = unknown>(url: string, data?: unknown, options?: ApiRequestOptions) => send<T>('PUT', url, data, options),

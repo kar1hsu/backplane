@@ -22,6 +22,13 @@ func NewConfigHandler(svc *service.ConfigService) *ConfigHandler {
 }
 
 func configFailure(c *gin.Context, err error) {
+	// The database commit already succeeded. Retrying the write would conflict
+	// with the new revision, so clients should only retry the cache refresh.
+	if errors.Is(err, service.ErrConfigSyncPending) {
+		_ = c.Error(err)
+		response.OK(c, gin.H{"cache_status": "pending"})
+		return
+	}
 	if errors.Is(err, repository.ErrConfigChanged) {
 		response.Fail(c, http.StatusConflict, err.Error())
 		return
@@ -34,6 +41,15 @@ func configFailure(c *gin.Context, err error) {
 }
 
 func (h *ConfigHandler) List(c *gin.Context) {
+	if c.Query("view") == "overview" {
+		overview, err := h.svc.Overview(c.Request.Context(), c.Query("group"))
+		if err != nil {
+			configFailure(c, err)
+			return
+		}
+		response.OK(c, overview)
+		return
+	}
 	list, err := h.svc.List(c.Request.Context(), c.Query("group"))
 	if err != nil {
 		response.Fail(c, errcode.ErrServer, err.Error())
@@ -120,7 +136,8 @@ func (h *ConfigHandler) Delete(c *gin.Context) {
 // Refresh re-syncs the cache. ?key=xxx refreshes one key; no key refreshes all.
 func (h *ConfigHandler) Refresh(c *gin.Context) {
 	if err := h.svc.Refresh(c.Request.Context(), c.Query("key")); err != nil {
-		response.Fail(c, errcode.ErrServer, err.Error())
+		_ = c.Error(err)
+		response.Fail(c, errcode.ErrServer, "缓存同步失败，请稍后重试")
 		return
 	}
 	response.OK(c, nil)

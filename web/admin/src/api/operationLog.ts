@@ -1,6 +1,10 @@
 import request, { type PageQuery, type PageResult } from '@/utils/request'
 
-export interface OperationLogQuery extends PageQuery {
+export type LogKind = 'operation' | 'login'
+const logPaths = { operation: '/admin/operation-logs', login: '/admin/login-logs' }
+
+export interface LogFilter {
+  config_key?: string
   username?: string
   module?: string
   client_ip?: string
@@ -9,6 +13,8 @@ export interface OperationLogQuery extends PageQuery {
   start_time?: string
   end_time?: string
 }
+
+export type OperationLogQuery = LogFilter & PageQuery
 
 export interface OperationLog {
   id: number
@@ -33,14 +39,30 @@ export interface OperationLog {
   latency_ms: number
   created_at: string
   updated_at: string
+  changes?: { field: string; before: string; after: string }[]
 }
 
-export function getOperationLogList(params: OperationLogQuery, signal?: AbortSignal) {
-  return request.get<PageResult<OperationLog>>('/admin/operation-logs', { params, signal })
+export interface RetentionPreview {
+  enabled: boolean
+  days: number
+  cutoff: string | null
+  count: number
 }
 
-export function getOperationLogById(id: number) {
-  return request.get<OperationLog>(`/admin/operation-logs/${id}`)
+export function getLogList(kind: LogKind, params: OperationLogQuery, signal?: AbortSignal) {
+  return request.get<PageResult<OperationLog>>(logPaths[kind], { params, signal })
+}
+
+export function getLogById(kind: LogKind, id: number, signal?: AbortSignal) {
+  return request.get<OperationLog>(`${logPaths[kind]}/${id}`, { signal })
+}
+
+export function exportLogs(kind: LogKind, params: LogFilter, signal?: AbortSignal) {
+  return request.getCSV(`${logPaths[kind]}/export/csv`, { params, signal, timeout: 180000 })
+}
+
+export function previewLogRetention(days?: number, signal?: AbortSignal) {
+  return request.get<RetentionPreview>('/admin/operation-logs/retention/preview', { params: { days }, signal })
 }
 
 export function deleteOperationLog(id: number) {

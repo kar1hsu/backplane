@@ -8,7 +8,7 @@ Backplane 是一个可以直接用于业务开发的 Go 模块化后台管理框
 
 它已经准备好后台项目最常见、也最容易重复造轮子的部分：用户与角色、按钮级 RBAC、权限策略自动同步、运行时系统配置、操作审计、任务队列、文件上传和 Docker 部署。你可以保留这些基础能力，把精力放在自己的业务模块上。
 
-本文对应 Backplane 2.0.0，管理端使用 Element Plus。本版提供个人中心、用户筛选、角色复制、权限预览、菜单关联 API、系统配置和数据字典管理。
+本文对应 Backplane 2.0.0，管理端使用 Element Plus。本版支持个人中心、用户筛选、角色复制、权限预览、菜单关联 API、配置变更记录、字典引用检查和登录审计。
 
 `main` 为主分支，`2.0.0` 为当前版本的开发分支。[`1.0.0` 归档](https://github.com/kar1hsu/backplane/tree/1.0.0) 完整保留旧版代码和部署文档，仅作留档。当前版本仍处于开发阶段，首次使用需按下文初始化空库。
 
@@ -29,7 +29,11 @@ Backplane 是一个可以直接用于业务开发的 Go 模块化后台管理框
 | ![系统配置编辑抽屉](docs/images/settings-edit-element-plus.png) | ![数据字典条目编辑](docs/images/dictionary-items-element-plus.png) |
 
 <details>
-<summary>查看用户、角色、菜单和操作日志</summary>
+<summary>查看配置模板、字典引用、权限管理和日志</summary>
+
+| 内置键说明 | 字典变更影响 |
+| --- | --- |
+| ![内置配置的默认值和生效时间](docs/images/config-guide-element-plus.png) | ![保存前确认受影响的配置](docs/images/dictionary-impact-element-plus.png) |
 
 | 用户管理 | 角色管理 |
 | --- | --- |
@@ -39,9 +43,13 @@ Backplane 是一个可以直接用于业务开发的 Go 模块化后台管理框
 | --- | --- |
 | ![用户权限预览](docs/images/permission-preview-element-plus.png) | ![分配菜单前的变更对比](docs/images/role-changes-element-plus.png) |
 
-| 菜单关联 API | 操作日志 |
+| 菜单管理 | 操作日志 |
 | --- | --- |
 | ![Element Plus 菜单管理](docs/images/menus-element-plus.png) | ![Element Plus 操作日志](docs/images/operation-logs-element-plus.png) |
+
+| 登录日志 | 配置变更详情 |
+| --- | --- |
+| ![登录与登出记录](docs/images/login-logs-element-plus.png) | ![操作日志中的配置值对比](docs/images/audit-changes-element-plus.png) |
 
 </details>
 
@@ -52,7 +60,7 @@ Backplane 是一个可以直接用于业务开发的 Go 模块化后台管理框
 - **防越权**：每次请求按数据库中启用的角色鉴权，改动即时生效；只有超级管理员能授予超级管理员角色、配置菜单关联的 API；其他管理员只能分配自己拥有的菜单，也不能修改自己的角色与状态。
 - **权限自动同步**：角色分配菜单后，根据菜单关联的 API 自动维护 Casbin Policy。
 - **系统管理**支持用户、角色、菜单、API 和数据字典管理。字典按分类维护选项的存储值、显示标签、排序和启停状态。
-- **操作审计**：记录操作人、模块、请求与响应、执行结果、来源 IP 和耗时，支持检索与清理。
+- **日志审计**将登录、登出事件与后台操作分开记录。两类日志可分别授权查看和导出，支持按账号、IP、时间、结果和关键词筛选。操作详情可对比配置、字典和授权等字段的变更。
 - **系统配置**支持按分组、关键词和启停状态筛选，支持单项和批量编辑。配置键和值类型在创建时确定。Admin 刷新 Redis 中已启用的配置，业务服务按键读取。
 - **任务系统**：Asynq 队列支持即时、延迟和唯一任务，独立调度器按 Cron 计划投递定时任务。
 - **文件上传**：本地文件存储、日期目录、随机文件名、大小与 MIME 双重校验。上传演示默认关闭，可按需显式启用。[开始写业务](#开始写业务)
@@ -101,13 +109,15 @@ docker compose up -d --build --no-deps admin
 
 `migrate` 按版本执行 MySQL 或 PostgreSQL 的 SQL 脚本，并初始化基础权限和超级管理员 `admin`。初始密码取自 `ADMIN_PASSWORD`，留空时可在首次初始化后通过 `docker compose logs migrate` 查看随机密码。首次登录后，从右上角的「个人中心」修改密码，再用新密码登录。
 
-当前处于开发阶段，SQL 按当前结构直接初始化，不提供旧开发库的兼容升级。每种数据库使用一份 `0001_init.sql` 建表，完整的 API 目录、菜单、按钮和角色绑定统一放在 [权限初始化 SQL](apps/migrate/internal/migration/sql/common/bootstrap/rbac.sql)。数据库记录已执行文件和校验和，重复启动不会覆盖已有账号和业务数据。本版为用户表增加了编辑版本号、最近登录时间和 IP。已执行过旧版 `0001_init.sql` 的开发库会触发校验和检查，请先导出需保留的数据，再使用新的空库。
+当前处于开发阶段，SQL 按当前结构直接初始化，不提供旧开发库的兼容升级。每种数据库使用一份 `0001_init.sql` 建表，完整的 API 目录、菜单、按钮和角色绑定统一放在 [权限初始化 SQL](apps/migrate/internal/migration/sql/common/bootstrap/rbac.sql)。数据库记录已执行文件和校验和，重复启动不会覆盖已有账号和业务数据。本版为用户表增加了编辑版本号、最近登录时间和 IP，并为审计表增加了日志分类和变更字段。已执行过旧版 `0001_init.sql` 的开发库会触发校验和检查，请先导出需保留的数据，再使用新的空库。
 
-「系统管理」按系统配置、数据字典、操作日志的顺序显示这三个菜单。内置管理权限默认授予 `admin` 角色，其他角色可在「角色管理」中分配。
+「系统管理」下的系统配置、数据字典、操作日志、登录日志依次排列。内置管理权限默认授予 `admin` 角色，其他角色可在「角色管理」中分配。
 
-新安装的系统配置、数据字典和字典项均为空，可在后台按需创建。创建并启用字符串配置 `site.name` 后，重新加载后台即可使用自定义站点名称。
+新安装的系统配置、数据字典和字典项均为空。在「系统配置 → 内置键说明」可查看 6 个配置键的用途、默认值、读取服务和生效时机。模板只预填表单，保存后才写入数据库。例如，创建并启用字符串配置 `site.name` 后，重新加载后台即可使用自定义站点名称。
 
-字典单选配置绑定一个数据字典，只保存选中的字典项值。新增、编辑和批量赋值都从已启用的字典项中选择。停用或移除选项后，原值会标为「已不可选」，可重新选择或停用该配置。
+列表显示数据库与 Redis 的同步状态。保存后显示「待同步」时，数据已写入数据库，点击该行「同步」或「同步全部缓存」即可。「无法确认」表示本次未能读取缓存。点击「变更记录」按配置键查看仍保留的操作日志。
+
+字典单选配置绑定一个数据字典，只保存选中的字典项值。新增、编辑和批量赋值都从已启用的字典项中选择。停用分类、停用或移除选项、修改存储值时，后台页面会在保存前重新检查引用，并列出受影响的配置。没有配置列表权限时只显示引用数量。确认后原配置值保持不变，已失效的选项会标为「已不可选」，可重新选择或停用该配置。仍有引用的字典无法删除。
 
 反向代理将 `/api/*` 发往 API，将 `/admin/*` 和后台页面、静态资源发往 Admin。
 
@@ -267,11 +277,21 @@ if err := app.Run(ctx, *cfgFile, yourmodule.New()); err != nil {
 | --- | --- |
 | `PUT /admin/users/:id` | 传入用户的 `revision` 和修改字段。重置密码只传 `revision` 和 `password`。 |
 | `PUT /admin/profile`、`PUT /admin/profile/password` | 使用 `GET /admin/profile` 返回的 `revision`，前者更新 `nickname`、`avatar`，后者提交 `old_password`、`new_password`。 |
+| `GET /admin/configs?view=overview` | 返回配置、内置模板、缓存状态和残留键数量。省略 `view` 时仍返回数组。 |
+| `GET /admin/dictionaries/:id` | 有引用时返回 `references`，配置明细按查看权限返回。 |
 | `PUT /admin/configs` | `items` 中每项均需 `id`、`key`、`revision` 和 `value`。任一项冲突会回滚整批。 |
 | `POST /admin/roles` | 可选 `menu_ids`。分配非空菜单需同时具备分配菜单的权限。 |
 | `GET /admin/roles/:id?preview=1` | 返回角色和菜单，有权查看时同时提供当前生效的 `api_rules`。 |
 
-遇到业务码 `409`，请加载最新数据并核对后重新提交。日志清理使用整数配置 `log.operation_retain_days`，允许 0 至 3650 天。未配置、停用或设为 0 时跳过。Worker 执行前直接读取数据库，读取失败或值无效时返回错误，交由队列重试。
+遇到业务码 `409`，请加载最新数据并核对后重新提交。配置写入返回业务码 `0` 和 `data.cache_status=pending` 时，只需调用 `POST /admin/configs/refresh?key=site.name` 同步对应键，省略 `key` 可同步全部。
+
+### 日志与清理
+
+- `GET /admin/operation-logs` 和 `GET /admin/login-logs` 分别查询操作和登录事件。追加 `/:id` 查看详情，追加 `/export/csv` 导出当前筛选范围内的全部摘要。导出需要对应的导出权限，文件不包含请求体、响应体和字段变更内容。
+- 操作日志可用 `config_key` 精确筛选配置历史。配置写入省略原始请求体，密码和可识别的敏感配置值会脱敏。过大的变更列表会标记省略。清空或定时清理操作日志也会移除对应的配置历史，登录日志单独保留。
+- `GET /admin/operation-logs/retention/preview` 按当前数据库配置统计预计删除条数，包括已软删除的操作记录。传入 `?days=30` 仅试算，不修改配置或删除数据。
+
+日志清理使用整数配置 `log.operation_retain_days`，允许 0 至 3650 天。未配置、停用或设为 0 时跳过。Worker 执行前直接读取数据库，读取失败或值无效时返回错误，交由队列重试。
 
 ### 请求类型与任务运维
 

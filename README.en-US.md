@@ -8,7 +8,7 @@ Backplane is a modular Go admin framework. All applications share one Go module 
 
 It provides the infrastructure most admin projects repeatedly rebuild: users and roles, button-level RBAC, automatic policy synchronization, runtime settings, operation auditing, task queues, file uploads, and Docker deployment. Keep the foundation and focus on your business modules.
 
-This guide covers Backplane 2.0.0 and its Element Plus admin panel. It includes profile management, user filters, role copying, permission previews, menu-to-API bindings, runtime settings, and data dictionaries.
+This guide covers Backplane 2.0.0 and its Element Plus admin panel. It includes profile management, user filters, role copying, permission previews, menu-to-API bindings, setting history, dictionary reference checks, and login auditing.
 
 `main` is the default branch. Development for this version takes place on `2.0.0`. The [`1.0.0` archive](https://github.com/kar1hsu/backplane/tree/1.0.0) preserves the complete previous codebase and deployment documentation for reference. The current version is still under development; start with an empty database as described below.
 
@@ -29,7 +29,11 @@ The screenshots show a fresh installation with sample users, roles, settings, an
 | ![Runtime settings editor](docs/images/settings-edit-element-plus.png) | ![Data dictionary item editor](docs/images/dictionary-items-element-plus.png) |
 
 <details>
-<summary>View users, roles, menus, and operation logs</summary>
+<summary>View setting templates, dictionary references, permissions, and logs</summary>
+
+| Built-in keys | Impact of dictionary changes |
+| --- | --- |
+| ![Defaults and activation times for built-in keys](docs/images/config-guide-element-plus.png) | ![Review affected settings before saving](docs/images/dictionary-impact-element-plus.png) |
 
 | Users | Roles |
 | --- | --- |
@@ -39,9 +43,13 @@ The screenshots show a fresh installation with sample users, roles, settings, an
 | --- | --- |
 | ![User permission preview](docs/images/permission-preview-element-plus.png) | ![Changes before saving a menu assignment](docs/images/role-changes-element-plus.png) |
 
-| Menu API bindings | Operation logs |
+| Menu management | Operation logs |
 | --- | --- |
 | ![Element Plus menu management](docs/images/menus-element-plus.png) | ![Element Plus operation logs](docs/images/operation-logs-element-plus.png) |
+
+| Login logs | Setting history |
+| --- | --- |
+| ![Login and logout records](docs/images/login-logs-element-plus.png) | ![Before and after values in operation details](docs/images/audit-changes-element-plus.png) |
 
 </details>
 
@@ -52,7 +60,7 @@ The screenshots show a fresh installation with sample users, roles, settings, an
 - **Privilege guards:** every request is authorized against the user's enabled roles in the database, so changes apply immediately. Only a super admin can grant the super-admin role or bind APIs to menus; other admins can only grant menus they hold and cannot change their own roles or status.
 - **Automatic policy sync:** assigning menus to a role maintains the matching Casbin policies from linked APIs.
 - **System management** covers users, roles, menus, APIs, and data dictionaries. Each dictionary groups options with a stored value, display label, sort order, and enabled status.
-- **Operation auditing:** operator, module, request, response, result, source IP, and latency with search and cleanup.
+- **Audit logs** separate login and logout events from admin operations. Each log has its own viewing and export permissions. Filter by account, IP, time, result, and keyword. Operation details show field changes for settings, dictionaries, and grants.
 - **Runtime settings** support group, keyword, and status filters, plus individual and bulk edits. Each setting keeps its original key and value type. Admin publishes enabled settings to Redis for services to read by key.
 - **Task system:** Asynq queues support immediate, delayed, and unique tasks. A dedicated scheduler enqueues cron tasks.
 - **File uploads** support local storage, date folders, randomized filenames, size limits, and MIME validation. The upload demo is disabled by default and can be enabled explicitly. [Build Your Business Module](#build-your-business-module)
@@ -101,13 +109,15 @@ To build an image separately, run `docker compose build api` or `docker compose 
 
 The `migrate` job runs versioned SQL for MySQL or PostgreSQL and seeds permissions and the `admin` account. Its initial password comes from `ADMIN_PASSWORD`. If the value is empty, retrieve the generated password with `docker compose logs migrate` after the first migration. After your first sign-in, open your profile at the top right, change your password, and sign in again.
 
-This version is under development. SQL initializes the current structure directly; it does not upgrade earlier development databases. Each dialect has one `0001_init.sql`, and the complete API catalog, menus, buttons, and role bindings live in the [RBAC bootstrap SQL](apps/migrate/internal/migration/sql/common/bootstrap/rbac.sql). The migration ledger records filenames and checksums. Repeated runs preserve existing accounts and application data. This schema adds a user revision, last login time, and last login IP. Development databases initialized with an earlier `0001_init.sql` will fail checksum validation. Back up any data you need and start with a new empty database.
+This version is under development. SQL initializes the current structure directly; it does not upgrade earlier development databases. Each dialect has one `0001_init.sql`, and the complete API catalog, menus, buttons, and role bindings live in the [RBAC bootstrap SQL](apps/migrate/internal/migration/sql/common/bootstrap/rbac.sql). The migration ledger records filenames and checksums. Repeated runs preserve existing accounts and application data. The schema adds a revision, last login time, and last login IP to users, plus a log category and field changes to audit records. Development databases initialized with an earlier `0001_init.sql` will fail checksum validation. Back up any data you need and start with a new empty database.
 
-The System Management group lists Runtime Settings, Data Dictionaries, and Operation Logs in that order. Built-in management access is assigned to `admin`; grant other roles access through Role Management.
+The System Management group lists Runtime Settings, Data Dictionaries, Operation Logs, and Login Logs in that order. The `admin` role receives the built-in permissions. Grant access to other roles through Role Management.
 
-Settings, dictionaries, and dictionary items start empty. Create them in Admin as needed. To change the panel name, enable a string setting named `site.name` and reload the panel.
+Settings, dictionaries, and dictionary items start empty. In Runtime Settings, open the built-in key guide for the six supported keys, their defaults, consuming services, and when changes take effect. Templates prefill the form. Records are created only on save. To change the panel name, enable a string setting named `site.name` and reload the panel.
 
-A select setting references one dictionary and stores the selected item value. Individual and bulk edits use enabled items from enabled dictionaries. Retired selections remain visible until the setting is reassigned or disabled.
+The list compares the database with Redis. A pending status after a save means the database write succeeded. Retry the sync for that key or refresh all cached values. An unknown status means the cache could not be read. Open Change History to see retained operations for the selected key.
+
+A select setting references one dictionary and stores the selected item value. Individual and bulk edits use enabled items from enabled dictionaries. Before disabling a dictionary or disabling, removing, or changing an item value, the editor checks references again and lists affected settings. Users without permission to list settings see reference counts only. Confirmation preserves the stored values. Retired selections remain visible until the setting is reassigned or disabled. A referenced dictionary cannot be deleted.
 
 Route `/api/*` to API and `/admin/*`, admin pages, and frontend assets to Admin in your reverse proxy.
 
@@ -267,11 +277,21 @@ Custom clients need to send the following fields. Responses retain the `{ code, 
 | --- | --- |
 | `PUT /admin/users/:id` | Send the user’s `revision` and changed fields. A password reset sends only `revision` and `password`. |
 | `PUT /admin/profile` and `PUT /admin/profile/password` | Use the `revision` from `GET /admin/profile`. Profile updates accept `nickname` and `avatar`. Password changes take `old_password` and `new_password`. |
+| `GET /admin/configs?view=overview` | Returns settings, templates, cache status, and the orphan key count. Omitting `view` still returns an array. |
+| `GET /admin/dictionaries/:id` | Includes `references` when in use. Setting details require permission to list settings. |
 | `PUT /admin/configs` | Each entry in `items` requires `id`, `key`, `revision`, and `value`. A conflict rolls back the entire batch. |
 | `POST /admin/roles` | Optional `menu_ids`. Assigning a nonempty list requires permission to assign menus. |
 | `GET /admin/roles/:id?preview=1` | Returns the role and its menus, plus effective `api_rules` when applicable and permitted. |
 
-On business code `409`, reload and review the latest values before submitting again. Set `log.operation_retain_days` to an integer from 0 to 3650. An absent or disabled setting or a value of 0 skips cleanup. The Worker reads the database before deleting any logs. A read failure or invalid value returns an error so the queue can retry.
+On business code `409`, reload and review the latest values before submitting again. When a settings write returns code `0` with `data.cache_status=pending`, retry only the cache refresh with `POST /admin/configs/refresh?key=site.name`. Omit `key` to refresh all settings.
+
+### Audit logs and retention
+
+- `GET /admin/operation-logs` and `GET /admin/login-logs` list admin operations and authentication events respectively. Append `/:id` for details or `/export/csv` for all matching summaries. Each export requires its own permission. CSV files omit request and response bodies and field changes.
+- Filter operation logs by `config_key` for exact setting history. The audit log omits raw settings request bodies, masks passwords and identifiable sensitive values, and marks oversized change lists as truncated. Clearing or purging operations removes their setting history. Login events are retained separately.
+- `GET /admin/operation-logs/retention/preview` counts operations eligible for deletion under the current database setting, including soft-deleted rows. Append `?days=30` to simulate a 30-day policy without changing settings or deleting data.
+
+Set `log.operation_retain_days` to an integer from 0 to 3650. An absent or disabled setting or a value of 0 skips cleanup. The Worker reads the database before deleting any logs. A read failure or invalid value returns an error so the queue can retry.
 
 ### Typed Requests and Task Operations
 

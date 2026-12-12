@@ -19,6 +19,28 @@ export interface ConfigRecord extends ConfigFields {
   builtin: boolean
   editable: boolean
   revision: number
+  cache_status: CacheStatus
+}
+
+export type CacheStatus = 'synced' | 'pending' | 'unknown'
+export type ConfigWriteResult = { cache_status: 'pending' } | null
+export interface ConfigTemplate {
+  key: string
+  name: string
+  group: string
+  type: ConfigType
+  default_value: string
+  fallback: string
+  service: string
+  effective_at: string
+  remark: string
+  cache_status: CacheStatus
+}
+export interface ConfigOverview {
+  list: ConfigRecord[]
+  templates: ConfigTemplate[]
+  cache_available: boolean
+  orphan_count: number
 }
 export interface ConfigChange {
   id: number
@@ -40,13 +62,13 @@ export const configTypeLabel = (type: ConfigType) => type === 'select' ? '字典
 const configs = '/admin/configs'
 const inlineError = { suppressErrorToast: true }
 export const listConfigDictionaries = () => request.get<ConfigDictionary[]>(`${configs}/dictionaries`, inlineError)
-export const listConfigs = () => request.get<ConfigRecord[]>(configs, inlineError)
-export const createConfig = (body: ConfigFields & { key: string }) => request.post<null>(configs, body, inlineError)
+export const listConfigs = () => request.get<ConfigOverview>(configs, { ...inlineError, params: { view: 'overview' } })
+export const createConfig = (body: ConfigFields & { key: string }) => request.post<ConfigWriteResult>(configs, body, inlineError)
 export const updateConfig = (id: number, body: ConfigFields & { revision: number }) =>
-  request.put<null>(`${configs}/${id}`, body, inlineError)
-export const batchUpdateConfigs = (items: ConfigChange[]) => request.put<null>(configs, { items }, inlineError)
+  request.put<ConfigWriteResult>(`${configs}/${id}`, body, inlineError)
+export const batchUpdateConfigs = (items: ConfigChange[]) => request.put<ConfigWriteResult>(configs, { items }, inlineError)
 export const deleteConfig = (record: ConfigRecord) =>
-  request.delete<null>(`${configs}/${record.id}`, { params: { revision: record.revision } })
+  request.delete<ConfigWriteResult>(`${configs}/${record.id}`, { params: { revision: record.revision } })
 export const refreshConfig = (key?: string) => request.post<null>(`${configs}/refresh`, null, { params: { key } })
 
 export interface DictionaryItem {
@@ -69,6 +91,11 @@ export interface DictionaryRecord extends DictionaryFields {
 export interface DictionaryDetail {
   record: DictionaryRecord
   items: DictionaryItem[]
+  references?: {
+    total: number
+    item_counts: Record<string, number>
+    configs: { name: string; key: string; enabled: boolean; item?: string }[] | null
+  }
 }
 export interface DictionaryQuery extends PageQuery {
   keyword?: string

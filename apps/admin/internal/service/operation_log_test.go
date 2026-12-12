@@ -6,6 +6,7 @@ import (
 
 	"github.com/kar1hsu/backplane/internal/model"
 	sharedrepo "github.com/kar1hsu/backplane/internal/repository"
+	"github.com/kar1hsu/backplane/internal/setting"
 )
 
 func TestOperationLogIncludesEntireEndSecondAndDay(t *testing.T) {
@@ -13,7 +14,7 @@ func TestOperationLogIncludesEntireEndSecondAndDay(t *testing.T) {
 	if err := f.db.AutoMigrate(&model.SysOperationLog{}); err != nil {
 		t.Fatal(err)
 	}
-	logs := NewOperationLogService(sharedrepo.NewOperationLogRepo(f.db))
+	logs := NewOperationLogService(sharedrepo.NewOperationLogRepo(f.db), setting.NewReader(f.db, nil))
 	end := time.Date(2026, 1, 31, 23, 59, 59, 0, time.Local)
 	for _, offset := range []time.Duration{-time.Second, 0, 500 * time.Millisecond, 999 * time.Millisecond, time.Second} {
 		entry := model.SysOperationLog{}

@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -8,8 +9,53 @@ import (
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
+	"github.com/kar1hsu/backplane/apps/admin/internal/audit"
+	"github.com/kar1hsu/backplane/apps/admin/internal/errcode"
+	"github.com/kar1hsu/backplane/apps/admin/internal/repository"
 	"github.com/kar1hsu/backplane/internal/model"
+	sharedrepo "github.com/kar1hsu/backplane/internal/repository"
+	"go.uber.org/zap"
 )
+
+func TestAuditSkipsRolledBackChangesAndCSVContents(t *testing.T) {
+	db, _, _, _ := setupAdminAuthEnv(t)
+	if err := db.AutoMigrate(&model.SysAPI{}, &model.SysOperationLog{}); err != nil {
+		t.Fatal(err)
+	}
+	engine := gin.New()
+	auditLog := NewAuditLog(sharedrepo.NewOperationLogRepo(db), zap.NewNop().Sugar())
+	engine.Use(auditLog.OperationLog(repository.NewApiRepo(db)))
+	engine.PUT("/admin/configs", func(c *gin.Context) {
+		audit.Add(c.Request.Context(), "site.name", "old", "rolled back")
+		c.JSON(http.StatusOK, gin.H{"code": http.StatusConflict, "message": "版本冲突"})
+	})
+	engine.GET("/admin/login-logs/export/csv", func(c *gin.Context) {
+		c.Data(http.StatusOK, "text/csv", []byte("private content"))
+		if c.Query("interrupt") != "" {
+			_ = c.Error(io.ErrUnexpectedEOF)
+		}
+	})
+	for _, tc := range []struct {
+		method, path string
+		code         int
+	}{
+		{http.MethodPut, "/admin/configs", http.StatusConflict},
+		{http.MethodGet, "/admin/login-logs/export/csv", 0},
+		{http.MethodGet, "/admin/login-logs/export/csv?interrupt=1", errcode.ErrServer},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(`{"value":"private content"}`))
+		req.Header.Set("Content-Type", "application/json")
+		engine.ServeHTTP(httptest.NewRecorder(), req)
+		var entry model.SysOperationLog
+		if err := db.Last(&entry).Error; err != nil {
+			t.Fatal(err)
+		}
+		if entry.BizCode != tc.code || entry.Success != (tc.code == 0) || len(entry.Changes) != 0 ||
+			strings.Contains(entry.ReqParams+entry.RespParams, "private content") {
+			t.Fatalf("%s: unexpected audit entry %+v", tc.path, entry)
+		}
+	}
+}
 
 func TestCaptureRequestRedactsSecrets(t *testing.T) {
 	const secret = "PlainSecret123"

@@ -1,14 +1,20 @@
 package handler
 
 import (
+	"encoding/csv"
+	"errors"
 	"strconv"
-
-	"go.uber.org/zap"
+	"strings"
+	"time"
+	"unicode"
 
 	"github.com/gin-gonic/gin"
 	"github.com/kar1hsu/backplane/apps/admin/internal/errcode"
 	"github.com/kar1hsu/backplane/apps/admin/internal/response"
 	"github.com/kar1hsu/backplane/apps/admin/internal/service"
+	"github.com/kar1hsu/backplane/internal/model"
+	"github.com/kar1hsu/backplane/internal/setting"
+	"go.uber.org/zap"
 )
 
 type OperationLogHandler struct {
@@ -20,68 +26,183 @@ func NewOperationLogHandler(svc *service.OperationLogService, log *zap.SugaredLo
 	return &OperationLogHandler{svc: svc, log: log}
 }
 
-func (h *OperationLogHandler) List(c *gin.Context) {
-	p := GetPagination(c)
-
-	var success *bool
+func logFilter(c *gin.Context, kind model.LogKind) *service.ListOperationLogRequest {
+	req := &service.ListOperationLogRequest{
+		Kind: kind, Username: c.Query("username"), Module: c.Query("module"),
+		ClientIP: c.Query("client_ip"), Keyword: c.Query("keyword"),
+		StartTime: c.Query("start_time"), EndTime: c.Query("end_time"),
+	}
+	if kind == model.LogOperation {
+		req.ConfigKey = c.Query("config_key")
+	}
 	if s := c.Query("success"); s != "" {
-		b := s == "true" || s == "1"
-		success = &b
+		b, err := strconv.ParseBool(s)
+		if err != nil {
+			response.Fail(c, errcode.ErrParam, "请选择有效的日志结果")
+			return nil
+		}
+		req.Success = &b
 	}
-
-	list, total, err := h.svc.List(c.Request.Context(), p.Page, p.PageSize, &service.ListOperationLogRequest{
-		Username:  c.Query("username"),
-		Module:    c.Query("module"),
-		ClientIP:  c.Query("client_ip"),
-		Success:   success,
-		Keyword:   c.Query("keyword"),
-		StartTime: c.Query("start_time"),
-		EndTime:   c.Query("end_time"),
-	})
-	if err != nil {
-		response.Fail(c, errcode.ErrServer, err.Error())
-		return
-	}
-	response.OK(c, gin.H{
-		"list":  list,
-		"total": total,
-		"page":  p.Page,
-		"size":  p.PageSize,
-	})
+	return req
 }
 
-func (h *OperationLogHandler) GetByID(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		response.Fail(c, errcode.ErrParam, "参数错误")
-		return
+func (h *OperationLogHandler) List(kind model.LogKind) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		filter := logFilter(c, kind)
+		if filter == nil {
+			return
+		}
+		p := GetPagination(c)
+		list, total, err := h.svc.List(c.Request.Context(), p.Page, p.PageSize, filter)
+		if err != nil {
+			h.log.Errorw("list logs", "err", err)
+			response.Fail(c, errcode.ErrServer, "查询日志失败")
+			return
+		}
+		response.OK(c, gin.H{"list": list, "total": total, "page": p.Page, "size": p.PageSize})
 	}
-	log, err := h.svc.GetByID(c.Request.Context(), uint(id))
-	if err != nil {
-		failLookup(h.log, c, err, errcode.ErrNotFound, "日志不存在")
-		return
+}
+
+func (h *OperationLogHandler) GetByID(kind model.LogKind) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+		if err != nil || id == 0 {
+			response.Fail(c, errcode.ErrParam, "参数错误")
+			return
+		}
+		entry, err := h.svc.GetByID(c.Request.Context(), kind, uint(id))
+		if err != nil {
+			failLookup(h.log, c, err, errcode.ErrNotFound, "日志不存在")
+			return
+		}
+		response.OK(c, entry)
 	}
-	response.OK(c, log)
 }
 
 func (h *OperationLogHandler) Delete(c *gin.Context) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
+	if err != nil || id == 0 {
 		response.Fail(c, errcode.ErrParam, "参数错误")
 		return
 	}
 	if err := h.svc.Delete(c.Request.Context(), uint(id)); err != nil {
-		response.Fail(c, errcode.ErrServer, err.Error())
+		failLookup(h.log, c, err, errcode.ErrNotFound, "日志不存在")
 		return
 	}
 	response.OK(c, nil)
 }
 
-// Clear removes all operation logs (admin maintenance action).
 func (h *OperationLogHandler) Clear(c *gin.Context) {
 	if err := h.svc.Clear(c.Request.Context()); err != nil {
-		response.Fail(c, errcode.ErrServer, err.Error())
+		response.Fail(c, errcode.ErrServer, "清空操作日志失败")
 		return
 	}
 	response.OK(c, nil)
+}
+
+func (h *OperationLogHandler) RetentionPreview(c *gin.Context) {
+	var days *int
+	if raw, ok := c.GetQuery("days"); ok {
+		n, err := setting.ParseOperationLogRetainDays("int", raw)
+		if err != nil {
+			response.Fail(c, errcode.ErrParam, err.Error())
+			return
+		}
+		days = &n
+	}
+	preview, err := h.svc.Preview(c.Request.Context(), days)
+	if errors.Is(err, setting.ErrOperationLogRetainDays) {
+		response.Fail(c, errcode.ErrParam, err.Error())
+		return
+	}
+	if err != nil {
+		h.log.Errorw("preview log retention", "err", err)
+		response.Fail(c, errcode.ErrServer, "预览日志清理范围失败")
+		return
+	}
+	response.OK(c, preview)
+}
+
+// CSV quoting alone does not prevent a spreadsheet from evaluating a cell.
+func csvCell(value string) string {
+	s := strings.TrimLeftFunc(value, unicode.IsSpace)
+	if s != "" && strings.ContainsAny(s[:1], "=+-@") {
+		return "'" + value
+	}
+	return value
+}
+
+func logColumns(kind model.LogKind) []string {
+	if kind == model.LogLogin {
+		return []string{"时间", "账号", "事件", "结果", "IP", "设备", "失败原因", "链路 ID"}
+	}
+	return []string{"时间", "操作人", "模块", "操作", "请求方法", "路径", "结果", "IP", "耗时（毫秒）", "失败原因", "链路 ID"}
+}
+
+func logRow(kind model.LogKind, e *model.SysOperationLog) []string {
+	result := "失败"
+	if e.Success {
+		result = "成功"
+	}
+	fields := []string{e.CreatedAt.Format(time.DateTime), e.Username}
+	if kind == model.LogLogin {
+		fields = append(fields, e.Action, result, e.ClientIP, e.UserAgent)
+	} else {
+		fields = append(fields, e.Module, e.Action, e.Method, e.Path, result, e.ClientIP, strconv.FormatInt(e.LatencyMs, 10))
+	}
+	fields = append(fields, e.ErrorMsg, e.TraceID)
+	for i, v := range fields {
+		fields[i] = csvCell(v)
+	}
+	return fields
+}
+
+func (h *OperationLogHandler) Export(kind model.LogKind) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		filter := logFilter(c, kind)
+		if filter == nil {
+			return
+		}
+		writer := csv.NewWriter(c.Writer)
+		writer.UseCRLF = true
+		started := false
+		start := func() error {
+			if started {
+				return nil
+			}
+			started = true
+			filename := string(kind) + "-logs-" + time.Now().Format("20060102-150405") + ".csv"
+			c.Header("Content-Disposition", `attachment; filename="`+filename+`"`)
+			c.Header("Content-Type", "text/csv; charset=utf-8")
+			c.Header("Cache-Control", "no-store")
+			if _, err := c.Writer.WriteString("\uFEFF"); err != nil {
+				return err
+			}
+			return writer.Write(logColumns(kind))
+		}
+		err := h.svc.Export(c.Request.Context(), filter, func(entry *model.SysOperationLog) error {
+			if err := start(); err != nil {
+				return err
+			}
+			return writer.Write(logRow(kind, entry))
+		})
+		// Empty exports still include column names.
+		if err == nil {
+			err = start()
+		}
+		if err == nil {
+			writer.Flush()
+			err = writer.Error()
+		}
+		if err != nil {
+			h.log.Errorw("export logs", "kind", kind, "err", err)
+			if !c.Writer.Written() {
+				response.Fail(c, errcode.ErrServer, "导出日志失败")
+			} else {
+				// The CSV headers are already committed. Report the interrupted
+				// stream to the audit middleware without appending JSON to the file.
+				_ = c.Error(err)
+			}
+		}
+	}
 }

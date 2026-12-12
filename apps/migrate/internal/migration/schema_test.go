@@ -20,6 +20,8 @@ func TestSQLInitialSchema(t *testing.T) {
 		{"sys_user", "last_login_at"},
 		{"sys_user", "last_login_ip"},
 		{"sys_operation_log", "resp_params"},
+		{"sys_operation_log", "kind"},
+		{"sys_operation_log", "changes"},
 	} {
 		if !migrator.HasColumn(column.table, column.name) {
 			t.Errorf("missing %s.%s", column.table, column.name)

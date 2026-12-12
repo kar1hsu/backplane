@@ -7,6 +7,7 @@ import (
 
 	"github.com/casbin/casbin/v2"
 
+	"github.com/kar1hsu/backplane/apps/admin/internal/audit"
 	"github.com/kar1hsu/backplane/apps/admin/internal/repository"
 	"github.com/kar1hsu/backplane/internal/model"
 )
@@ -131,6 +132,7 @@ func (s *MenuService) Update(ctx context.Context, op Operator, id uint, req *Upd
 				currentIDs = append(currentIDs, a.ID)
 			}
 			if apisChanged = !sameIDs(currentIDs, *req.APIIDs); apisChanged {
+				audit.Add(ctx, "关联 API ID", currentIDs, *req.APIIDs)
 				if err := requireSuperAdmin(op, menuAPIsForbiddenMsg); err != nil {
 					return policyChange{}, err
 				}
@@ -177,6 +179,15 @@ func (s *MenuService) Update(ctx context.Context, op Operator, id uint, req *Upd
 			values["status"] = *req.Status
 		}
 
+		audit.Changed(ctx, "名称", menu.Name, req.Name)
+		audit.Changed(ctx, "上级 ID", menu.ParentID, req.ParentID)
+		audit.Changed(ctx, "路径", menu.Path, req.Path)
+		audit.Changed(ctx, "图标", menu.Icon, req.Icon)
+		audit.Changed(ctx, "权限标识", menu.Permission, req.Permission)
+		audit.Changed(ctx, "菜单类型", menu.Type, req.Type)
+		audit.Changed(ctx, "状态", menu.Status, req.Status)
+		audit.Changed(ctx, "是否显示", menu.Visible, req.Visible)
+		audit.Changed(ctx, "排序", menu.Sort, req.Sort)
 		if err := s.menuRepo.UpdateColumns(ctx, id, values); err != nil {
 			return policyChange{}, err
 		}

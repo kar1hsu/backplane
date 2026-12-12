@@ -17,6 +17,7 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
+	"github.com/kar1hsu/backplane/apps/admin/internal/errcode"
 	"github.com/kar1hsu/backplane/apps/admin/internal/repository"
 	"github.com/kar1hsu/backplane/internal/database"
 	"github.com/kar1hsu/backplane/internal/model"
@@ -138,6 +139,9 @@ func TestAdminSQLMigrationsAndHTTP(t *testing.T) {
 	})
 	t.Run("profile and concurrent user edits", func(t *testing.T) {
 		checkProfileEdits(t, db, server, adminToken, viewer)
+	})
+	t.Run("configuration history and separate audit permissions", func(t *testing.T) {
+		checkAuditHistory(t, db, server, adminToken, createAdminFixture(t, db, "log_reader", editor.user.Password))
 	})
 	t.Run("readiness and dependency recovery", func(t *testing.T) {
 		check := func(status int, databaseState, redisState string) {
@@ -432,7 +436,7 @@ func checkAdminLoginAudit(t *testing.T, db *gorm.DB, fixture adminFixture) {
 	t.Helper()
 	var entry model.SysOperationLog
 	checkAdminSQL(t, "load login audit entry", db.Where("user_id = ? AND route = ?", fixture.user.ID, "/admin/login").First(&entry))
-	if entry.Username != fixture.user.Username || entry.Method != http.MethodPost ||
+	if entry.Kind != model.LogLogin || entry.Username != fixture.user.Username || entry.Method != http.MethodPost ||
 		entry.Status != http.StatusOK || !entry.Success {
 		t.Errorf("unexpected login audit entry: %+v", entry)
 	}
@@ -454,6 +458,73 @@ func checkAdminAudit(t *testing.T, db *gorm.DB, fixture adminFixture, status, co
 		entry.Module != api.Group || entry.Action != api.Description ||
 		(entry.ErrorMsg == "") != entry.Success {
 		t.Errorf("unexpected audit entry: %+v", entry)
+	}
+}
+
+func checkAuditHistory(t *testing.T, db *gorm.DB, server *httptest.Server, adminToken string, reader adminFixture) {
+	t.Helper()
+	const operations, logins = "/admin/operation-logs", "/admin/login-logs"
+	call := func(method, path, token, body string, code int) json.RawMessage {
+		t.Helper()
+		status := http.StatusOK
+		if code == http.StatusForbidden {
+			status = http.StatusForbidden
+		}
+		return requireAdminResponse(t, adminIntegrationRequest(t, server, method, path, token, body), status, code)
+	}
+	menus := []uint{adminMenuID(t, db, "system:operlog:list")}
+	grantAdminMenus(t, server, adminToken, reader.role.ID, menus)
+	token := loginAdminIntegration(t, server, reader.user.Username)
+	for _, path := range []string{logins, logins + "/export/csv", operations + "/export/csv"} {
+		call(http.MethodGet, path, token, "", http.StatusForbidden)
+	}
+	call(http.MethodGet, operations+"/retention/preview", token, "", 0)
+	for _, body := range []string{
+		`{"key":"site.name","name":"站点名称","value":"old-name"}`,
+		`{"key":"site.name_extra","name":"别名","value":"site.name"}`,
+		`{"key":"billing.secret","name":"自定义配置","value":"hidden-test-value"}`,
+	} {
+		call(http.MethodPost, configList, adminToken, body, 0)
+	}
+	var cfg model.SysConfig
+	checkAdminSQL(t, "read created config", db.Where(map[string]any{"key": "site.name"}).First(&cfg))
+	body := fmt.Sprintf(`{"items":[{"id":%d,"key":"site.name","revision":1,"value":"new-name"}]}`, cfg.ID)
+	call(http.MethodPut, configList, adminToken, body, 0)
+	call(http.MethodPut, configList, adminToken, body, http.StatusConflict)
+	getLogs := func(path string, want int) []model.SysOperationLog {
+		t.Helper()
+		data := call(http.MethodGet, path, token, "", 0)
+		var page struct {
+			List  []model.SysOperationLog
+			Total int
+		}
+		if err := json.Unmarshal(data, &page); err != nil || page.Total != want || len(page.List) != want {
+			t.Fatalf("unexpected audit page %s: %s (%v)", path, data, err)
+		}
+		return page.List
+	}
+	entries := getLogs(operations+"?config_key=site.name", 2)
+	want := model.AuditChange{Field: "site.name", Before: "old-name", After: "new-name"}
+	if entries[0].Kind != model.LogOperation || !slices.Equal(entries[0].Changes, []model.AuditChange{want}) {
+		t.Fatalf("incorrect change history: %+v", entries)
+	}
+	secret := getLogs(operations+"?config_key=billing.secret", 1)[0]
+	if raw, err := json.Marshal(secret); err != nil || strings.Contains(string(raw), "hidden-test-value") {
+		t.Fatalf("sensitive configuration in audit record: %v", err)
+	}
+	menus = append(menus, adminMenuID(t, db, "system:loginlog:list"), adminMenuID(t, db, "system:loginlog:export"))
+	grantAdminMenus(t, server, adminToken, reader.role.ID, menus)
+	login := getLogs(logins+"?username=log_reader", 1)[0]
+	if login.Kind != model.LogLogin || !login.Success {
+		t.Fatalf("unexpected login entry: %+v", login)
+	}
+	call(http.MethodGet, fmt.Sprintf("%s/%d", operations, login.ID), token, "", errcode.ErrNotFound)
+	call(http.MethodGet, fmt.Sprintf("%s/%d", logins, entries[0].ID), token, "", errcode.ErrNotFound)
+	call(http.MethodGet, operations+"/export/csv", token, "", http.StatusForbidden)
+	csv := adminIntegrationRequest(t, server, http.MethodGet, logins+"/export/csv?username=log_reader", token, "")
+	if csv.status != http.StatusOK || !strings.HasPrefix(string(csv.body), "\uFEFF时间,账号,") ||
+		strings.Count(string(csv.body), "\n") != 2 || !strings.Contains(string(csv.body), ",log_reader,") {
+		t.Fatalf("unexpected login export %d: %s", csv.status, csv.body)
 	}
 }
 

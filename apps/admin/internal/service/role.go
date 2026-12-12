@@ -9,6 +9,7 @@ import (
 
 	"github.com/casbin/casbin/v2"
 
+	"github.com/kar1hsu/backplane/apps/admin/internal/audit"
 	"github.com/kar1hsu/backplane/apps/admin/internal/repository"
 	"github.com/kar1hsu/backplane/internal/model"
 	sharedrepo "github.com/kar1hsu/backplane/internal/repository"
@@ -106,7 +107,7 @@ func (s *RoleService) Create(ctx context.Context, op Operator, req *CreateRoleRe
 		if err := insert(ctx); err != nil {
 			return err
 		}
-		allowed, err := roleEndpointAllowed(op, enforcer.Enforce, http.MethodPut, fmt.Sprintf("/admin/roles/%d/menus", role.ID))
+		allowed, err := op.allowsEndpoint(enforcer.Enforce, http.MethodPut, fmt.Sprintf("/admin/roles/%d/menus", role.ID))
 		if err != nil {
 			return err
 		}
@@ -115,18 +116,6 @@ func (s *RoleService) Create(ctx context.Context, op Operator, req *CreateRoleRe
 		}
 		return s.setMenus(ctx, op, enforcer, role, req.MenuIDs)
 	})
-}
-
-func roleEndpointAllowed(op Operator, enforce func(...any) (bool, error), method, path string) (bool, error) {
-	if op.IsSuperAdmin() {
-		return true, nil
-	}
-	for _, code := range op.RoleCodes {
-		if ok, err := enforce(code, path, method); err != nil || ok {
-			return ok, err
-		}
-	}
-	return false, nil
 }
 
 func (s *RoleService) GetByID(ctx context.Context, id uint) (*model.SysRole, error) {
@@ -145,7 +134,7 @@ type RolePreviewRule struct {
 }
 
 func (s *RoleService) Preview(ctx context.Context, op Operator, id uint) (*RolePreview, error) {
-	allowed, err := roleEndpointAllowed(op, s.policies.enforcer.Enforce, http.MethodGet, fmt.Sprintf("/admin/roles/%d/apis", id))
+	allowed, err := op.allowsEndpoint(s.policies.enforcer.Enforce, http.MethodGet, fmt.Sprintf("/admin/roles/%d/apis", id))
 	if err != nil {
 		return nil, err
 	}
@@ -210,6 +199,10 @@ func (s *RoleService) Update(ctx context.Context, op Operator, id uint, req *Upd
 		if req.Remark != nil {
 			values["remark"] = *req.Remark
 		}
+		audit.Changed(ctx, "名称", role.Name, req.Name)
+		audit.Changed(ctx, "状态", role.Status, req.Status)
+		audit.Changed(ctx, "排序", role.Sort, req.Sort)
+		audit.Changed(ctx, "备注", role.Remark, req.Remark)
 		return policyChange{clearPermissions: statusChanged}, s.roleRepo.UpdateColumns(ctx, id, values)
 	})
 }
@@ -287,6 +280,11 @@ func (s *RoleService) setMenus(ctx context.Context, op Operator, enforcer *casbi
 		return errors.New("菜单不存在")
 	}
 
+	currentIDs := make([]uint, 0, len(role.Menus))
+	for _, item := range role.Menus {
+		currentIDs = append(currentIDs, item.ID)
+	}
+	audit.Add(ctx, "菜单与按钮 ID", currentIDs, menuIDs)
 	if err := s.roleRepo.SetMenus(ctx, role.ID, menuIDs); err != nil {
 		return err
 	}
@@ -319,6 +317,7 @@ func (s *RoleService) SetAPIs(ctx context.Context, op Operator, roleID uint, api
 		for _, api := range normalized {
 			policies.add(role.Code, api.Path, api.Method)
 		}
+		audit.Add(ctx, "API 授权", enforcer.GetFilteredPolicy(0, role.Code), policies.rules)
 		return replaceRolePolicies(enforcer, role.Code, policies)
 	})
 }

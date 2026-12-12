@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"unicode/utf8"
 
+	"github.com/kar1hsu/backplane/apps/admin/internal/audit"
 	"github.com/kar1hsu/backplane/apps/admin/internal/cache"
 	"github.com/kar1hsu/backplane/apps/admin/internal/repository"
 	"github.com/kar1hsu/backplane/internal/model"
@@ -150,6 +151,7 @@ func (s *UserService) updateUser(ctx context.Context, op Operator, user *model.S
 			currentIDs = append(currentIDs, r.ID)
 		}
 		rolesChanged = !sameIDs(currentIDs, req.RoleIDs)
+		audit.Add(ctx, "角色 ID", currentIDs, req.RoleIDs)
 		if rolesChanged && hasSuperAdminRole(newRoles) && !op.IsSuperAdmin() {
 			return forbidden("只有超级管理员可以分配超级管理员角色")
 		}
@@ -165,6 +167,11 @@ func (s *UserService) updateUser(ctx context.Context, op Operator, user *model.S
 
 	// Write only what this request changes, so a concurrent edit (say, a
 	// password reset) is not overwritten with the stale row read above.
+	audit.Changed(ctx, "昵称", user.Nickname, req.Nickname)
+	audit.Changed(ctx, "邮箱", user.Email, req.Email)
+	audit.Changed(ctx, "手机号", user.Phone, req.Phone)
+	audit.Changed(ctx, "头像", user.Avatar, req.Avatar)
+	audit.Changed(ctx, "状态", user.Status, req.Status)
 	columns := make(map[string]interface{})
 	for column, value := range map[string]*string{
 		"nickname": req.Nickname, "email": req.Email, "phone": req.Phone, "avatar": req.Avatar,
@@ -182,6 +189,7 @@ func (s *UserService) updateUser(ctx context.Context, op Operator, user *model.S
 			return errors.New("密码加密失败")
 		}
 		columns["password"] = hashed
+		audit.Add(ctx, "密码", "***", "已修改（脱敏）")
 	}
 	// 改密 / 改状态 / 改角色都使该用户已签发的 token 失效（会话撤销）
 	if req.Password != "" || statusChanged || rolesChanged {

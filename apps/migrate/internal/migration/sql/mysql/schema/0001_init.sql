@@ -121,6 +121,8 @@ CREATE TABLE IF NOT EXISTS sys_config (
 -- +statement
 CREATE TABLE IF NOT EXISTS sys_operation_log (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    kind VARCHAR(16) NOT NULL DEFAULT 'operation',
+    changes TEXT,
     trace_id VARCHAR(32),
     user_id BIGINT UNSIGNED,
     username VARCHAR(64),
@@ -143,6 +145,7 @@ CREATE TABLE IF NOT EXISTS sys_operation_log (
     created_at DATETIME(3),
     updated_at DATETIME(3),
     deleted_at DATETIME(3),
+    KEY idx_sys_operation_log_kind_id (kind, id),
     KEY idx_sys_operation_log_created_at (created_at),
     KEY idx_sys_operation_log_deleted_at (deleted_at),
     KEY idx_sys_operation_log_user_id (user_id),

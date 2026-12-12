@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, onActivated, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/store/user'
 import { ApiError } from '@/utils/request'
 import { deleteDictionary, getDictionary, listDictionaries, type DictionaryDetail, type DictionaryQuery, type DictionaryRecord } from './api'
 import { messageOf } from './form'
 import DictionaryDrawer from './DictionaryDrawer.vue'
+import DictionaryReferences from './DictionaryReferences.vue'
+import { dictionaryUsage } from './dictionary-references'
 
 defineOptions({ name: 'SystemDictionary' })
 
@@ -20,6 +22,7 @@ const rows = ref<DictionaryRecord[]>([])
 const total = ref(0)
 const activeId = ref<number>()
 const detail = ref<DictionaryDetail>()
+const usage = computed(() => detail.value && dictionaryUsage(detail.value))
 const loading = ref(false)
 const detailLoading = ref(false)
 const listError = ref('')
@@ -36,7 +39,7 @@ async function select(id: number) {
   detailLoading.value = true
   try {
     const { data } = await getDictionary(id)
-    if (sequence === detailSequence) detail.value = { record: data.record, items: data.items ?? [] }
+    if (sequence === detailSequence) detail.value = { ...data, items: data.items ?? [] }
   } catch (cause) {
     if (sequence === detailSequence) detailError.value = messageOf(cause)
   } finally {
@@ -128,6 +131,9 @@ watch(canRead, allowed => {
   loading.value = false
   detailLoading.value = false
 }, { immediate: true })
+onActivated(() => {
+  if (canRead.value && activeId.value && !loading.value && !drawer.value) void select(activeId.value)
+})
 onBeforeUnmount(() => { ++listSequence; ++detailSequence })
 </script>
 
@@ -144,7 +150,7 @@ onBeforeUnmount(() => { ++listSequence; ++detailSequence })
     </template>
     <form class="filters" @submit.prevent="search">
       <el-input v-model="filter.keyword" maxlength="64" clearable placeholder="搜索分类名称或标识" aria-label="搜索分类名称或标识" @clear="search" />
-      <el-select v-model="filter.enabled" aria-label="分类状态" @change="search">
+      <el-select v-model="filter.enabled" aria-label="分类状态" placeholder="全部状态" @change="search">
         <el-option label="全部状态" value="" /><el-option label="启用" :value="true" /><el-option label="停用" :value="false" />
       </el-select>
       <el-button native-type="submit">查询</el-button>
@@ -175,12 +181,13 @@ onBeforeUnmount(() => { ++listSequence; ++detailSequence })
             </div>
             <div class="actions">
               <el-button v-if="canEdit" link type="primary" @click="open(detail)">编辑字典</el-button>
-              <el-button v-if="canDelete" link type="danger" :disabled="detail.record.enabled"
-                :title="detail.record.enabled ? '停用后可删除' : '删除字典'" @click="remove(detail.record)">删除字典</el-button>
+              <el-button v-if="canDelete" link type="danger" :disabled="detail.record.enabled || !!usage"
+                :title="usage ? '请先解除所有系统配置引用' : detail.record.enabled ? '停用后可删除' : '删除字典'"
+                @click="remove(detail.record)">删除字典</el-button>
             </div>
           </div>
           <p v-if="detail.record.description" class="description">{{ detail.record.description }}</p>
-          <el-table :data="detail.items" row-key="value" empty-text="此分类暂无字典项">
+          <el-table :data="detail.items" row-key="value" max-height="380" empty-text="此分类暂无字典项">
             <el-table-column prop="label" label="显示标签" min-width="130" show-overflow-tooltip />
             <el-table-column label="字典值" min-width="130" show-overflow-tooltip>
               <template #default="{ row }"><span class="code">{{ row.value }}</span></template>
@@ -190,6 +197,8 @@ onBeforeUnmount(() => { ++listSequence; ++detailSequence })
               <template #default="{ row }"><el-tag size="small" :type="row.enabled ? 'success' : 'info'">{{ row.enabled ? '启用' : '停用' }}</el-tag></template>
             </el-table-column>
           </el-table>
+          <DictionaryReferences v-if="usage" :usage="usage" />
+          <p v-if="usage && canDelete" class="secondary">删除字典前，请先解除所有配置引用。停用配置仍会保留引用。</p>
         </template>
         <el-empty v-else-if="!detailLoading && !loading" description="暂无字典项可展示" :image-size="56" />
       </section>

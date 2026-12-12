@@ -14,8 +14,8 @@ func TestFreshInstallCatalog(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	catalogCount(t, db, "SELECT COUNT(*) FROM sys_api WHERE deleted_at IS NULL", 40)
-	catalogCount(t, db, "SELECT COUNT(*) FROM (SELECT method, path FROM sys_api GROUP BY method, path) AS endpoints", 40)
+	catalogCount(t, db, "SELECT COUNT(*) FROM sys_api WHERE deleted_at IS NULL", 45)
+	catalogCount(t, db, "SELECT COUNT(*) FROM (SELECT method, path FROM sys_api GROUP BY method, path) AS endpoints", 45)
 	for _, api := range []struct{ method, path string }{
 		{"GET", "/admin/roles/:id/apis"},
 		{"PUT", "/admin/roles/:id/apis"},
@@ -29,13 +29,13 @@ func TestFreshInstallCatalog(t *testing.T) {
 		}
 	}
 
-	catalogCount(t, db, "SELECT COUNT(*) FROM sys_menu", 28)
-	catalogCount(t, db, "SELECT COUNT(*) FROM sys_menu_api", 36)
-	catalogCount(t, db, "SELECT COUNT(*) FROM sys_role_menu", 28)
+	catalogCount(t, db, "SELECT COUNT(*) FROM sys_menu", 31)
+	catalogCount(t, db, "SELECT COUNT(*) FROM sys_menu_api", 41)
+	catalogCount(t, db, "SELECT COUNT(*) FROM sys_role_menu", 31)
 	catalogCount(t, db, `SELECT COUNT(*) FROM sys_user_role ur JOIN sys_user u ON u.id = ur.sys_user_id
 		JOIN sys_role r ON r.id = ur.sys_role_id WHERE u.username = 'admin' AND r.code = 'admin'`, 1)
 	catalogCount(t, db, `SELECT COUNT(*) FROM sys_role_menu rm JOIN sys_role r ON r.id = rm.sys_role_id
-		WHERE r.code = 'admin'`, 28)
+		WHERE r.code = 'admin'`, 31)
 	catalogCount(t, db, "SELECT COUNT(*) FROM casbin_rule", 0)
 	if db.Migrator().HasColumn("sys_menu", "component") {
 		t.Fatal("sys_menu still has the unused component column")
@@ -60,6 +60,11 @@ func TestFreshInstallCatalog(t *testing.T) {
 		{"system:dictionary:add", "POST", "/admin/dictionaries"},
 		{"system:dictionary:edit", "PUT", "/admin/dictionaries/:id"},
 		{"system:dictionary:delete", "DELETE", "/admin/dictionaries/:id"},
+		{"system:operlog:list", "GET", "/admin/operation-logs/retention/preview"},
+		{"system:operlog:export", "GET", "/admin/operation-logs/export/csv"},
+		{"system:loginlog:list", "GET", "/admin/login-logs"},
+		{"system:loginlog:list", "GET", "/admin/login-logs/:id"},
+		{"system:loginlog:export", "GET", "/admin/login-logs/export/csv"},
 		{"ops:task:read", "GET", "/admin/tasks"},
 		{"ops:task:read", "GET", "/admin/tasks/failures"},
 	} {

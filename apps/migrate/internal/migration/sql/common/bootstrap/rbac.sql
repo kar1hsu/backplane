@@ -44,7 +44,12 @@ VALUES
     (37, '/admin/roles/:id/apis', 'PUT', '角色管理', '配置角色 API 权限', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
     (38, '/admin/apis/:id', 'GET', 'API管理', 'API详情', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
     (39, '/admin/tasks', 'GET', '任务运维', '查看计划和队列状态', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-    (40, '/admin/tasks/failures', 'GET', '任务运维', '查看失败任务', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+    (40, '/admin/tasks/failures', 'GET', '任务运维', '查看失败任务', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+    (41, '/admin/operation-logs/retention/preview', 'GET', '操作日志', '预览日志清理范围', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+    (42, '/admin/operation-logs/export/csv', 'GET', '操作日志', '导出操作日志', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+    (43, '/admin/login-logs', 'GET', '登录日志', '登录日志列表', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+    (44, '/admin/login-logs/:id', 'GET', '登录日志', '登录日志详情', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+    (45, '/admin/login-logs/export/csv', 'GET', '登录日志', '导出登录日志', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
 
 -- +statement
 INSERT INTO sys_menu (id, parent_id, name, path, icon, sort, type, permission, visible, status, created_at, updated_at)
@@ -76,6 +81,9 @@ VALUES
     (6, 1, '操作日志', '/system/operlog', 'Document', 6, 1, 'system:operlog:list', 1, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
     (60, 6, '删除日志', '', '', 1, 2, 'system:operlog:delete', 1, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
     (61, 6, '清空日志', '', '', 2, 2, 'system:operlog:clear', 1, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+    (67, 6, '导出操作日志', '', '', 3, 2, 'system:operlog:export', 1, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+    (68, 1, '登录日志', '/system/loginlog', 'Key', 7, 1, 'system:loginlog:list', 1, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+    (69, 68, '导出登录日志', '', '', 1, 2, 'system:loginlog:export', 1, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
     (66, 0, '任务运维', '/ops/tasks', 'Monitor', 30, 1, 'ops:task:read', 1, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
 
 -- +statement
@@ -103,9 +111,12 @@ VALUES
     (63, 32),
     (64, 33),
     (65, 34),
-    (6, 26), (6, 27),
+    (6, 26), (6, 27), (6, 41),
     (60, 28),
     (61, 29),
+    (67, 42),
+    (68, 43), (68, 44),
+    (69, 45),
     (66, 39), (66, 40);
 
 -- +statement
@@ -118,4 +129,4 @@ WHERE u.username = 'admin' AND r.code = 'admin';
 INSERT INTO sys_role_menu (sys_role_id, sys_menu_id)
 SELECT r.id, m.id FROM sys_role r CROSS JOIN sys_menu m
 WHERE r.code = 'admin'
-  AND m.id IN (1, 2, 3, 4, 5, 6, 20, 21, 22, 23, 30, 31, 32, 33, 40, 41, 42, 43, 50, 51, 52, 60, 61, 62, 63, 64, 65, 66);
+  AND m.id IN (1, 2, 3, 4, 5, 6, 20, 21, 22, 23, 30, 31, 32, 33, 40, 41, 42, 43, 50, 51, 52, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69);
