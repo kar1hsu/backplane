@@ -12,19 +12,26 @@ import (
 	"gorm.io/gorm"
 )
 
-// Run migrates the database and initializes built-in data.
-func Run(cfgFile string) error {
+func readConfig(cfgFile string) (config.Config, string, error) {
+	var cfg config.Config
 	v, err := config.Read(cfgFile, func(v *viper.Viper) {
 		v.SetDefault("seed.admin_password", "")
 	})
 	if err != nil {
+		return cfg, "", err
+	}
+	if err := v.Unmarshal(&cfg); err != nil {
+		return cfg, "", fmt.Errorf("decode migration config: %w", err)
+	}
+	return cfg, v.GetString("seed.admin_password"), nil
+}
+
+// Run migrates the database and initializes built-in data.
+func Run(cfgFile string) error {
+	cfg, adminPassword, err := readConfig(cfgFile)
+	if err != nil {
 		return err
 	}
-	var cfg config.Config
-	if err := v.Unmarshal(&cfg); err != nil {
-		return fmt.Errorf("decode migration config: %w", err)
-	}
-	adminPassword := v.GetString("seed.admin_password")
 	if adminPassword != "" && (utf8.RuneCountInString(adminPassword) < 8 || len(adminPassword) > 72) {
 		return fmt.Errorf("seed.admin_password must be at least 8 characters and at most 72 bytes")
 	}
@@ -48,7 +55,7 @@ func Run(cfgFile string) error {
 			return fmt.Errorf("migrate database schema: %w", err)
 		}
 		if err := seedData(db, log, os.Stdout, adminPassword); err != nil {
-			return fmt.Errorf("seed admin and RBAC data: %w", err)
+			return fmt.Errorf("seed initial data: %w", err)
 		}
 		return nil
 	}); err != nil {

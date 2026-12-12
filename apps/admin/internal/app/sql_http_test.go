@@ -19,6 +19,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/kar1hsu/backplane/apps/admin/internal/errcode"
 	"github.com/kar1hsu/backplane/apps/admin/internal/repository"
+	"github.com/kar1hsu/backplane/apps/admin/internal/service"
 	"github.com/kar1hsu/backplane/internal/database"
 	"github.com/kar1hsu/backplane/internal/model"
 	"github.com/kar1hsu/backplane/internal/password"
@@ -77,7 +78,7 @@ func TestAdminSQLMigrationsAndHTTP(t *testing.T) {
 		}
 	}
 
-	for _, table := range []string{"sys_config", "sys_dictionary", "sys_dictionary_item"} {
+	for _, table := range []string{"sys_dictionary", "sys_dictionary_item"} {
 		var count int64
 		checkAdminSQL(t, "count "+table, db.Table(table).Count(&count))
 		if count != 0 {
@@ -108,6 +109,16 @@ func TestAdminSQLMigrationsAndHTTP(t *testing.T) {
 		requireAdminResponse(t, adminIntegrationRequest(t, server, http.MethodGet, dictionaryChoices, "", ""), http.StatusUnauthorized, http.StatusUnauthorized)
 		requireAdminResponse(t, adminIntegrationRequest(t, server, http.MethodGet, dictionaryChoices, ungrantedToken, ""), http.StatusForbidden, http.StatusForbidden)
 		viewerToken := loginAdminIntegration(t, server, viewer.user.Username)
+		data := requireAdminResponse(t, adminIntegrationRequest(t, server, http.MethodGet, configList+"?view=overview", viewerToken, ""), http.StatusOK, 0)
+		var overview service.ConfigOverview
+		if err := json.Unmarshal(data, &overview); err != nil || len(overview.List) != 6 || !overview.CacheAvailable || overview.OrphanCount != 0 {
+			t.Fatalf("unexpected initial settings: %s, %v", data, err)
+		}
+		for _, row := range overview.List {
+			if !row.Enabled || !row.Builtin || !row.Editable || row.Revision != 1 || row.CacheStatus != "synced" {
+				t.Fatalf("unexpected initial configuration: %+v", row)
+			}
+		}
 		requireAdminResponse(t, adminIntegrationRequest(t, server, http.MethodGet, "/admin/dictionaries", viewerToken, ""), http.StatusForbidden, http.StatusForbidden)
 		checkAdminDictionaryChoices(t, server, viewerToken)
 	})
@@ -480,14 +491,13 @@ func checkAuditHistory(t *testing.T, db *gorm.DB, server *httptest.Server, admin
 	}
 	call(http.MethodGet, operations+"/retention/preview", token, "", 0)
 	for _, body := range []string{
-		`{"key":"site.name","name":"站点名称","value":"old-name"}`,
 		`{"key":"site.name_extra","name":"别名","value":"site.name"}`,
 		`{"key":"billing.secret","name":"自定义配置","value":"hidden-test-value"}`,
 	} {
 		call(http.MethodPost, configList, adminToken, body, 0)
 	}
 	var cfg model.SysConfig
-	checkAdminSQL(t, "read created config", db.Where(map[string]any{"key": "site.name"}).First(&cfg))
+	checkAdminSQL(t, "read built-in config", db.Where(map[string]any{"key": "site.name"}).First(&cfg))
 	body := fmt.Sprintf(`{"items":[{"id":%d,"key":"site.name","revision":1,"value":"new-name"}]}`, cfg.ID)
 	call(http.MethodPut, configList, adminToken, body, 0)
 	call(http.MethodPut, configList, adminToken, body, http.StatusConflict)
@@ -503,8 +513,8 @@ func checkAuditHistory(t *testing.T, db *gorm.DB, server *httptest.Server, admin
 		}
 		return page.List
 	}
-	entries := getLogs(operations+"?config_key=site.name", 2)
-	want := model.AuditChange{Field: "site.name", Before: "old-name", After: "new-name"}
+	entries := getLogs(operations+"?config_key=site.name", 1)
+	want := model.AuditChange{Field: "site.name", Before: "Backplane Admin", After: "new-name"}
 	if entries[0].Kind != model.LogOperation || !slices.Equal(entries[0].Changes, []model.AuditChange{want}) {
 		t.Fatalf("incorrect change history: %+v", entries)
 	}

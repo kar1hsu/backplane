@@ -30,6 +30,19 @@ func TestRunRejectsInvalidSeedPasswordBeforeConnecting(t *testing.T) {
 	}
 }
 
+func TestStatusSkipsSeedPasswordValidation(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(file, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SEED_ADMIN_PASSWORD", "short")
+	t.Setenv("DATABASE_DBNAME", "status")
+	t.Setenv("DATABASE_DRIVER", "unsupported")
+	if err := Status(file); err == nil || !strings.Contains(err.Error(), "unsupported database driver") {
+		t.Fatalf("Status() error = %v, want database validation", err)
+	}
+}
+
 func TestSeedDataGeneratesAdminPassword(t *testing.T) {
 	db := setupSeedTest(t)
 	log := zap.NewNop().Sugar()

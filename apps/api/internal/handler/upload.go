@@ -13,7 +13,7 @@ import (
 )
 
 type UploadHandler struct {
-	uploader          *storage.Local
+	uploader          storage.Store
 	getResourceDomain func(context.Context) string
 	log               *zap.SugaredLogger
 }
@@ -21,9 +21,10 @@ type UploadHandler struct {
 type UploadResult struct {
 	*storage.UploadedFile
 	ResourceDomain string `json:"resource_domain"`
+	FullURL        string `json:"full_url"`
 }
 
-func NewUploadHandler(uploader *storage.Local, getResourceDomain func(context.Context) string, log *zap.SugaredLogger) *UploadHandler {
+func NewUploadHandler(uploader storage.Store, getResourceDomain func(context.Context) string, log *zap.SugaredLogger) *UploadHandler {
 	return &UploadHandler{
 		uploader:          uploader,
 		getResourceDomain: getResourceDomain,
@@ -51,10 +52,15 @@ func (h *UploadHandler) Upload(c *gin.Context) {
 	result, err := h.uploader.Save(file, c.PostForm("folder"))
 	switch {
 	case err == nil:
-		resourceDomain := strings.TrimRight(strings.TrimSpace(h.getResourceDomain(c.Request.Context())), "/")
+		scheme := "http"
+		if c.Request.TLS != nil {
+			scheme = "https"
+		}
+		resourceDomain, fullURL := storage.ResolveURL(result.URL, h.getResourceDomain(c.Request.Context()), scheme+"://"+c.Request.Host)
 		response.OK(c, &UploadResult{
 			UploadedFile:   result,
 			ResourceDomain: resourceDomain,
+			FullURL:        fullURL,
 		})
 	case errors.Is(err, storage.ErrEmptyFile):
 		response.Fail(c, response.ErrParam, "上传文件不能为空")
@@ -67,5 +73,26 @@ func (h *UploadHandler) Upload(c *gin.Context) {
 	default:
 		h.log.Errorw("upload file failed", "err", err)
 		response.Fail(c, response.ErrServer, "文件上传失败")
+	}
+}
+
+func LocalFile(files *storage.Local) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		name := strings.TrimPrefix(c.Param("file"), "/")
+		file, contentType, err := files.Open(name)
+		if err != nil {
+			response.NotFound(c)
+			return
+		}
+		defer func() { _ = file.Close() }()
+		info, err := file.Stat()
+		if err != nil || !info.Mode().IsRegular() {
+			response.NotFound(c)
+			return
+		}
+		c.Header("Content-Type", contentType)
+		c.Header("X-Content-Type-Options", "nosniff")
+		c.Header("Content-Security-Policy", "default-src 'none'; sandbox")
+		http.ServeContent(c.Writer, c.Request, name, info.ModTime(), file)
 	}
 }

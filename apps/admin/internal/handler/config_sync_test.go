@@ -69,7 +69,7 @@ func TestConfigSyncRetriesNeverResubmitWrites(t *testing.T) {
 		var result service.ConfigOverview
 		body := call("GET", "?view=overview", "", 0)
 		if err := json.Unmarshal(body, &result); err != nil || result.CacheAvailable != available ||
-			result.OrphanCount != orphans || len(result.Templates) != 6 {
+			result.OrphanCount != orphans || strings.Contains(string(body), `"templates":`) {
 			t.Fatalf("overview %s, error %v", body, err)
 		}
 		if revision == 0 {
@@ -79,11 +79,6 @@ func TestConfigSyncRetriesNeverResubmitWrites(t *testing.T) {
 		} else if len(result.List) != 1 || result.List[0].Revision != revision ||
 			result.List[0].CacheStatus != state || result.List[0].Value != value {
 			t.Fatalf("unexpected saved record: %+v", result.List)
-		}
-		for _, template := range result.Templates {
-			if template.Key == setting.SiteNameKey && template.CacheStatus != state {
-				t.Fatalf("template status = %q, want %q", template.CacheStatus, state)
-			}
 		}
 	}
 	pending := func(method, path, body string) {
@@ -99,21 +94,21 @@ func TestConfigSyncRetriesNeverResubmitWrites(t *testing.T) {
 	}
 	server.SetError("ERR injected failure")
 	check(false, 0, "unknown", "", 0)
-	pending("POST", "", `{"key":"site.name","name":"Name","value":"A"}`)
+	pending("POST", "", `{"key":"custom.title","name":"Name","value":"A"}`)
 	check(false, 1, "unknown", "A", 0)
-	call("POST", "/refresh?key=site.name", "", errcode.ErrServer)
+	call("POST", "/refresh?key=custom.title", "", errcode.ErrServer)
 	server.SetError("")
 	check(true, 1, "pending", "A", 0)
-	call("POST", "/refresh?key=site.name", "", 0)
+	call("POST", "/refresh?key=custom.title", "", 0)
 	check(true, 1, "synced", "A", 0)
 
 	pending("PUT", "/1", `{"name":"Name","value":"B","revision":1}`)
 	server.SetError("")
 	check(true, 2, "pending", "B", 0)
-	call("POST", "/refresh?key=site.name", "", 0)
+	call("POST", "/refresh?key=custom.title", "", 0)
 	check(true, 2, "synced", "B", 0)
 
-	pending("PUT", "", `{"items":[{"id":1,"key":"site.name","value":"C","revision":2}]}`)
+	pending("PUT", "", `{"items":[{"id":1,"key":"custom.title","value":"C","revision":2}]}`)
 	server.SetError("")
 	check(true, 3, "pending", "C", 0)
 	call("POST", "/refresh", "", 0)

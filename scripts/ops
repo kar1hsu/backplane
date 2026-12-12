@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# Make exports command-line variables. Read them as data, not shell fragments.
+set -eo pipefail
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+cd "$root"
+source scripts/dev-env
+action=$1
+fail() { printf '%s: %s\n' "$action" "$*" >&2; exit 1; }
+deploy() { (cd "$root/deploy" && docker compose "$@"); }
+
+case "$action" in
+    check)
+        check_tools tests
+        for script in scripts/dev scripts/dev-env scripts/ops scripts/backup; do bash -n "$script"; done
+        if needs_frontend_install; then npm --prefix "$web_dir" ci --include=dev; fi
+        npm --prefix "$web_dir" test
+        # Admin embeds dist at compile time, including during Go tests.
+        npm --prefix "$web_dir" run build
+        go test -race ./...
+        go vet ./...
+        if command -v golangci-lint >/dev/null; then
+            golangci-lint run --timeout=5m ./...
+        else
+            printf '%s\n' 'golangci-lint is not installed. CI runs it separately.'
+        fi
+        exit 0 ;;
+    doctor|migrate-status) mode=${MODE:-local} ;;
+    logs|backup) mode=${MODE:-compose} ;;
+    *) fail 'expected doctor, migrate-status, check, logs or backup' ;;
+esac
+
+if [[ -n ${CONFIG:-} && ( $mode != local || $action == logs ) ]]; then
+    fail 'CONFIG only applies to local doctor and migrate-status.'
+fi
+case "$mode" in
+    local)
+        config_file=${CONFIG:-}
+        log_dir=${LOG_DIRECTORY:-logs} ;;
+    dev)
+        [[ -f $env_file && -f $config_file ]] || fail 'run make dev first to initialize tmp/dev.'
+        read_dev_env
+        log_dir=${LOG_DIRECTORY:-"$dev_dir/logs"} ;;
+    compose) ;;
+    *) fail 'MODE must be local, dev or compose.' ;;
+esac
+
+doctor() {
+    if [[ $mode == compose ]]; then
+        docker compose version
+        deploy config --quiet
+        local failed=0 svc port
+        for svc in api admin; do
+            port=8080
+            if [[ $svc == admin ]]; then port=8081; fi
+            if deploy port "$svc" "$port" && deploy exec -T "$svc" wget -q -T 4 -O - "http://127.0.0.1:$port/$svc/ready"; then
+                printf '\n[OK] %s ready\n' "$svc"
+            else
+                printf '\n[FAIL] %s unavailable. Check make logs SERVICE=%s\n' "$svc" "$svc" >&2
+                failed=1
+            fi
+        done
+        return "$failed"
+    fi
+    check_tools tests
+    printf '[OK] %s, Node %s, npm %s\n' "$(go version)" "$(node -v)" "$(npm -v)"
+    local vite=0
+    if [[ $mode == dev ]]; then
+        docker compose version
+        "${compose[@]}" config --quiet
+        export_dev_env
+        vite=$BACKPLANE_DEV_VITE_PORT
+    fi
+    go run ./scripts/doctor -config "$config_file" -vite-port "$vite"
+}
+
+migration_status() {
+    if [[ $mode == compose ]]; then
+        deploy run --rm --no-deps -T migrate ./migrate -status
+        return
+    fi
+    if [[ $mode == dev ]]; then export_dev_env; fi
+    go run ./apps/migrate -status -config "$config_file"
+}
+
+logs() {
+    local service=${SERVICE:-} lines=${TAIL:-100}
+    local follow=() files=() services=()
+    case "$service" in
+        ''|api|admin|worker|scheduler|migrate|pgsql|mysql|redis) ;;
+        *) fail "unknown service: $service" ;;
+    esac
+    [[ $lines =~ ^[0-9]+$ ]] || fail 'TAIL must be a non-negative integer.'
+    case "${FOLLOW:-0}" in
+        1) follow=(-f) ;;
+        0) ;;
+        *) fail 'FOLLOW must be 0 or 1.' ;;
+    esac
+    if [[ -n $service ]]; then services=("$service"); fi
+    if [[ $mode == compose ]]; then
+        deploy logs --tail "$lines" "${follow[@]}" "${services[@]}"
+    elif [[ $mode == dev && ( $service == pgsql || $service == redis ) ]]; then
+        "${compose[@]}" logs --tail "$lines" "${follow[@]}" "$service"
+    else
+        if [[ -z $service ]]; then services=(api admin worker scheduler migrate); fi
+        for service in "${services[@]}"; do
+            if [[ -f "$log_dir/$service.log" ]]; then files+=("$log_dir/$service.log"); fi
+        done
+        (( ${#files[@]} )) || fail "no matching service log in $log_dir"
+        tail -n "$lines" "${follow[@]}" -- "${files[@]}"
+    fi
+}
+
+case "$action" in
+    doctor) doctor ;;
+    migrate-status) migration_status ;;
+    logs) logs ;;
+    backup) source scripts/backup ;;
+esac

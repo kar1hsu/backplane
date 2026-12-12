@@ -54,7 +54,7 @@ func withMigrationLock(db *gorm.DB, run func(*gorm.DB) error) error {
 	})
 }
 
-// The shared RBAC script uses standard double-quoted identifiers. Change only
+// The shared bootstrap scripts use standard double-quoted identifiers. Change only
 // the pinned migrator session and restore its modes before releasing it.
 func withMySQLQuotedIdentifiers(db *gorm.DB, run func(*gorm.DB) error) (err error) {
 	var original string
@@ -75,6 +75,8 @@ func withMySQLQuotedIdentifiers(db *gorm.DB, run func(*gorm.DB) error) (err erro
 	}()
 	return run(db)
 }
+
+const historyTable = "backplane_schema_migrations"
 
 type appliedMigration struct {
 	Version  int
@@ -103,6 +105,21 @@ func migrationPaths(files fs.FS, dialect string) ([]string, error) {
 	return paths, nil
 }
 
+func readMigration(files fs.FS, filename string, version int) (appliedMigration, string, error) {
+	source, err := fs.ReadFile(files, filename)
+	if err != nil {
+		return appliedMigration{}, "", err
+	}
+	script := strings.ReplaceAll(string(source), "\r\n", "\n")
+	return appliedMigration{version, path.Base(filename), fmt.Sprintf("%x", sha256.Sum256([]byte(script)))}, script, nil
+}
+
+func readHistory(db *gorm.DB) ([]appliedMigration, error) {
+	var applied []appliedMigration
+	err := db.Table(historyTable).Select("version, name, checksum").Order("version").Find(&applied).Error
+	return applied, err
+}
+
 func applyMigrationFiles(db *gorm.DB, files fs.FS) error {
 	paths, err := migrationPaths(files, db.Name())
 	if err != nil {
@@ -115,21 +132,18 @@ func applyMigrationFiles(db *gorm.DB, files fs.FS) error {
 	if err := db.Exec(string(history)).Error; err != nil {
 		return fmt.Errorf("initialize migration history: %w", err)
 	}
-	var applied []appliedMigration
-	if err := db.Table("backplane_schema_migrations").Order("version").Find(&applied).Error; err != nil {
+	applied, err := readHistory(db)
+	if err != nil {
 		return err
 	}
 	if len(applied) > len(paths) {
 		return fmt.Errorf("database contains a newer schema migration than this binary")
 	}
 	for i, filename := range paths {
-		version := i + 1
-		source, err := fs.ReadFile(files, filename)
+		migration, script, err := readMigration(files, filename, i+1)
 		if err != nil {
 			return err
 		}
-		script := strings.ReplaceAll(string(source), "\r\n", "\n")
-		migration := appliedMigration{version, path.Base(filename), fmt.Sprintf("%x", sha256.Sum256([]byte(script)))}
 		if i < len(applied) {
 			if applied[i] != migration {
 				return fmt.Errorf("applied schema migration %d differs from %s", applied[i].Version, filename)

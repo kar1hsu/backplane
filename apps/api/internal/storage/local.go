@@ -27,6 +27,12 @@ var (
 
 var folderSegmentPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 var extensionPattern = regexp.MustCompile(`^\.[A-Za-z0-9]{1,10}$`)
+var storedNamePattern = regexp.MustCompile(`^[0-9a-f]{32}\.[a-z0-9]{1,10}$`)
+
+// Store is the upload contract. Serving files from disk is specific to Local.
+type Store interface {
+	Save(file *multipart.FileHeader, folders ...string) (*UploadedFile, error)
+}
 
 type LocalConfig struct {
 	Directory    string
@@ -80,6 +86,10 @@ func NewLocal(cfg LocalConfig) (*Local, error) {
 		return nil, errors.New("storage allowed types must not be empty")
 	}
 
+	base, err := publicBase(cfg.PublicURL)
+	if err != nil {
+		return nil, err
+	}
 	directory, err := filepath.Abs(cfg.Directory)
 	if err != nil {
 		return nil, fmt.Errorf("resolve storage directory: %w", err)
@@ -90,7 +100,7 @@ func NewLocal(cfg LocalConfig) (*Local, error) {
 
 	return &Local{
 		directory:    directory,
-		publicURL:    strings.TrimRight(cfg.PublicURL, "/"),
+		publicURL:    base,
 		maxBytes:     cfg.MaxBytes,
 		allowedTypes: allowedTypes,
 		now:          time.Now,
@@ -151,8 +161,12 @@ func (s *Local) Save(file *multipart.FileHeader, folders ...string) (*UploadedFi
 		)
 	}
 
-	targetDirectory := filepath.Join(s.directory, filepath.FromSlash(relativeFolder))
-	if err := os.MkdirAll(targetDirectory, 0o755); err != nil {
+	root, err := os.OpenRoot(s.directory)
+	if err != nil {
+		return nil, fmt.Errorf("open storage directory: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+	if err := root.MkdirAll(relativeFolder, 0o755); err != nil {
 		return nil, fmt.Errorf("create upload folder: %w", err)
 	}
 
@@ -161,12 +175,13 @@ func (s *Local) Save(file *multipart.FileHeader, folders ...string) (*UploadedFi
 		return nil, err
 	}
 
-	tempFile, err := os.CreateTemp(targetDirectory, ".upload-*")
+	relativePath := path.Join(relativeFolder, randomName)
+	tempName := path.Join(relativeFolder, ".upload-"+randomName)
+	tempFile, err := root.OpenFile(tempName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("create temporary upload file: %w", err)
 	}
-	tempName := tempFile.Name()
-	defer func() { _ = os.Remove(tempName) }()
+	defer func() { _ = root.Remove(tempName) }()
 
 	content := io.MultiReader(bytes.NewReader(header[:headerSize]), source)
 	written, copyErr := io.Copy(tempFile, io.LimitReader(content, s.maxBytes+1))
@@ -181,16 +196,14 @@ func (s *Local) Save(file *multipart.FileHeader, folders ...string) (*UploadedFi
 		return nil, ErrFileTooLarge
 	}
 
-	if err := os.Chmod(tempName, 0o644); err != nil {
+	if err := root.Chmod(tempName, 0o644); err != nil {
 		return nil, fmt.Errorf("set upload file permissions: %w", err)
 	}
 
-	targetPath := filepath.Join(targetDirectory, randomName)
-	if err := os.Rename(tempName, targetPath); err != nil {
+	if err := root.Rename(tempName, relativePath); err != nil {
 		return nil, fmt.Errorf("save upload file: %w", err)
 	}
 
-	relativePath := path.Join(relativeFolder, randomName)
 	return &UploadedFile{
 		OriginalName: file.Filename,
 		FileName:     randomName,
@@ -199,6 +212,39 @@ func (s *Local) Save(file *multipart.FileHeader, folders ...string) (*UploadedFi
 		Size:         written,
 		ContentType:  mediaType,
 	}, nil
+}
+
+func (s *Local) PublicPath() string {
+	if strings.HasPrefix(s.publicURL, "/") {
+		return s.publicURL
+	}
+	return ""
+}
+
+// Open only exposes regular files matching the names and types Save writes.
+// Root confines both reads and writes to the storage directory.
+func (s *Local) Open(name string) (*os.File, string, error) {
+	folder, filename := path.Split(name)
+	contentType, ok := s.allowedTypes[path.Ext(filename)]
+	if !ok || folder == "" || !storedNamePattern.MatchString(filename) {
+		return nil, "", os.ErrNotExist
+	}
+	for _, part := range strings.Split(strings.TrimSuffix(folder, "/"), "/") {
+		if !folderSegmentPattern.MatchString(part) {
+			return nil, "", os.ErrNotExist
+		}
+	}
+	root, err := os.OpenRoot(s.directory)
+	if err != nil {
+		return nil, "", err
+	}
+	defer func() { _ = root.Close() }()
+	info, err := root.Lstat(name)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, "", os.ErrNotExist
+	}
+	file, err := root.Open(name)
+	return file, contentType, err
 }
 
 func (s *Local) resolveFolder(folder string) (string, error) {

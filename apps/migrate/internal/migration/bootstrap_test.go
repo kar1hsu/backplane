@@ -21,7 +21,7 @@ func TestBootstrapRollsBackAndRetries(t *testing.T) {
 	if output.Len() != 0 {
 		t.Fatal("a password was published for a rolled-back user")
 	}
-	for _, table := range []string{"sys_user", "sys_role", "sys_api", "sys_menu", "sys_menu_api", "sys_user_role", "sys_role_menu"} {
+	for _, table := range []string{"sys_user", "sys_config", "sys_role", "sys_api", "sys_menu", "sys_menu_api", "sys_user_role", "sys_role_menu"} {
 		catalogCount(t, db, "SELECT COUNT(*) FROM "+table, 0)
 	}
 
@@ -30,6 +30,7 @@ func TestBootstrapRollsBackAndRetries(t *testing.T) {
 		t.Fatal(err)
 	}
 	catalogCount(t, db, "SELECT COUNT(*) FROM sys_user WHERE username = 'admin'", 1)
+	catalogCount(t, db, "SELECT COUNT(*) FROM sys_config WHERE builtin", 6)
 	catalogCount(t, db, "SELECT COUNT(*) FROM sys_role_menu", 31)
 }
 

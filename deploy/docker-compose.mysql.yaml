@@ -8,6 +8,10 @@ x-mysql-connection: &mysql-connection
   DATABASE_DBNAME: ${DATABASE_DBNAME:-${MYSQL_DATABASE:-backplane}}
 
 services:
+  backup:
+    image: mysql:8.0
+    environment: *mysql-connection
+
   pgsql:
     profiles: [pgsql]
 

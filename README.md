@@ -33,11 +33,11 @@ Backplane 是一个可以直接用于业务开发的 Go 模块化后台管理框
 | ![系统配置编辑抽屉](docs/images/settings-edit-element-plus.png) | ![数据字典条目编辑](docs/images/dictionary-items-element-plus.png) |
 
 <details>
-<summary>查看配置模板、字典引用、权限管理和日志</summary>
+<summary>查看批量编辑、字典引用、权限管理和日志</summary>
 
-| 内置键说明 | 字典变更影响 |
+| 批量编辑配置 | 字典变更影响 |
 | --- | --- |
-| ![内置配置的默认值和生效时间](docs/images/config-guide-element-plus.png) | ![保存前确认受影响的配置](docs/images/dictionary-impact-element-plus.png) |
+| ![批量编辑系统配置](docs/images/settings-batch-element-plus.png) | ![保存前确认受影响的配置](docs/images/dictionary-impact-element-plus.png) |
 
 | 用户管理 | 角色管理 |
 | --- | --- |
@@ -67,7 +67,7 @@ Backplane 是一个可以直接用于业务开发的 Go 模块化后台管理框
 - **日志审计**将登录、登出事件与后台操作分开记录。两类日志可分别授权查看和导出，支持按账号、IP、时间、结果和关键词筛选。操作详情可对比配置、字典和授权等字段的变更。
 - **系统配置**支持按分组、关键词和启停状态筛选，支持单项和批量编辑。配置键和值类型在创建时确定。Admin 刷新 Redis 中已启用的配置，业务服务按键读取。
 - **任务系统**使用 Asynq 处理即时、延迟和唯一任务。Scheduler 按 Cron 计划投递，Worker 消费队列。只读运维页可查看在线实例、积压告警、最近执行和失败原因。
-- **文件上传**：本地文件存储、日期目录、随机文件名、大小与 MIME 双重校验。上传演示默认关闭，可按需显式启用。[开始写业务](#开始写业务)
+- **文件上传**支持本地存储、日期目录、随机文件名、大小和 MIME 校验。上传演示默认关闭，可单独开启文件读取。[文件上传与访问](#文件上传与访问)
 - **交付与部署**：前端嵌入 Go 二进制，支持 MySQL / PostgreSQL 和 Docker Compose。
 
 ## 技术栈
@@ -117,13 +117,22 @@ docker compose up -d --build --no-deps admin
 
 「系统管理」下的系统配置、数据字典、操作日志、登录日志依次排列。内置管理权限默认授予 `admin` 角色，其他角色可在「角色管理」中分配。
 
-新安装的系统配置、数据字典和字典项均为空。在「系统配置 → 内置键说明」可查看 6 个配置键的用途、默认值、读取服务和生效时机。模板只预填表单，保存后才写入数据库。例如，创建并启用字符串配置 `site.name` 后，重新加载后台即可使用自定义站点名称。
+首次安装时，[系统配置初始化 SQL](apps/migrate/internal/migration/sql/common/bootstrap/settings.sql) 与管理员、权限数据一起写入。系统配置列表可直接编辑这 6 项内置设置，备注中说明了各项用途。内置项不可停用或删除，业务配置仍可自行新增。字典和字典项初始为空。已初始化的数据库再次执行 `migrate` 不会补写或覆盖任何设置。
+
+| 分组 | 配置键 | 初始值 |
+| --- | --- | --- |
+| 站点 | `site.name` | Backplane Admin，修改后重新加载后台生效 |
+| 站点 | `site.resource_domain` | 留空，上传时按文件访问规则生成地址 |
+| 登录 | `security.login_fail_limit` | 5 次 |
+| 登录 | `security.login_lock_minutes` | 15 分钟 |
+| 登录 | `security.password_min_length` | 6 个字符 |
+| 日志 | `log.operation_retain_days` | 0 天，关闭自动清理 |
 
 列表显示数据库与 Redis 的同步状态。保存后显示「待同步」时，数据已写入数据库，点击该行「同步」或「同步全部缓存」即可。「无法确认」表示本次未能读取缓存。点击「变更记录」按配置键查看仍保留的操作日志。
 
 字典单选配置绑定一个数据字典，只保存选中的字典项值。新增、编辑和批量赋值都从已启用的字典项中选择。停用分类、停用或移除选项、修改存储值时，后台页面会在保存前重新检查引用，并列出受影响的配置。没有配置列表权限时只显示引用数量。确认后原配置值保持不变，已失效的选项会标为「已不可选」，可重新选择或停用该配置。仍有引用的字典无法删除。
 
-反向代理将 `/api/*` 发往 API，将 `/admin/*` 和后台页面、静态资源发往 Admin。
+反向代理将 `/api/*` 和启用的本地文件前缀（默认 `/uploads/*`）发往 API，将 `/admin/*`、后台页面和前端资源发往 Admin。
 
 ### 数据库、Redis 和 CORS 配置
 
@@ -181,7 +190,7 @@ Compose 将共享的 `app_logs` 卷挂载到 `/app/logs/`。Worker 和 Scheduler
 
 ### 本地开发
 
-安装 Go 1.25+、Node.js 22+ 和 Docker Compose 后，在仓库根目录执行：
+安装 Go 1.25+、Node.js 22.6+ 和 Docker Compose 后，在仓库根目录执行以下命令。
 
 ```bash
 make dev
@@ -222,7 +231,7 @@ go run ./apps/admin
 
 Vue 构建产物位于 `web/admin/dist`，Admin 在编译时将其嵌入。通过 `github.com/kar1hsu/backplane/web/admin` 包的 `admin.Dist()`，从文件系统根目录读取 `index.html`。
 
-API 和 Admin 分别读取 `server.port` 和 `server.admin_port`。本地首次登录使用 `seed.admin_password` 或迁移命令打印的随机密码。在 `web/admin` 运行 `npm run dev` 时，Vite 将 `/api` 代理到 `8080`，`/admin` 代理到 `8081`。[后台登录](http://127.0.0.1:8081/#/login) · [前端开发入口](http://localhost:5173/#/login)
+API 和 Admin 分别读取 `server.port` 和 `server.admin_port`。本地首次登录使用 `seed.admin_password` 或迁移命令打印的随机密码。在 `web/admin` 运行 `npm run dev` 时，Vite 将 `/api` 和 `/uploads` 代理到 `8080`，`/admin` 代理到 `8081`。[后台登录](http://127.0.0.1:8081/#/login) · [前端开发入口](http://localhost:5173/#/login)
 
 需要处理队列或定时任务时，可从仓库根目录启动相应进程。同时运行 Worker 和 Scheduler 时，请在两个终端分别执行以下命令。
 
@@ -233,13 +242,51 @@ go run ./apps/scheduler
 
 本地运行时，各应用分别写入和轮转 `<服务名>.log`，例如 `go run ./apps/worker` 默认写入 `logs/worker.log`。可通过 `log.directory` 或 `LOG_DIRECTORY` 修改本地日志目录。
 
+### 开发和运维命令
+
+在仓库根目录运行。使用 `make dev` 的环境时，给诊断、迁移状态、日志和备份命令加上 `MODE=dev`，例如 `make doctor MODE=dev`。这些命令复用 `tmp/dev/` 中的配置，不会启动或重建依赖。
+
+| 命令 | 默认目标 | 用途 |
+| --- | --- | --- |
+| `make doctor` | 本地配置 | 检查 Go、Node、npm、配置、数据库、Redis 和服务端口。开发模式另查 Compose 和 Vite |
+| `make migrate-status` | 本地配置 | 只读核对 SQL 版本、文件名和校验和，空库也不会建表或创建管理员 |
+| `make check` | 当前源码 | 按需安装前端依赖，执行前端测试、类型检查和构建，再运行 Go 竞态测试、`go vet` 及已安装的 `golangci-lint` |
+| `make logs SERVICE=worker` | Compose | 默认最近 100 行。省略 `SERVICE` 可看所有服务，可加 `TAIL=50 FOLLOW=1` 持续查看 |
+| `make backup` | Compose | 将当前 PostgreSQL 或 MySQL 数据库导出到 `backups/*.sql.gz`，可用 `BACKUP_DIR` 修改目录 |
+
+- **本地**使用 `config/config.yaml` 和服务环境变量。诊断和迁移状态可加 `CONFIG=路径`。使用 `make logs MODE=local SERVICE=api` 查看 `logs/`，自定义目录通过 `LOG_DIRECTORY` 指定。
+- **Compose**使用 `deploy/.env`。运行 `make doctor MODE=compose` 检查端口映射和两个容器的就绪探针。运行 `make migrate-status MODE=compose` 核对当前迁移镜像内的 SQL。若要核对新源码，在 `deploy/` 先执行 `docker compose build migrate`。
+- **迁移状态**每行依次显示数据库、版本、文件名和结果。`applied` 表示一致，`pending` 表示待执行，`mismatch` 表示历史记录有缺口或内容不一致，`newer` 表示库中存在当前程序未包含的版本。只有全部一致才返回 0。此命令不检查初始角色、菜单等业务数据。
+
+备份需要 Bash、gzip 和已运行的数据库。Compose 按需启动一次性客户端，默认使用 PostgreSQL。MySQL 使用上文的 `docker-compose.mysql.yaml`，外部 MySQL 也可单次运行 `COMPOSE_FILE=docker-compose.yaml:docker-compose.mysql.yaml make backup`。成功后生成仅限文件所有者读写的压缩 SQL。备份只包含数据库，上传目录和 Redis 需另行保存。恢复时请先在空库验证，PostgreSQL 使用 `psql`，MySQL 使用 `mysql` 读入解压后的 SQL。
+
+### 文件上传与访问
+
+默认关闭匿名上传和本地文件读取。可在本地用以下命令试用，第二条在另一终端执行。
+
+```bash
+API_UPLOAD_ENABLED=true make dev
+curl -F file=@docs/images/login-element-plus.png -F folder=examples http://127.0.0.1:18080/api/upload
+```
+
+上传成功后可直接打开 `data.full_url`。不传 `folder` 时按应用时区生成日期目录。
+
+| 返回字段 | 含义 |
+| --- | --- |
+| `path` | 存储内的相对路径，适合保存到业务表 |
+| `url` | `storage.public_url` 与 `path` 拼接的地址，默认以 `/uploads/` 开头 |
+| `resource_domain` | 系统配置 `site.resource_domain` 中有效的 HTTP(S) 域名，未配置时为空 |
+| `full_url` | 已是完整地址时直接使用 `url`。否则优先使用资源域名，缺省使用本次上传请求的协议和主机 |
+
+`api.upload.enabled` 控制 `POST /api/upload`，演示接口无需登录，正式接入时请增加鉴权和限流。`storage.serve_local` 省略时跟随上传开关。只公开已有文件时，设置 `API_UPLOAD_ENABLED=false` 和 `STORAGE_SERVE_LOCAL=true`。API 仅通过 GET 和 HEAD 提供符合存储命名规则及类型白名单的文件，支持分段读取，不展示目录。
+
+Compose 通过 `deploy/.env` 的 `UPLOAD_DIR` 挂载到 `/app/storage/uploads`。可通过 `STORAGE_PUBLIC_URL` 调整公开前缀，开发时给 Vite 传入相同的环境变量。代理终止 HTTPS 时，请将 `site.resource_domain` 设为对外域名，如 `https://cdn.example.com`。若 `storage.public_url` 已是完整 HTTP(S) 地址，由外部服务提供文件，API 不挂载本地路由。文件仍写入本地目录，切换对象存储时可实现 `apps/api/internal/storage.Store` 并在 API 入口注入。
+
 ## 开始写业务
 
 API 和 Admin 从各自的 `main.go` 进入本服务的 `internal/app.Run`。启动代码读取配置，创建日志、数据库连接池和 Redis 客户端，并将依赖交给本服务的路由和处理器。API 提供健康检查和可选的上传演示，Admin 提供 JWT、Casbin、审计、系统配置和数据字典管理。服务收到退出信号后会停止接收新请求，等待进行中的请求结束，再关闭自己的连接。
 
 运行时配置通过 `internal/setting` 读取。例如，上传处理器读取 `site.resource_domain` 生成资源地址。配置和字典的管理接口位于 Admin 的 `/admin/configs` 和 `/admin/dictionaries`。后台编辑时提交记录版本，遇到并发修改会提示重新加载。字典分类与全部子项在同一事务内保存，子项的存储值在分类内唯一并区分大小写。
-
-`POST /api/upload` 默认关闭，返回 404。本地试用时可在 YAML 设置 `api.upload.enabled: true`，或设置环境变量 `API_UPLOAD_ENABLED=true` 后启动 API。Compose 会从 `deploy/.env` 读取该变量，留空时使用 YAML 配置。启用后的演示接口无需鉴权，正式业务接入时请添加对应的鉴权和限流。
 
 一个模块只需要实现 `server.Module`：
 
@@ -281,7 +328,7 @@ if err := app.Run(ctx, *cfgFile, yourmodule.New()); err != nil {
 | --- | --- |
 | `PUT /admin/users/:id` | 传入用户的 `revision` 和修改字段。重置密码只传 `revision` 和 `password`。 |
 | `PUT /admin/profile`、`PUT /admin/profile/password` | 使用 `GET /admin/profile` 返回的 `revision`，前者更新 `nickname`、`avatar`，后者提交 `old_password`、`new_password`。 |
-| `GET /admin/configs?view=overview` | 返回配置、内置模板、缓存状态和残留键数量。省略 `view` 时仍返回数组。 |
+| `GET /admin/configs?view=overview` | 返回配置列表、缓存状态和残留键数量。通过行内的 `builtin` 标识内置项。省略 `view` 时仍返回数组。 |
 | `GET /admin/dictionaries/:id` | 有引用时返回 `references`，配置明细按查看权限返回。 |
 | `PUT /admin/configs` | `items` 中每项均需 `id`、`key`、`revision` 和 `value`。任一项冲突会回滚整批。 |
 | `POST /admin/roles` | 可选 `menu_ids`。分配非空菜单需同时具备分配菜单的权限。 |
@@ -299,7 +346,7 @@ if err := app.Run(ctx, *cfgFile, yourmodule.New()); err != nil {
 
 ### 请求类型
 
-前端继续使用 `{ code, message, data }` 响应格式。[api-client.ts](web/admin/src/utils/api-client.ts) 提供 `ApiResponse<T>`、分页类型和统一的 `ApiError`，区分版本冲突、字段校验、无权限、登录过期、网络和服务错误。现有用户、角色、菜单、操作日志、配置和字典请求已补齐类型，页面可在保留输入的同时显示可操作的错误。运行 `npm test --prefix web/admin` 验证响应及错误分类，需要 Node.js 22+。
+前端继续使用 `{ code, message, data }` 响应格式。[api-client.ts](web/admin/src/utils/api-client.ts) 提供 `ApiResponse<T>`、分页类型和统一的 `ApiError`，区分版本冲突、字段校验、无权限、登录过期、网络和服务错误。现有用户、角色、菜单、操作日志、配置和字典请求已补齐类型，页面可在保留输入的同时显示可操作的错误。运行 `npm test --prefix web/admin` 验证响应及错误分类，需要 Node.js 22.6+。
 
 ### 控制台与任务运维
 
@@ -325,8 +372,8 @@ if err := app.Run(ctx, *cfgFile, yourmodule.New()); err != nil {
 
 ```text
 backplane/
-├── Makefile                # 开发环境启动和停止入口
-├── scripts/dev             # 本地应用进程和开发依赖管理
+├── Makefile                # 开发、检查和运维命令
+├── scripts/                # 本地进程、诊断、日志和数据库备份
 ├── config/                 # 通用运行配置示例
 ├── deploy/                 # 共用的 Dockerfile 与 Docker Compose
 ├── go.mod                  # 全仓共用的 Go 模块

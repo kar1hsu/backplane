@@ -6,6 +6,7 @@ import { resolve } from 'path'
 
 const adminOrigin = process.env.BACKPLANE_ADMIN_ORIGIN || 'http://127.0.0.1:8081'
 const apiOrigin = process.env.BACKPLANE_API_ORIGIN || 'http://127.0.0.1:8080'
+const uploads = process.env.STORAGE_PUBLIC_URL || '/uploads'
 
 export default defineConfig({
   plugins: [
@@ -45,6 +46,7 @@ export default defineConfig({
     proxy: {
       '/admin': adminOrigin,
       '/api': apiOrigin,
+      ...(uploads.startsWith('/') ? { [uploads]: apiOrigin } : {}),
     },
   },
   build: {

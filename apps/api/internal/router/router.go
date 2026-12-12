@@ -2,6 +2,8 @@ package router
 
 import (
 	"context"
+	"fmt"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/kar1hsu/backplane/apps/api/internal/handler"
@@ -20,7 +22,8 @@ type Dependencies struct {
 	Log           *zap.SugaredLogger
 	Settings      *setting.Reader
 	UploadEnabled bool
-	Uploader      *storage.Local
+	Uploader      storage.Store
+	LocalFiles    *storage.Local
 	MaxFileBytes  int64
 }
 
@@ -39,6 +42,21 @@ func New(cfg config.ServerConfig, corsOrigins []string, deps Dependencies, modul
 	if err != nil {
 		return nil, err
 	}
+	if files := deps.LocalFiles; files != nil && files.PublicPath() != "" {
+		prefix := files.PublicPath()
+		first, _, _ := strings.Cut(prefix[1:], "/")
+		if first == "api" || first == "admin" {
+			return nil, fmt.Errorf("storage.public_url conflicts with /%s", first)
+		}
+		for _, mod := range modules {
+			if first == mod.Name() {
+				return nil, fmt.Errorf("storage.public_url conflicts with module %s", first)
+			}
+		}
+		serve := handler.LocalFile(files)
+		r.GET(prefix+"/*file", serve)
+		r.HEAD(prefix+"/*file", serve)
+	}
 	r.NoRoute(response.NotFound)
 	return r, nil
 }
@@ -56,6 +74,9 @@ func (m *module) RegisterRoutes(rg *gin.RouterGroup) {
 	}
 
 	resourceDomain := func(ctx context.Context) string {
+		if m.deps.Settings == nil {
+			return ""
+		}
 		return m.deps.Settings.Get(ctx, setting.ResourceDomainKey)
 	}
 	uploadHandler := handler.NewUploadHandler(m.deps.Uploader, resourceDomain, m.deps.Log)

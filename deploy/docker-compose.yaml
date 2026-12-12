@@ -2,15 +2,18 @@
 name: ${GROUP_NAME:-backplane}
 
 # Default to the bundled PostgreSQL and Redis. Set connection overrides for external services.
-x-app-environment: &app-environment
-  SERVER_MODE: ${SERVER_MODE:-release}
-  LOG_DIRECTORY: /app/logs
+x-database-environment: &database-environment
   DATABASE_DRIVER: ${DATABASE_DRIVER:-postgres}
   DATABASE_HOST: ${DATABASE_HOST:-pgsql}
   DATABASE_PORT: ${DATABASE_PORT:-5432}
   DATABASE_USERNAME: ${DATABASE_USERNAME:-${POSTGRES_USER:-backplane}}
   DATABASE_PASSWORD: ${DATABASE_PASSWORD:-${POSTGRES_PASSWORD:-}}
   DATABASE_DBNAME: ${DATABASE_DBNAME:-${POSTGRES_DB:-backplane}}
+
+x-app-environment: &app-environment
+  <<: *database-environment
+  SERVER_MODE: ${SERVER_MODE:-release}
+  LOG_DIRECTORY: /app/logs
   REDIS_HOST: ${REDIS_HOST:-redis}
   REDIS_PORT: ${REDIS_PORT:-}
   REDIS_PASSWORD: ${REDIS_PASSWORD:?set in deploy/.env}
@@ -38,6 +41,14 @@ x-app: &app
     - app_logs:/app/logs
 
 services:
+  # One-off client for make backup. No database volume or long-running service.
+  backup:
+    profiles: [tools]
+    image: postgres:18-alpine
+    environment: *database-environment
+    entrypoint: ["sh", "-ec"]
+    command: ["exit 0"]
+
   pgsql:
     image: postgres:18-alpine
     restart: unless-stopped
@@ -97,6 +108,9 @@ services:
       SERVER_PORT: "8080"
       API_CORS_ALLOW_ORIGINS: ${API_CORS_ALLOW_ORIGINS:-}
       API_UPLOAD_ENABLED: ${API_UPLOAD_ENABLED:-}
+      STORAGE_DIRECTORY: /app/storage/uploads
+      STORAGE_PUBLIC_URL: ${STORAGE_PUBLIC_URL:-}
+      STORAGE_SERVE_LOCAL: ${STORAGE_SERVE_LOCAL:-}
     healthcheck:
       test: ["CMD", "wget", "-q", "-T", "4", "-O", "/dev/null", "http://127.0.0.1:8080/api/ready"]
       interval: 10s

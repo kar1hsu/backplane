@@ -24,21 +24,8 @@ export interface ConfigRecord extends ConfigFields {
 
 export type CacheStatus = 'synced' | 'pending' | 'unknown'
 export type ConfigWriteResult = { cache_status: 'pending' } | null
-export interface ConfigTemplate {
-  key: string
-  name: string
-  group: string
-  type: ConfigType
-  default_value: string
-  fallback: string
-  service: string
-  effective_at: string
-  remark: string
-  cache_status: CacheStatus
-}
 export interface ConfigOverview {
   list: ConfigRecord[]
-  templates: ConfigTemplate[]
   cache_available: boolean
   orphan_count: number
 }

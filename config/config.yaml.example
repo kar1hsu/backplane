@@ -73,8 +73,9 @@ log:
   max_age: 30        # days，文件日志旧文件最长保留天数；0 表示不按天数清理。数据库操作日志由系统配置 log.operation_retain_days 控制
 
 storage:
-  directory: storage/uploads # 本地上传目录，相对于应用工作目录
-  public_url: /uploads       # 公开文件访问路径前缀
+  directory: storage/uploads # 相对于工作目录。Compose 使用 UPLOAD_DIR 挂载的目录
+  public_url: /uploads       # 本地公开前缀，或由外部服务提供的完整 HTTP(S) 地址
+  # serve_local: true        # GET / HEAD 读取本地文件，省略时跟随 api.upload.enabled
   max_size: 10               # 单个上传文件大小上限（MB）
   # 扩展名与文件内容探测出的 MIME 必须同时匹配；SVG 默认不开放，避免脚本注入
   allowed_types:

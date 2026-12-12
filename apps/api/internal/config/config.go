@@ -13,6 +13,7 @@ type Config struct {
 	Port                int           `mapstructure:"-"`
 	CORSOrigins         []string      `mapstructure:"-"`
 	UploadEnabled       bool          `mapstructure:"-"`
+	ServeLocal          bool          `mapstructure:"-"`
 	Storage             StorageConfig `mapstructure:"storage"`
 }
 
@@ -35,12 +36,16 @@ func Load(file string) (Config, error) {
 	if err := v.UnmarshalKey("server.port", &cfg.Port); err != nil {
 		return Config{}, fmt.Errorf("decode server.port: %w", err)
 	}
-	switch v.Get("api.upload.enabled") {
-	case true, "true":
-		cfg.UploadEnabled = true
-	case false, "false":
-	default:
-		return Config{}, fmt.Errorf("api.upload.enabled must be true or false")
+	cfg.UploadEnabled, err = readBool(v, "api.upload.enabled")
+	if err != nil {
+		return Config{}, err
+	}
+	// The demo can serve its own files. Operators can independently enable
+	// reads after disabling the demo, or let an external server handle them.
+	v.SetDefault("storage.serve_local", cfg.UploadEnabled)
+	cfg.ServeLocal, err = readBool(v, "storage.serve_local")
+	if err != nil {
+		return Config{}, err
 	}
 	if err := cfg.Server.Validate(); err != nil {
 		return Config{}, err
@@ -50,6 +55,17 @@ func Load(file string) (Config, error) {
 		return Config{}, err
 	}
 	return cfg, nil
+}
+
+func readBool(v *viper.Viper, key string) (bool, error) {
+	switch v.Get(key) {
+	case true, "true":
+		return true, nil
+	case false, "false":
+		return false, nil
+	default:
+		return false, fmt.Errorf("%s must be true or false", key)
+	}
 }
 
 func setDefaults(v *viper.Viper) {

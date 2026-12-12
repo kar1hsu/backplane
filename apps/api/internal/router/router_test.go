@@ -40,6 +40,7 @@ func TestAPIRoutes(t *testing.T) {
 		{"GET", "/api/ready", 503, `"status":"unavailable"`},
 		{"GET", "/extra/ping", 204, ""},
 		{"POST", "/api/upload", 404, `"code":404`},
+		{"GET", "/uploads/photos/example.jpg", 404, `"code":404`},
 		{"GET", "/api/configs/public", 404, `"code":404`},
 		{"POST", "/admin/login", 404, `"code":404`},
 		{"GET", "/", 404, `"code":404`},
@@ -160,6 +161,8 @@ func TestUploadRouteBoundsMultipartBody(t *testing.T) {
 				Message string `json:"message"`
 				Data    *struct {
 					Path           string `json:"path"`
+					URL            string `json:"url"`
+					FullURL        string `json:"full_url"`
 					ResourceDomain string `json:"resource_domain"`
 				} `json:"data"`
 			}
@@ -178,11 +181,89 @@ func TestUploadRouteBoundsMultipartBody(t *testing.T) {
 			if result.Data == nil || !strings.HasPrefix(result.Data.Path, "avatars/") || result.Data.ResourceDomain != "https://cdn.example.com" {
 				t.Fatalf("unexpected upload data: %+v", result.Data)
 			}
+			if result.Data.URL != "/uploads/"+result.Data.Path || result.Data.FullURL != result.Data.ResourceDomain+result.Data.URL {
+				t.Fatalf("unexpected upload URLs: %+v", result.Data)
+			}
 			contents, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(result.Data.Path)))
 			if err != nil || !bytes.Equal(contents, image) {
 				t.Fatalf("uploaded file = %x, error = %v", contents, err)
 			}
 		})
+	}
+}
+
+func TestServeUploadedFiles(t *testing.T) {
+	store, err := storage.NewLocal(storage.LocalConfig{
+		Directory: t.TempDir(), PublicURL: "/media/images/", MaxBytes: 1024,
+		AllowedTypes: map[string]string{"png": "image/png"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	image := []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3}
+	router := newTestRouter(t, Dependencies{UploadEnabled: true, Uploader: store, LocalFiles: store, MaxFileBytes: 1024})
+	req := newUploadRequest(t, image, 0)
+	req.Host = "127.0.0.1:18080"
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	var result struct {
+		Data struct {
+			storage.UploadedFile
+			FullURL string `json:"full_url"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || result.Data.FullURL != "http://"+req.Host+"/media/images/"+result.Data.RelativePath {
+		t.Fatalf("upload = %s, %v", rec.Body.String(), err)
+	}
+	readOnly := newTestRouter(t, Dependencies{LocalFiles: store})
+	for _, tc := range []struct {
+		method, url, byteRange string
+		want                   int
+		body                   []byte
+	}{
+		{"GET", result.Data.FullURL, "", 200, image},
+		{"HEAD", result.Data.URL, "", 200, nil},
+		{"GET", result.Data.URL, "bytes=2-4", 206, image[2:5]},
+		{"POST", "/api/upload", "", 404, nil},
+		{"GET", "/media/images/avatars/", "", 404, nil},
+		{"GET", "/media/images/.gitignore", "", 404, nil},
+		{"GET", "/media/images/avatars/.upload-" + result.Data.FileName, "", 404, nil},
+		{"GET", "/media/images/avatars/missing.png", "", 404, nil},
+		{"DELETE", result.Data.URL, "", 404, nil},
+	} {
+		req := httptest.NewRequest(tc.method, tc.url, nil)
+		if tc.byteRange != "" {
+			req.Header.Set("Range", tc.byteRange)
+		}
+		rec := httptest.NewRecorder()
+		readOnly.ServeHTTP(rec, req)
+		if rec.Code != tc.want || tc.want != 404 && (!bytes.Equal(rec.Body.Bytes(), tc.body) ||
+			rec.Header().Get("Content-Type") != "image/png" || rec.Header().Get("X-Content-Type-Options") != "nosniff") {
+			t.Errorf("%s %s = %d, %s, %x", tc.method, tc.url, rec.Code, rec.Header(), rec.Body.Bytes())
+		}
+	}
+	// A server not configured to publish local files must not serve an existing upload.
+	rec = httptest.NewRecorder()
+	newTestRouter(t, Dependencies{UploadEnabled: true, Uploader: store}).ServeHTTP(rec, httptest.NewRequest("GET", result.Data.URL, nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("static files disabled: got %d", rec.Code)
+	}
+}
+
+func TestLocalFileRouteRejectsModuleConflicts(t *testing.T) {
+	for _, prefix := range []string{"/api", "/admin/sub", "/extra"} {
+		store, err := storage.NewLocal(storage.LocalConfig{
+			Directory: t.TempDir(), PublicURL: prefix, MaxBytes: 1024, AllowedTypes: map[string]string{"png": "image/png"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = New(config.ServerConfig{Mode: gin.TestMode}, nil, Dependencies{
+			Log: zap.NewNop().Sugar(), LocalFiles: store,
+		}, extraModule{})
+		if err == nil || !strings.Contains(err.Error(), "storage.public_url") {
+			t.Fatalf("prefix %q, error = %v", prefix, err)
+		}
 	}
 }
 

@@ -13,9 +13,9 @@ func CORS(origins []string) (gin.HandlerFunc, error) {
 	policy := cors.Config{
 		AllowAllOrigins: len(origins) == 0,
 		AllowOrigins:    origins,
-		AllowMethods:    []string{"GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"},
-		AllowHeaders:    []string{"Origin", "Content-Type", "Authorization", "Accept"},
-		ExposeHeaders:   []string{"Content-Length"},
+		AllowMethods:    []string{"GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"},
+		AllowHeaders:    []string{"Origin", "Content-Type", "Authorization", "Accept", "Range"},
+		ExposeHeaders:   []string{"Content-Length", "Content-Range", "Accept-Ranges"},
 		MaxAge:          12 * time.Hour,
 	}
 	if err := policy.Validate(); err != nil {

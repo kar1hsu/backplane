@@ -14,13 +14,16 @@ import (
 //go:embed sql/common/bootstrap/administrator.sql
 var bootstrapAdministratorSQL string
 
+//go:embed sql/common/bootstrap/settings.sql
+var bootstrapSettingsSQL string
+
 //go:embed sql/common/bootstrap/rbac.sql
 var bootstrapRBACSQL string
 
 //go:embed sql/postgres/bootstrap/sequences.sql
 var bootstrapSequencesSQL string
 
-// The administrator and built-in RBAC resources commit together.
+// The administrator, settings and RBAC resources commit together on first install.
 func seedData(db *gorm.DB, log *zap.SugaredLogger, passwordOutput io.Writer, adminPassword string) error {
 	var count int64
 	if err := db.Unscoped().Model(&model.SysRole{}).Where("code = ?", model.SuperAdminRoleCode).Count(&count).Error; err != nil {
@@ -47,6 +50,9 @@ func seedData(db *gorm.DB, log *zap.SugaredLogger, passwordOutput io.Writer, adm
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Exec(bootstrapAdministratorSQL, hashed).Error; err != nil {
 			return fmt.Errorf("bootstrap administrator: %w", err)
+		}
+		if err := executeSQLFile(tx, bootstrapSettingsSQL); err != nil {
+			return fmt.Errorf("bootstrap settings: %w", err)
 		}
 		if err := executeSQLFile(tx, bootstrapRBACSQL); err != nil {
 			return fmt.Errorf("bootstrap RBAC: %w", err)

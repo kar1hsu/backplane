@@ -33,11 +33,11 @@ The screenshots show a fresh installation with sample users, roles, settings, an
 | ![Runtime settings editor](docs/images/settings-edit-element-plus.png) | ![Data dictionary item editor](docs/images/dictionary-items-element-plus.png) |
 
 <details>
-<summary>View setting templates, dictionary references, permissions, and logs</summary>
+<summary>View bulk edits, dictionary references, permissions, and logs</summary>
 
-| Built-in keys | Impact of dictionary changes |
+| Edit multiple settings | Impact of dictionary changes |
 | --- | --- |
-| ![Defaults and activation times for built-in keys](docs/images/config-guide-element-plus.png) | ![Review affected settings before saving](docs/images/dictionary-impact-element-plus.png) |
+| ![Bulk editing runtime settings](docs/images/settings-batch-element-plus.png) | ![Review affected settings before saving](docs/images/dictionary-impact-element-plus.png) |
 
 | Users | Roles |
 | --- | --- |
@@ -67,7 +67,7 @@ The screenshots show a fresh installation with sample users, roles, settings, an
 - **Audit logs** separate login and logout events from admin operations. Each log has its own viewing and export permissions. Filter by account, IP, time, result, and keyword. Operation details show field changes for settings, dictionaries, and grants.
 - **Runtime settings** support group, keyword, and status filters, plus individual and bulk edits. Each setting keeps its original key and value type. Admin publishes enabled settings to Redis for services to read by key.
 - **Tasks** use Asynq for immediate, delayed, and unique jobs. Scheduler submits cron jobs and Workers consume queues. The read-only monitor shows live instances, backlog alerts, recent attempts, and failure reasons.
-- **File uploads** support local storage, date folders, randomized filenames, size limits, and MIME validation. The upload demo is disabled by default and can be enabled explicitly. [Build Your Business Module](#build-your-business-module)
+- **File uploads** support local storage, date folders, randomized filenames, size limits, and MIME validation. The demo is off by default. You can enable file reads independently. [File Uploads and Access](#file-uploads-and-access)
 - **Delivery and deployment:** embedded frontend, MySQL / PostgreSQL support, and Docker Compose.
 
 ## Tech Stack
@@ -117,13 +117,22 @@ This version is under development. SQL initializes the current structure directl
 
 The System Management group lists Runtime Settings, Data Dictionaries, Operation Logs, and Login Logs in that order. The `admin` role receives the built-in permissions. Grant access to other roles through Role Management.
 
-Settings, dictionaries, and dictionary items start empty. In Runtime Settings, open the built-in key guide for the six supported keys, their defaults, consuming services, and when changes take effect. Templates prefill the form. Records are created only on save. To change the panel name, enable a string setting named `site.name` and reload the panel.
+On first install, the [settings SQL](apps/migrate/internal/migration/sql/common/bootstrap/settings.sql) runs in the same transaction as the administrator and permissions. You can edit the six built-in settings directly in Runtime Settings. Each row explains its purpose. Built-in entries cannot be disabled or deleted. You can still add custom settings. Dictionaries and items start empty. Running `migrate` on an initialized database leaves existing and missing settings untouched.
+
+| Group | Key | Initial value |
+| --- | --- | --- |
+| Site | `site.name` | Backplane Admin. Reload the panel after changing it |
+| Site | `site.resource_domain` | Empty. Uploads use the file access rules below |
+| Login | `security.login_fail_limit` | 5 attempts |
+| Login | `security.login_lock_minutes` | 15 minutes |
+| Login | `security.password_min_length` | 6 characters |
+| Logs | `log.operation_retain_days` | 0 days, automatic cleanup off |
 
 The list compares the database with Redis. A pending status after a save means the database write succeeded. Retry the sync for that key or refresh all cached values. An unknown status means the cache could not be read. Open Change History to see retained operations for the selected key.
 
 A select setting references one dictionary and stores the selected item value. Individual and bulk edits use enabled items from enabled dictionaries. Before disabling a dictionary or disabling, removing, or changing an item value, the editor checks references again and lists affected settings. Users without permission to list settings see reference counts only. Confirmation preserves the stored values. Retired selections remain visible until the setting is reassigned or disabled. A referenced dictionary cannot be deleted.
 
-Route `/api/*` to API and `/admin/*`, admin pages, and frontend assets to Admin in your reverse proxy.
+Route `/api/*` and any enabled local file prefix (default `/uploads/*`) to API. Route `/admin/*`, admin pages, and frontend assets to Admin.
 
 ### Database, Redis, and CORS Settings
 
@@ -181,7 +190,7 @@ Compose mounts the shared `app_logs` volume at `/app/logs/`. Worker and Schedule
 
 ### Local Development
 
-Install Go 1.25+, Node.js 22+, and Docker Compose, then run from the repository root:
+Install Go 1.25+, Node.js 22.6+, and Docker Compose. Run these commands from the repository root.
 
 ```bash
 make dev
@@ -222,7 +231,7 @@ go run ./apps/admin
 
 The Vue build writes to `web/admin/dist`, which Admin embeds at compile time. Import `github.com/kar1hsu/backplane/web/admin` and use `admin.Dist()` to read `index.html` at the filesystem root.
 
-The API reads `server.port` and Admin reads `server.admin_port`. For the first local login, use `seed.admin_password` or the random password printed by the migration command. Running `npm run dev` in `web/admin` proxies `/api` to port `8080` and `/admin` to port `8081`. [Admin login](http://127.0.0.1:8081/#/login) · [Frontend development server](http://localhost:5173/#/login)
+The API reads `server.port` and Admin reads `server.admin_port`. For the first local login, use `seed.admin_password` or the random password printed by the migration command. Running `npm run dev` in `web/admin` proxies `/api` and `/uploads` to port `8080` and `/admin` to port `8081`. [Admin login](http://127.0.0.1:8081/#/login) · [Frontend development server](http://localhost:5173/#/login)
 
 Start the Worker or Scheduler from the repository root as needed. To run both, use a separate terminal for each command.
 
@@ -233,13 +242,51 @@ go run ./apps/scheduler
 
 On local runs, each application writes and rotates its own `<service>.log` file. For example, `go run ./apps/worker` writes to `logs/worker.log` by default. Use `log.directory` or `LOG_DIRECTORY` to change the local log directory.
 
+### Development and Operations Commands
+
+Run these commands from the repository root. For an environment started with `make dev`, add `MODE=dev` to the diagnostics, migration status, log, or backup command. For example, `make doctor MODE=dev` reuses the configuration in `tmp/dev/` without starting or recreating dependencies.
+
+| Command | Default target | Purpose |
+| --- | --- | --- |
+| `make doctor` | Local config | Check Go, Node, npm, configuration, database, Redis, and service ports. Dev mode also checks Compose and Vite |
+| `make migrate-status` | Local config | Read SQL versions, filenames, and checksums without creating tables or an administrator, even on an empty database |
+| `make check` | Working tree | Install frontend dependencies as needed, test, type-check, and build the frontend, then run Go race tests, `go vet`, and `golangci-lint` when installed |
+| `make logs SERVICE=worker` | Compose | Show the latest 100 lines. Omit `SERVICE` for all services or add `TAIL=50 FOLLOW=1` to follow the output |
+| `make backup` | Compose | Dump the configured PostgreSQL or MySQL database to `backups/*.sql.gz`. Override the directory with `BACKUP_DIR` |
+
+- **Local mode** reads `config/config.yaml` and application environment variables. Pass `CONFIG=path` to doctor or migration status for a different file. Run `make logs MODE=local SERVICE=api` to read files in `logs/`, or set `LOG_DIRECTORY` for a custom location.
+- **Compose mode** uses `deploy/.env`. Run `make doctor MODE=compose` to check published ports and both containers' readiness probes. Run `make migrate-status MODE=compose` to compare the database with the SQL embedded in the current migration image. To check new source code, first run `docker compose build migrate` in `deploy/`.
+- **Migration status** prints the database driver, version, filename, and result for each migration. The possible results are `applied` (matches), `pending` (awaiting migration), `mismatch` (gap or changed file), and `newer` (a version absent from this binary). The command exits with 0 only when every version matches. It does not verify bootstrap data such as roles and menus.
+
+Backups require Bash, gzip, and a running database. Compose runs a temporary client, using PostgreSQL by default. MySQL uses the `docker-compose.mysql.yaml` override described above. For external MySQL, you can also run `COMPOSE_FILE=docker-compose.yaml:docker-compose.mysql.yaml make backup` for a single invocation. The compressed SQL file is readable and writable only by its owner. Back up uploads and Redis separately. Test restores in an empty database by feeding the decompressed SQL to `psql` for PostgreSQL or `mysql` for MySQL.
+
+### File Uploads and Access
+
+Anonymous uploads and local file reads are off by default. To try the demo locally, run the second command in a separate terminal.
+
+```bash
+API_UPLOAD_ENABLED=true make dev
+curl -F file=@docs/images/login-element-plus.png -F folder=examples http://127.0.0.1:18080/api/upload
+```
+
+Open `data.full_url` after a successful upload. Omitting `folder` selects a date directory in the application's time zone.
+
+| Response field | Meaning |
+| --- | --- |
+| `path` | Relative storage path, suitable for saving in application records |
+| `url` | `storage.public_url` joined with `path`, starting with `/uploads/` by default |
+| `resource_domain` | Valid HTTP(S) origin from `site.resource_domain`, empty by default |
+| `full_url` | An absolute `url` takes precedence. Relative URLs use the configured resource domain or fall back to the upload request's scheme and host |
+
+`api.upload.enabled` controls `POST /api/upload`. The demo accepts anonymous requests. Add authentication and rate limiting before using it in a real application. By default, `storage.serve_local` follows the upload switch. To serve existing files only, set `API_UPLOAD_ENABLED=false` and `STORAGE_SERVE_LOCAL=true`. API serves regular files matching the storage naming rules and allowed types via GET and HEAD, supports range requests, and never lists directories.
+
+Compose mounts `UPLOAD_DIR` from `deploy/.env` at `/app/storage/uploads`. Set `STORAGE_PUBLIC_URL` to change the public prefix and pass the same variable to Vite during development. If a reverse proxy terminates HTTPS, set `site.resource_domain` to the public origin, such as `https://cdn.example.com`. An absolute HTTP(S) `storage.public_url` delegates access to an external server and disables the local route. Files still go to disk. To use object storage, implement `apps/api/internal/storage.Store` and inject it during API startup.
+
 ## Build Your Business Module
 
 API and Admin each enter their own `internal/app.Run` from `main.go`. Each reads its configuration, opens its logger, database pool and Redis client, and passes those dependencies to its routes and handlers. API serves health checks and an optional upload demo. Admin wires JWT, Casbin, auditing, runtime settings, and data dictionaries. Each application drains its HTTP requests before closing its resources.
 
 Services read settings through `internal/setting`. For example, the upload handler uses `site.resource_domain` to build resource URLs. Admin exposes `/admin/configs` and `/admin/dictionaries` for management. The panel sends the record revision with edits and reports concurrent changes. A dictionary and its items are saved in one transaction. Item values are unique and case-sensitive within each dictionary.
-
-`POST /api/upload` is disabled by default and returns 404. For local testing, set `api.upload.enabled: true` in YAML or start the API with `API_UPLOAD_ENABLED=true`. Compose reads this variable from `deploy/.env`. An empty value falls back to YAML. The enabled demo accepts unauthenticated uploads. Add authentication and rate limiting when integrating it into your application.
 
 A module only needs to implement `server.Module`:
 
@@ -281,7 +328,7 @@ Custom clients need to send the following fields. Responses retain the `{ code, 
 | --- | --- |
 | `PUT /admin/users/:id` | Send the user’s `revision` and changed fields. A password reset sends only `revision` and `password`. |
 | `PUT /admin/profile` and `PUT /admin/profile/password` | Use the `revision` from `GET /admin/profile`. Profile updates accept `nickname` and `avatar`. Password changes take `old_password` and `new_password`. |
-| `GET /admin/configs?view=overview` | Returns settings, templates, cache status, and the orphan key count. Omitting `view` still returns an array. |
+| `GET /admin/configs?view=overview` | Returns settings, cache status, and the orphan key count. Each row has a `builtin` flag. Omitting `view` still returns an array. |
 | `GET /admin/dictionaries/:id` | Includes `references` when in use. Setting details require permission to list settings. |
 | `PUT /admin/configs` | Each entry in `items` requires `id`, `key`, `revision`, and `value`. A conflict rolls back the entire batch. |
 | `POST /admin/roles` | Optional `menu_ids`. Assigning a nonempty list requires permission to assign menus. |
@@ -299,7 +346,7 @@ Set `log.operation_retain_days` to an integer from 0 to 3650. An absent or disab
 
 ### Typed Requests
 
-The response format remains `{ code, message, data }`. [api-client.ts](web/admin/src/utils/api-client.ts) provides `ApiResponse<T>`, pagination types, and a common `ApiError` that distinguishes revision conflicts, validation, forbidden access, expired sessions, network failures, and server errors. User, role, menu, audit log, settings, and dictionary requests now have typed contracts. Pages can retain edits and show actionable errors. Run `npm test --prefix web/admin` with Node.js 22+ to check response and error handling.
+The response format remains `{ code, message, data }`. [api-client.ts](web/admin/src/utils/api-client.ts) provides `ApiResponse<T>`, pagination types, and a common `ApiError` that distinguishes revision conflicts, validation, forbidden access, expired sessions, network failures, and server errors. User, role, menu, audit log, settings, and dictionary requests now have typed contracts. Pages can retain edits and show actionable errors. Run `npm test --prefix web/admin` with Node.js 22.6+ to check response and error handling.
 
 ### Dashboard and Task Operations
 
@@ -325,8 +372,8 @@ Multiple services can import the repository-level `internal/` packages. Go limit
 
 ```text
 backplane/
-├── Makefile                # development start and stop commands
-├── scripts/dev             # local app processes and development dependencies
+├── Makefile                # development, checks, and operations
+├── scripts/                # local processes, diagnostics, logs, and database backups
 ├── config/                 # common runtime configuration example
 ├── deploy/                 # shared Dockerfile and Docker Compose
 ├── go.mod                  # Go module for the whole repository

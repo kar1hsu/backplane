@@ -4,11 +4,10 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/store/user'
 import { ApiError } from '@/utils/request'
-import { batchUpdateConfigs, configTypeLabel, deleteConfig, listConfigDictionaries, listConfigs, refreshConfig, type CacheStatus, type ConfigDictionary, type ConfigRecord, type ConfigTemplate, type ConfigWriteResult } from './api'
+import { batchUpdateConfigs, configTypeLabel, deleteConfig, listConfigDictionaries, listConfigs, refreshConfig, type CacheStatus, type ConfigDictionary, type ConfigRecord, type ConfigWriteResult } from './api'
 import { messageOf, validateValue } from './form'
 import { formatSettingJson } from './format-json'
 import ConfigDrawer from './ConfigDrawer.vue'
-import ConfigGuide from './ConfigGuide.vue'
 import ConfigValueInput from './ConfigValueInput.vue'
 
 defineOptions({ name: 'SystemConfig' })
@@ -21,8 +20,6 @@ const canAdd = computed(() => canRead.value && user.hasPermission('system:config
 const canDelete = computed(() => canRead.value && user.hasPermission('system:config:delete'))
 const canSeeHistory = computed(() => canRead.value && user.hasPermission('system:operlog:list'))
 const rows = ref<ConfigRecord[]>([])
-const templates = ref<ConfigTemplate[]>([])
-const byKey = computed(() => new Map(rows.value.map(row => [row.key, row])))
 const cacheAvailable = ref(true)
 const orphanCount = ref(0)
 const pendingCount = computed(() => rows.value.filter(row => row.cache_status === 'pending').length)
@@ -36,8 +33,6 @@ const pageSize = ref(10)
 const route = useRoute()
 const router = useRouter()
 const linkedKey = computed(() => route.name === 'SystemConfig' && typeof route.query.key === 'string' ? route.query.key : '')
-const missingTemplate = computed(() => !byKey.value.has(linkedKey.value)
-  ? templates.value.find(item => item.key === linkedKey.value) : undefined)
 watch(linkedKey, (key, previous) => {
   if (key) Object.assign(filter, { keyword: key, group: '', enabled: '' })
   else if (filter.keyword === previous) filter.keyword = ''
@@ -67,12 +62,11 @@ async function load() {
     const { data } = await listConfigs()
     if (sequence !== listSequence) return
     rows.value = data.list
-    templates.value = data.templates
     cacheAvailable.value = data.cache_available
     orphanCount.value = data.orphan_count
     if (pendingWrite.value && cacheAvailable.value) {
       const key = pendingWrite.value.key
-      const row = key && byKey.value.get(key)
+      const row = key && rows.value.find(item => item.key === key)
       if (row ? row.cache_status === 'synced' : !pendingCount.value && !orphanCount.value) pendingWrite.value = undefined
     }
     canRead.value = true
@@ -80,8 +74,6 @@ async function load() {
   } catch (cause) {
     if (sequence !== listSequence) return
     rows.value = []
-    templates.value = []
-    guide.value = false
     canRead.value = false
     forbidden.value = cause instanceof ApiError && cause.kind === 'forbidden'
     drawer.value = false
@@ -93,17 +85,10 @@ async function load() {
   }
 }
 const drawer = ref(false)
-const guide = ref(false)
 const selected = ref<ConfigRecord>()
-const initialTemplate = ref<ConfigTemplate>()
-function open(row?: ConfigRecord, template?: ConfigTemplate) {
+function open(row?: ConfigRecord) {
   selected.value = row
-  initialTemplate.value = template
   drawer.value = true
-}
-function openTemplate(item: ConfigTemplate) {
-  guide.value = false
-  open(byKey.value.get(item.key), item)
 }
 async function afterWrite(result: ConfigWriteResult, key?: string, deleted = false) {
   drawer.value = false
@@ -244,7 +229,6 @@ onBeforeUnmount(() => { ++listSequence; ++dictionarySequence })
         <h2>系统配置</h2>
         <div class="toolbar">
           <template v-if="!batch">
-            <el-button v-if="canRead" link type="primary" @click="guide = true">内置键说明</el-button>
             <el-button :loading="loading" @click="refreshList">刷新列表</el-button>
             <el-button v-if="canEdit" :loading="refreshing === ''" :disabled="loading || refreshing !== null" @click="refresh()">同步全部缓存</el-button>
             <el-button v-if="canEdit" :disabled="loading || refreshing !== null || !rows.length" @click="startBatch">批量编辑</el-button>
@@ -284,20 +268,13 @@ onBeforeUnmount(() => { ++listSequence; ++dictionarySequence })
     </div>
     <el-alert v-if="batchError" :title="batchError" type="error" :closable="false"
       :description="batchConflict ? '当前输入已保留，可以先复制需要保留的内容。' : undefined" />
-    <el-table v-if="!error" v-loading="loading" :data="visible" row-key="id" empty-text="暂无匹配配置">
-      <template #empty>
-        <div v-if="missingTemplate" class="empty-template">
-          <div>{{ missingTemplate.name }}尚未配置，默认{{ missingTemplate.fallback }}。</div>
-          <el-button v-if="canAdd && !batch" type="primary" link @click="openTemplate(missingTemplate)">使用模板新增</el-button>
-        </div>
-        <span v-else>{{ rows.length ? '暂无匹配配置' : '尚未创建配置' }}</span>
-      </template>
-      <el-table-column label="配置名称" min-width="195">
+    <el-table v-if="!error" v-loading="loading" :data="visible" row-key="id" :empty-text="rows.length ? '暂无匹配配置' : '尚未创建配置'">
+      <el-table-column label="配置名称" min-width="200">
         <template #default="{ row }"><div>{{ row.name }}</div><div class="code secondary">{{ row.key }}</div></template>
       </el-table-column>
-      <el-table-column prop="group" label="分组" min-width="90" show-overflow-tooltip />
-      <el-table-column label="类型" width="95"><template #default="{ row }">{{ configTypeLabel(row.type) }}</template></el-table-column>
-      <el-table-column label="配置值" min-width="175">
+      <el-table-column prop="group" label="分组" min-width="76" show-overflow-tooltip />
+      <el-table-column label="类型" width="86"><template #default="{ row }">{{ configTypeLabel(row.type) }}</template></el-table-column>
+      <el-table-column label="配置值" min-width="140">
         <template #default="{ row }">
           <ConfigValueInput v-if="batch && row.editable" v-model="drafts[row.id]" compact
             :disabled="saving || !canEdit" :type="row.type" :options="rowOptions(row)" />
@@ -308,7 +285,7 @@ onBeforeUnmount(() => { ++listSequence; ++dictionarySequence })
       <el-table-column label="状态" width="72">
         <template #default="{ row }"><el-tag size="small" :type="row.enabled ? 'success' : 'info'">{{ row.enabled ? '启用' : '停用' }}</el-tag></template>
       </el-table-column>
-      <el-table-column label="缓存" width="90">
+      <el-table-column label="缓存" width="82">
         <template #default="{ row }: { row: ConfigRecord }">
           <span :class="['sync-state', row.cache_status]"
             :title="row.cache_status === 'unknown' ? '无法读取缓存' : row.enabled ? '按配置值核对缓存' : '停用后应清除缓存'">
@@ -317,7 +294,8 @@ onBeforeUnmount(() => { ++listSequence; ++dictionarySequence })
         </template>
       </el-table-column>
       <el-table-column label="来源" width="72"><template #default="{ row }">{{ row.builtin ? '内置' : '自定义' }}</template></el-table-column>
-      <el-table-column v-if="!batch" label="操作" :width="canSeeHistory ? 214 : 150" fixed="right">
+      <el-table-column prop="remark" label="备注" min-width="128" show-overflow-tooltip />
+      <el-table-column v-if="!batch" label="操作" :width="canSeeHistory ? 200 : 150" fixed="right">
         <template #default="{ row }">
           <div class="actions">
             <el-button link type="primary" @click="open(row)">{{ canEdit ? '编辑' : '查看' }}</el-button>
@@ -335,10 +313,7 @@ onBeforeUnmount(() => { ++listSequence; ++dictionarySequence })
     </div>
   </el-card>
   <el-empty v-else description="暂无系统配置访问权限" />
-  <ConfigGuide v-if="guide" :templates="templates" :existing="byKey" :can-edit="canEdit" :can-add="canAdd"
-    @close="guide = false" @open="openTemplate" />
   <ConfigDrawer v-if="drawer" :dictionaries="dictionaries" :record="selected" :writable="selected ? canEdit : canAdd"
-    :templates="templates" :existing="byKey" :initial-template="initialTemplate"
     @close="drawer = false" @saved="afterWrite" @reload="drawer = false; refreshList()" />
   <el-dialog :model-value="!!preview" title="查看 JSON" width="min(680px, 94vw)" @close="preview = undefined">
     <div class="code secondary">{{ preview?.key }}</div>
@@ -349,7 +324,6 @@ onBeforeUnmount(() => { ++listSequence; ++dictionarySequence })
 <style scoped src="./settings.css"></style>
 <style scoped>
 .value-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; white-space: pre-wrap; }
-.empty-template { padding: 16px 0; line-height: 1.7; }
 .sync-warning { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; padding: 9px 12px; border-radius: 4px; font-size: 14px; background: var(--el-color-warning-light-9); overflow-wrap: anywhere; }
 .sync-state.synced { color: var(--el-text-color-regular); }
 .sync-state.pending { color: var(--el-color-warning-dark-2); }

@@ -53,14 +53,19 @@ func Run(ctx context.Context, cfgFile string, modules ...server.Module) error {
 		Settings:      settings,
 		UploadEnabled: cfg.UploadEnabled,
 	}
-	if cfg.UploadEnabled {
+	if cfg.UploadEnabled || cfg.ServeLocal {
 		uploadConfig := cfg.Storage.LocalConfig()
 		uploader, err := storage.NewLocal(uploadConfig)
 		if err != nil {
 			return fmt.Errorf("init storage: %w", err)
 		}
-		deps.Uploader = uploader
-		deps.MaxFileBytes = uploadConfig.MaxBytes
+		if cfg.UploadEnabled {
+			deps.Uploader = uploader
+			deps.MaxFileBytes = uploadConfig.MaxBytes
+		}
+		if cfg.ServeLocal {
+			deps.LocalFiles = uploader
+		}
 		log.Infof("storage initialized at %s", uploadConfig.Directory)
 	}
 

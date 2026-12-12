@@ -1,0 +1,40 @@
+# Sourced by scripts/ops. Only the dump goes to stdout in the pipeline.
+dump_database() {
+    if [[ $mode == dev ]]; then
+        "${compose[@]}" exec -T pgsql sh -ec '
+            export PGPASSWORD="$POSTGRES_PASSWORD"
+            exec pg_dump -w --no-owner --no-privileges -U "$POSTGRES_USER" -- "$POSTGRES_DB"'
+        return
+    fi
+    deploy run --rm --no-deps -T backup '
+        case "$DATABASE_DRIVER" in
+            postgres)
+                export PGPASSWORD="$DATABASE_PASSWORD"
+                exec pg_dump -w --no-owner --no-privileges -h "$DATABASE_HOST" -p "$DATABASE_PORT" \
+                    -U "$DATABASE_USERNAME" -- "$DATABASE_DBNAME" ;;
+            mysql)
+                command -v mysqldump >/dev/null || {
+                    echo "Enable docker-compose.mysql.yaml for MySQL backups." >&2
+                    exit 1
+                }
+                export MYSQL_PWD="$DATABASE_PASSWORD"
+                exec mysqldump --single-transaction --quick --no-tablespaces --set-gtid-purged=OFF \
+                    --hex-blob --routines --events --triggers -h "$DATABASE_HOST" -P "$DATABASE_PORT" \
+                    -u "$DATABASE_USERNAME" -- "$DATABASE_DBNAME" ;;
+            *) echo "Unsupported database driver." >&2; exit 1 ;;
+        esac'
+}
+
+[[ $mode == compose || $mode == dev ]] || fail 'backup supports MODE=compose or MODE=dev.'
+umask 077
+directory=${BACKUP_DIR:-"$root/backups"}
+mkdir -p "$directory"
+partial=$(mktemp "$directory/.backplane-XXXXXXXX")
+trap 'rm -f -- "$partial"' EXIT
+dump_database | gzip -c >"$partial"
+size=$(gzip -dc "$partial" | wc -c)
+(( size > 0 )) || fail 'empty database dump.'
+# Publish only complete dumps. A hard link cannot overwrite another backup.
+destination="$directory/backplane-$mode-$(date +%Y%m%d-%H%M%S)-${partial##*-}.sql.gz"
+ln "$partial" "$destination"
+printf 'Backup saved to %s\n' "$destination"

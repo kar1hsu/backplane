@@ -149,3 +149,27 @@ func TestStorageMaxSizeDefaultAndExplicitNonpositive(t *testing.T) {
 		}
 	}
 }
+
+func TestServeLocalDefaultsToUploadAndCanBeOverridden(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "config.yaml")
+	for _, tt := range []struct {
+		upload, env, yaml string
+		serve, invalid    bool
+	}{
+		{"false", "", "{}", false, false},
+		{"true", "", "{}", true, false},
+		{"false", "", "storage: {serve_local: true}", true, false},
+		{"true", "false", "storage: {serve_local: true}", false, false},
+		{"false", "yes", "{}", false, true},
+	} {
+		t.Setenv("API_UPLOAD_ENABLED", tt.upload)
+		t.Setenv("STORAGE_SERVE_LOCAL", tt.env)
+		if err := os.WriteFile(file, []byte(tt.yaml), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(file)
+		if (err != nil) != tt.invalid || cfg.ServeLocal != tt.serve {
+			t.Fatalf("%+v: serve = %t, error = %v", tt, cfg.ServeLocal, err)
+		}
+	}
+}

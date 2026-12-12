@@ -60,9 +60,11 @@ jobs:
           BACKPLANE_DEV_POSTGRES_PASSWORD: ci-postgres
           BACKPLANE_DEV_REDIS_PASSWORD: ci-redis
         run: |
-          bash -n scripts/dev
+          for script in scripts/dev scripts/dev-env scripts/ops scripts/backup; do
+            bash -n "$script"
+          done
           make -n dev DEV_ARGS='--worker --scheduler'
-          make -n dev-down
+          make -n dev-down check doctor migrate-status logs backup
           docker compose --env-file /dev/null -f deploy/docker-compose.dev.yaml config --format json |
             jq -e '.name == "backplane-dev" and (.services | keys == ["pgsql", "redis"]) and
               ([.services[].ports[]] | all(.host_ip == "127.0.0.1")) and
@@ -123,9 +125,11 @@ jobs:
           POSTGRES_PASSWORD: ci-postgres
         run: |
           docker compose --env-file deploy/.env.example -f deploy/docker-compose.yaml config --format json |
-            jq -e '(.services.api.environment.API_UPLOAD_ENABLED // "") == ""'
-          API_UPLOAD_ENABLED=true docker compose --env-file deploy/.env.example -f deploy/docker-compose.yaml config --format json |
-            jq -e '.services.api.environment.API_UPLOAD_ENABLED == "true"'
+            jq -e '.services.api.environment | (.API_UPLOAD_ENABLED // "") == "" and (.STORAGE_SERVE_LOCAL // "") == ""
+              and .STORAGE_DIRECTORY == "/app/storage/uploads"'
+          API_UPLOAD_ENABLED=true STORAGE_SERVE_LOCAL=false STORAGE_PUBLIC_URL=/media \
+            docker compose --env-file deploy/.env.example -f deploy/docker-compose.yaml config --format json |
+            jq -e '.services.api.environment | .API_UPLOAD_ENABLED == "true" and .STORAGE_SERVE_LOCAL == "false" and .STORAGE_PUBLIC_URL == "/media"'
 
       - name: Prepare embedded frontend placeholder
         run: |
@@ -148,6 +152,12 @@ jobs:
           BACKPLANE_TASK_TEST_REDIS_ADDR=127.0.0.1:16379 BACKPLANE_TASK_TEST_REDIS_PASSWORD="$REDIS_PASSWORD" \
             go test ./apps/admin/internal/service -run '^TestTaskMonitorWithRealRedis$' -count=1 -v
           cp config/config.yaml.example "$RUNNER_TEMP/migration.yaml"
+          if DATABASE_PORT=15432 DATABASE_PASSWORD="$POSTGRES_PASSWORD" \
+            "$RUNNER_TEMP/backplane-migrate" -status -config "$RUNNER_TEMP/migration.yaml" > "$RUNNER_TEMP/status"; then
+            exit 1
+          fi
+          grep -q 'pending$' "$RUNNER_TEMP/status"
+          test "$("${compose[@]}" exec -T pgsql psql -U backplane -Atc "SELECT COUNT(*) FROM pg_tables WHERE schemaname = 'public'")" = 0
           for pass in 1 2; do
             DATABASE_DRIVER=mysql DATABASE_PORT=13306 DATABASE_USERNAME=root DATABASE_PASSWORD="$MYSQL_ROOT_PASSWORD" \
               "$RUNNER_TEMP/backplane-migrate" -config "$RUNNER_TEMP/migration.yaml"
@@ -155,9 +165,26 @@ jobs:
               "$RUNNER_TEMP/backplane-migrate" -config "$RUNNER_TEMP/migration.yaml"
           done
 
-          empty_tables='SELECT (SELECT COUNT(*) FROM sys_config) + (SELECT COUNT(*) FROM sys_dictionary) + (SELECT COUNT(*) FROM sys_dictionary_item)'
-          test "$("${compose[@]}" exec -T -e MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql mysql -uroot -Nse "$empty_tables" backplane)" = 0
-          test "$("${compose[@]}" exec -T pgsql psql -U backplane -d backplane -Atc "$empty_tables")" = 0
+          seed_counts='SELECT (SELECT COUNT(*) FROM sys_config WHERE builtin AND enabled AND editable),
+                              (SELECT COUNT(*) FROM sys_dictionary), (SELECT COUNT(*) FROM sys_dictionary_item)'
+          test "$("${compose[@]}" exec -T -e MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql mysql -uroot -Nse "$seed_counts" backplane)" = $'6\t0\t0'
+          test "$("${compose[@]}" exec -T pgsql psql -U backplane -d backplane -Atc "$seed_counts")" = '6|0|0'
+
+          # Use the default PostgreSQL client and MySQL override against the same isolated CI project.
+          export COMPOSE_PROJECT_NAME=backplane-ci-migrations
+          COMPOSE_FILE=docker-compose.yaml make backup BACKUP_DIR="$RUNNER_TEMP/pg-backup"
+          COMPOSE_FILE=docker-compose.yaml:docker-compose.mysql.yaml make backup BACKUP_DIR="$RUNNER_TEMP/mysql-backup"
+          "${compose[@]}" exec -T pgsql createdb -U backplane restored
+          gzip -dc "$RUNNER_TEMP/pg-backup/"*.sql.gz | "${compose[@]}" exec -T pgsql psql -U backplane -d restored -v ON_ERROR_STOP=1 -q
+          mysql=("${compose[@]}" exec -T -e MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql mysql -uroot)
+          "${mysql[@]}" -e 'CREATE DATABASE restored CHARACTER SET utf8mb4'
+          gzip -dc "$RUNNER_TEMP/mysql-backup/"*.sql.gz | "${mysql[@]}" restored
+          test "$("${mysql[@]}" -Nse 'SELECT COUNT(*) FROM sys_user' restored)" = 1
+          test "$("${compose[@]}" exec -T pgsql psql -U backplane -d restored -Atc 'SELECT COUNT(*) FROM sys_user')" = 1
+          DATABASE_DBNAME=restored DATABASE_DRIVER=mysql DATABASE_PORT=13306 DATABASE_USERNAME=root DATABASE_PASSWORD="$MYSQL_ROOT_PASSWORD" \
+            make migrate-status CONFIG="$RUNNER_TEMP/migration.yaml"
+          DATABASE_DBNAME=restored DATABASE_PORT=15432 DATABASE_PASSWORD="$POSTGRES_PASSWORD" \
+            make migrate-status CONFIG="$RUNNER_TEMP/migration.yaml"
 
           export BACKPLANE_ADMIN_INTEGRATION_CONFIG="$RUNNER_TEMP/migration.yaml"
           export BACKPLANE_ADMIN_INTEGRATION_MIGRATOR="$RUNNER_TEMP/backplane-migrate"
