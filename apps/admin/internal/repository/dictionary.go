@@ -54,7 +54,7 @@ func (r *DictionaryRepo) ReadWithItems(ctx context.Context, id uint) (*model.Sys
 
 func (r *DictionaryRepo) ConfigReferences(ctx context.Context, id uint) ([]model.SysConfig, error) {
 	var configs []model.SysConfig
-	err := r.DB(ctx).Select("name", "key", "enabled", "value").
+	err := r.DB(ctx).Select("id", "revision", "name", "key", "enabled", "value").
 		Where("dictionary_id = ?", id).Order("id ASC").Find(&configs).Error
 	return configs, err
 }

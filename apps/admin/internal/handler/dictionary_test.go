@@ -96,7 +96,7 @@ func TestDictionaryHTTPContract(t *testing.T) {
 	call("DELETE", "/1?revision=1", "", 409)
 	call("PUT", "/1", `{"name":"漏传 items","revision":1}`, errcode.ErrParam)
 	call("PUT", "/1", `{"name":"停用","items":null,"revision":1}`, errcode.ErrParam)
-	updated := call("PUT", "/1", `{"name":"停用","enabled":false,"items":[],"revision":1}`, 0)
+	updated := call("PUT", "/1", `{"name":"停用","enabled":false,"items":[],"revision":1,"reference_version":""}`, 0)
 	if err := json.Unmarshal(updated, &detail); err != nil || detail.Record.Revision != 2 || detail.Items == nil || len(detail.Items) != 0 {
 		t.Fatalf("updated data: %s, %v", updated, err)
 	}
@@ -141,4 +141,25 @@ func TestDictionaryHTTPContract(t *testing.T) {
 		t.Fatalf("visible configuration summaries = %+v", visible)
 	}
 	call("DELETE", "/2?revision=1", "", 409)
+	// A new binding invalidates an empty preview, and changing a binding
+	// invalidates a nonempty preview even when its count does not change.
+	if limited.References.Version == "" || limited.References.Version != full.References.Version {
+		t.Fatal("expected a stable reference version across permission levels")
+	}
+	update := func(version string, code int) {
+		t.Helper()
+		call("PUT", "/2", `{"name":"语言","enabled":false,"items":[],"revision":1,"reference_version":"`+version+`"}`, code)
+	}
+	update("", 409)
+	if err := db.Model(&model.SysConfig{}).Where("name = ?", "内部语言设置").
+		Updates(map[string]any{"enabled": false, "revision": 2}).Error; err != nil {
+		t.Fatal(err)
+	}
+	update(full.References.Version, 409)
+	var fresh service.DictionaryDetail
+	if err := json.Unmarshal(call("GET", "/2", "", 0), &fresh); err != nil || fresh.References == nil ||
+		fresh.Record.Revision != 1 || len(fresh.Items) != 1 || fresh.References.Version == full.References.Version {
+		t.Fatalf("conflict must roll back the dictionary update: %+v, %v", fresh, err)
+	}
+	update(fresh.References.Version, 0)
 }

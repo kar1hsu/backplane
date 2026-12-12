@@ -26,6 +26,9 @@ const pendingCount = computed(() => rows.value.filter(row => row.cache_status ==
 const cacheLabel: Record<CacheStatus, string> = { synced: '已同步', pending: '待同步', unknown: '无法确认' }
 const pendingWrite = ref<{ key?: string; message: string }>()
 const loading = ref(false)
+const refreshing = ref<string | null>(null)
+const deleting = ref<number>()
+const busy = computed(() => loading.value || refreshing.value !== null || deleting.value !== undefined)
 const error = ref('')
 const filter = reactive({ keyword: '', group: '', enabled: '' as '' | boolean })
 const page = ref(1)
@@ -87,11 +90,15 @@ async function load() {
 const drawer = ref(false)
 const selected = ref<ConfigRecord>()
 function open(row?: ConfigRecord) {
+  if (busy.value || batch.value) return
   selected.value = row
   drawer.value = true
 }
-async function afterWrite(result: ConfigWriteResult, key?: string, deleted = false) {
+function onDrawerSaved(result: ConfigWriteResult, key: string) {
   drawer.value = false
+  void afterWrite(result, key)
+}
+async function afterWrite(result: ConfigWriteResult, key?: string, deleted = false) {
   const message = deleted ? '配置已删除' : '配置已保存'
   if (result?.cache_status === 'pending') {
     pendingWrite.value = { key, message: message + '，缓存待同步' }
@@ -139,6 +146,7 @@ function displayValue(row: ConfigRecord) {
   return row.value || '—'
 }
 function startBatch() {
+  if (busy.value || drawer.value || batch.value) return
   drafts.value = Object.fromEntries(rows.value.map(row => [row.id, row.value]))
   batchError.value = ''
   batch.value = true
@@ -178,9 +186,8 @@ async function saveBatch() {
     saving.value = false
   }
 }
-const refreshing = ref<string | null>(null)
 async function refresh(key?: string) {
-  if (refreshing.value !== null || batch.value || !canEdit.value) return
+  if (busy.value || batch.value || !canEdit.value) return
   refreshing.value = key ?? ''
   try {
     await refreshConfig(key)
@@ -193,13 +200,19 @@ async function refresh(key?: string) {
   }
 }
 async function remove(row: ConfigRecord) {
+  if (busy.value || batch.value || drawer.value || !canDelete.value) return
+  deleting.value = row.id
   try {
     await ElMessageBox.confirm(`删除配置“${row.name}”（${row.key}）？`, '删除配置', { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' })
-  } catch { return }
+  } catch {
+    deleting.value = undefined
+    return
+  }
   try {
     const { data } = await deleteConfig(row)
     await afterWrite(data, row.key, true)
   } catch { await load() }
+  finally { deleting.value = undefined }
 }
 function resetFilter() {
   Object.assign(filter, { keyword: '', group: '', enabled: '' })
@@ -215,7 +228,7 @@ onDeactivated(() => { revisiting = true })
 onActivated(() => {
   if (revisiting) {
     void loadDictionaries()
-    if (!batch.value && !drawer.value) void load()
+    if (!busy.value && !batch.value && !drawer.value) void load()
   }
   revisiting = false
 })
@@ -229,10 +242,10 @@ onBeforeUnmount(() => { ++listSequence; ++dictionarySequence })
         <h2>系统配置</h2>
         <div class="toolbar">
           <template v-if="!batch">
-            <el-button :loading="loading" @click="refreshList">刷新列表</el-button>
-            <el-button v-if="canEdit" :loading="refreshing === ''" :disabled="loading || refreshing !== null" @click="refresh()">同步全部缓存</el-button>
-            <el-button v-if="canEdit" :disabled="loading || refreshing !== null || !rows.length" @click="startBatch">批量编辑</el-button>
-            <el-button v-if="canAdd" type="primary" @click="open()">新增配置</el-button>
+            <el-button :loading="loading" :disabled="busy" @click="refreshList">刷新列表</el-button>
+            <el-button v-if="canEdit" :loading="refreshing === ''" :disabled="busy" @click="refresh()">同步全部缓存</el-button>
+            <el-button v-if="canEdit" :disabled="busy || !rows.length" @click="startBatch">批量编辑</el-button>
+            <el-button v-if="canAdd" type="primary" :disabled="busy" @click="open()">新增配置</el-button>
           </template>
           <template v-else>
             <el-button :disabled="saving" @click="cancelBatch">{{ batchConflict ? '放弃修改并重新加载' : '取消批量编辑' }}</el-button>
@@ -259,7 +272,7 @@ onBeforeUnmount(() => { ++listSequence; ++dictionarySequence })
         <span v-if="pendingCount && !pendingWrite">{{ pendingCount }} 项配置待同步。</span>
         <span v-if="orphanCount">{{ orphanCount }} 个已删除或未配置的键仍有缓存。</span>
       </template>
-      <el-button v-if="canEdit && !batch" link type="primary" :disabled="loading || refreshing !== null"
+      <el-button v-if="canEdit && !batch" link type="primary" :disabled="busy"
         @click="refresh(pendingWrite?.key)">{{ pendingWrite?.key ? '重试同步此项' : '重试同步全部' }}</el-button>
       <span v-if="!canEdit">请联系有配置编辑权限的管理员同步缓存。</span>
     </div>
@@ -298,11 +311,11 @@ onBeforeUnmount(() => { ++listSequence; ++dictionarySequence })
       <el-table-column v-if="!batch" label="操作" :width="canSeeHistory ? 200 : 150" fixed="right">
         <template #default="{ row }">
           <div class="actions">
-            <el-button link type="primary" @click="open(row)">{{ canEdit ? '编辑' : '查看' }}</el-button>
-            <el-button v-if="canEdit" link type="primary" :loading="refreshing === row.key" :disabled="loading || refreshing !== null" @click="refresh(row.key)">同步</el-button>
+            <el-button link type="primary" :disabled="busy" @click="open(row)">{{ canEdit ? '编辑' : '查看' }}</el-button>
+            <el-button v-if="canEdit" link type="primary" :loading="refreshing === row.key" :disabled="busy" @click="refresh(row.key)">同步</el-button>
             <el-button v-if="canSeeHistory" link type="primary"
               @click="router.push({ path: '/system/operlog', query: { config_key: row.key } })">变更记录</el-button>
-            <el-button v-if="canDelete && !row.builtin" link type="danger" :disabled="row.enabled" :title="row.enabled ? '停用后可删除' : '删除配置'" @click="remove(row)">删除</el-button>
+            <el-button v-if="canDelete && !row.builtin" link type="danger" :loading="deleting === row.id" :disabled="busy || row.enabled" :title="row.enabled ? '停用后可删除' : '删除配置'" @click="remove(row)">删除</el-button>
           </div>
         </template>
       </el-table-column>
@@ -314,7 +327,7 @@ onBeforeUnmount(() => { ++listSequence; ++dictionarySequence })
   </el-card>
   <el-empty v-else description="暂无系统配置访问权限" />
   <ConfigDrawer v-if="drawer" :dictionaries="dictionaries" :record="selected" :writable="selected ? canEdit : canAdd"
-    @close="drawer = false" @saved="afterWrite" @reload="drawer = false; refreshList()" />
+    @close="drawer = false" @saved="onDrawerSaved" @reload="drawer = false; refreshList()" />
   <el-dialog :model-value="!!preview" title="查看 JSON" width="min(680px, 94vw)" @close="preview = undefined">
     <div class="code secondary">{{ preview?.key }}</div>
     <pre class="json-preview">{{ jsonText }}</pre>

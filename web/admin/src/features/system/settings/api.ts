@@ -79,6 +79,7 @@ export interface DictionaryDetail {
   record: DictionaryRecord
   items: DictionaryItem[]
   references?: {
+    version: string
     total: number
     item_counts: Record<string, number>
     configs: { name: string; key: string; enabled: boolean; item?: string }[] | null
@@ -95,7 +96,9 @@ export const listDictionaries = (params: DictionaryQuery) =>
 export const getDictionary = (id: number) => request.get<DictionaryDetail>(`${dictionaries}/${id}`, inlineError)
 export const createDictionary = (body: DictionaryBody & { code: string }) =>
   request.post<DictionaryDetail>(dictionaries, body, inlineError)
-export const updateDictionary = (record: DictionaryRecord, body: DictionaryBody) =>
-  request.put<DictionaryDetail>(`${dictionaries}/${record.id}`, { ...body, revision: record.revision }, inlineError)
+export const updateDictionary = (record: DictionaryRecord, body: DictionaryBody, referenceVersion?: string) =>
+  request.put<DictionaryDetail>(`${dictionaries}/${record.id}`, {
+    ...body, revision: record.revision, reference_version: referenceVersion,
+  }, inlineError)
 export const deleteDictionary = (record: DictionaryRecord) =>
   request.delete<null>(`${dictionaries}/${record.id}`, { params: { revision: record.revision } })

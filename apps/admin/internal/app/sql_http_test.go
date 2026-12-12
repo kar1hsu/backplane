@@ -154,6 +154,32 @@ func TestAdminSQLMigrationsAndHTTP(t *testing.T) {
 	t.Run("configuration history and separate audit permissions", func(t *testing.T) {
 		checkAuditHistory(t, db, server, adminToken, createAdminFixture(t, db, "log_reader", editor.user.Password))
 	})
+	t.Run("dictionary references change after preview", func(t *testing.T) {
+		var dict model.SysDictionary
+		checkAdminSQL(t, "find active dictionary", db.Where("code = ?", "integration-active").First(&dict))
+		path := fmt.Sprintf("/admin/dictionaries/%d", dict.ID)
+		call := func(method, path, body string, code int) json.RawMessage {
+			t.Helper()
+			return requireAdminResponse(t, adminIntegrationRequest(t, server, method, path, adminToken, body), http.StatusOK, code)
+		}
+		var detail service.DictionaryDetail
+		if err := json.Unmarshal(call(http.MethodGet, path, "", 0), &detail); err != nil || detail.References != nil {
+			t.Fatalf("expected an unreferenced dictionary: %+v, %v", detail, err)
+		}
+		setting := fmt.Sprintf(`{"key":"integration.choice","name":"Choice","type":"select","value":"allow","dictionary_id":%d}`, dict.ID)
+		call(http.MethodPost, configList, setting, 0)
+		update := func(version string, code int) {
+			t.Helper()
+			body := fmt.Sprintf(`{"name":"Disabled","enabled":false,"items":[],"revision":%d,"reference_version":%q}`, dict.Revision, version)
+			call(http.MethodPut, path, body, code)
+		}
+		update("", http.StatusConflict)
+		if err := json.Unmarshal(call(http.MethodGet, path, "", 0), &detail); err != nil ||
+			detail.Record.Revision != dict.Revision || len(detail.Items) != 2 || detail.References == nil || detail.References.Version == "" {
+			t.Fatalf("expected unchanged dictionary with new references: %+v, %v", detail, err)
+		}
+		update(detail.References.Version, 0)
+	})
 	t.Run("readiness and dependency recovery", func(t *testing.T) {
 		check := func(status int, databaseState, redisState string) {
 			t.Helper()

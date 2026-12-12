@@ -31,6 +31,19 @@ export interface DictionaryUsage {
   rows: ReferenceRow[]
 }
 
+// Compare the visible impact, including changes that leave the total unchanged.
+// A restricted response only exposes counts per item.
+export function needsDictionaryConfirmation(previous?: DictionaryUsage, latest?: DictionaryUsage) {
+  if (!latest) return !!previous?.total
+  if (!previous || previous.total !== latest.total || previous.restricted !== latest.restricted ||
+      previous.rows.length !== latest.rows.length) return true
+  return latest.rows.some((row, index) => {
+    const old = previous.rows[index]
+    return row.key !== old.key || row.name !== old.name || row.enabled !== old.enabled ||
+      row.item !== old.item || row.count !== old.count || row.reason !== old.reason
+  })
+}
+
 // With no draft changes, include every binding, including legacy values
 // that no longer match an item. A category shutdown affects these too.
 export function dictionaryUsage(detail: DictionaryDetail, changes?: ReturnType<typeof dictionaryChanges>): DictionaryUsage | undefined {

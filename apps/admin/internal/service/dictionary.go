@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
@@ -18,12 +19,13 @@ import (
 )
 
 var (
-	ErrDictionaryInput    = errors.New("字典参数错误")
-	ErrDictionaryCodeUsed = errors.New("字典编码已存在")
-	ErrDictionaryRevision = errors.New("字典已被其他人修改，请刷新后重试")
-	ErrDictionaryInUse    = errors.New("字典仍被系统配置使用，请先更换配置绑定的字典或删除配置")
-	ErrDictionaryEnabled  = errors.New("请先停用字典再删除")
-	dictionaryCodePattern = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$`)
+	ErrDictionaryInput             = errors.New("字典参数错误")
+	ErrDictionaryCodeUsed          = errors.New("字典编码已存在")
+	ErrDictionaryRevision          = errors.New("字典已被其他人修改，请刷新后重试")
+	ErrDictionaryReferencesChanged = errors.New("配置引用已变化，请重新核对后保存")
+	ErrDictionaryInUse             = errors.New("字典仍被系统配置使用，请先更换配置绑定的字典或删除配置")
+	ErrDictionaryEnabled           = errors.New("请先停用字典再删除")
+	dictionaryCodePattern          = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$`)
 )
 
 type DictionaryService struct {
@@ -48,8 +50,9 @@ type CreateDictionaryRequest struct {
 }
 
 type UpdateDictionaryRequest struct {
-	Code     *string `json:"code"`
-	Revision int64   `json:"revision"`
+	Code             *string `json:"code"`
+	Revision         int64   `json:"revision"`
+	ReferenceVersion *string `json:"reference_version"`
 	DictionaryFields
 }
 
@@ -60,9 +63,23 @@ type DictionaryDetail struct {
 }
 
 type DictionaryReferences struct {
+	Version    string                      `json:"version"`
 	Total      int                         `json:"total"`
 	ItemCounts map[string]int              `json:"item_counts"`
 	Configs    []DictionaryConfigReference `json:"configs"`
+}
+
+// ConfigReferences is ordered by ID. Only IDs and revisions contribute to
+// the version, so it never contains a setting's key, name or value.
+func referenceVersion(configs []model.SysConfig) string {
+	if len(configs) == 0 {
+		return ""
+	}
+	hash := sha256.New()
+	for _, cfg := range configs {
+		_, _ = fmt.Fprintf(hash, "%d:%d\n", cfg.ID, cfg.Revision) // hash.Hash writes never fail.
+	}
+	return fmt.Sprintf("%x", hash.Sum(nil))
 }
 
 type DictionaryConfigReference struct {
@@ -151,7 +168,7 @@ func (s *DictionaryService) GetByID(ctx context.Context, op Operator, id uint) (
 		}
 		// Never return a raw config value. An old selection can be absent
 		// from the dictionary. Only current dictionary items can be named.
-		refs := &DictionaryReferences{Total: len(configs), ItemCounts: make(map[string]int)}
+		refs := &DictionaryReferences{Version: referenceVersion(configs), Total: len(configs), ItemCounts: make(map[string]int)}
 		for _, item := range result.Items {
 			refs.ItemCounts[item.Value] = 0
 		}
@@ -239,6 +256,17 @@ func (s *DictionaryService) Update(ctx context.Context, id uint, req *UpdateDict
 				return fmt.Errorf("%w：字典编码创建后无法修改", ErrDictionaryInput)
 			}
 			return ErrDictionaryRevision
+		}
+		// Updating the parent has acquired the lock shared by config validation.
+		// An explicit empty version means the preview had no bindings.
+		if req.ReferenceVersion != nil {
+			configs, err := s.repo.ConfigReferences(ctx, id)
+			if err != nil {
+				return err
+			}
+			if referenceVersion(configs) != *req.ReferenceVersion {
+				return ErrDictionaryReferencesChanged
+			}
 		}
 		audit.Add(ctx, before.Code+" · 名称", before.Name, strings.TrimSpace(req.Name))
 		audit.Add(ctx, before.Code+" · 说明", before.Description, strings.TrimSpace(req.Description))

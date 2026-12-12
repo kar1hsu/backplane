@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { dictionaryChanges, dictionaryUsage } from '../src/features/system/settings/dictionary-references.ts'
+import { dictionaryChanges, dictionaryUsage, needsDictionaryConfirmation } from '../src/features/system/settings/dictionary-references.ts'
 
 const detail = {
   record: { id: 5, enabled: true, revision: 3 },
@@ -74,4 +74,51 @@ test('restricted previews count only affected bindings and fall back to totals f
   const impact = dictionaryUsage(latest, dictionaryChanges(detail, true, rows))
   assert.equal(impact.total, 2)
   assert.deepEqual(impact.rows, [{ item: '大写（A）', count: 2, reason: '停用选项' }])
+})
+
+test('confirmation rechecks only affected bindings even when the total stays the same', () => {
+  const items = draft()
+  items[0].enabled = false
+  const changes = dictionaryChanges(detail, true, items)
+  const preview = dictionaryUsage(detail, changes)
+  const latest = structuredClone(detail)
+  const recheck = () => needsDictionaryConfirmation(preview, dictionaryUsage(latest, changes))
+  assert.equal(needsDictionaryConfirmation(undefined, preview), true)
+  assert.equal(recheck(), false)
+  latest.references.configs[1].name = '无关配置'
+  assert.equal(recheck(), false)
+  latest.references.configs[0].enabled = false
+  assert.equal(recheck(), true)
+  latest.references.configs[0].enabled = true
+  latest.references.configs[0].key = 'order.replacement'
+  assert.equal(recheck(), true)
+  latest.references.configs[1].item = 'A'
+  const updated = dictionaryUsage(latest, changes)
+  assert.equal(updated.total, 2)
+  assert.equal(needsDictionaryConfirmation(preview, updated), true)
+  assert.equal(needsDictionaryConfirmation(updated, dictionaryUsage(latest, changes)), false)
+})
+
+test('recheck detects permission changes and restricted counts moving between items', () => {
+  const changes = dictionaryChanges(detail, false, draft())
+  const latest = structuredClone(detail)
+  latest.references.configs = null
+  const restricted = dictionaryUsage(latest, changes)
+  assert.equal(needsDictionaryConfirmation(dictionaryUsage(detail, changes), restricted), true)
+  assert.equal(needsDictionaryConfirmation(restricted, dictionaryUsage(latest, changes)), false)
+  latest.references.item_counts.a--
+  latest.references.item_counts.A++
+  const updated = dictionaryUsage(latest, changes)
+  assert.equal(restricted.total, updated.total)
+  assert.equal(needsDictionaryConfirmation(restricted, updated), true)
+  assert.equal(needsDictionaryConfirmation(updated, dictionaryUsage(latest, changes)), false)
+})
+
+test('removing all affected bindings requires exactly one further confirmation', () => {
+  const preview = dictionaryUsage(detail)
+  const empty = { total: 0, restricted: false, rows: [] }
+  assert.equal(needsDictionaryConfirmation(undefined, undefined), false)
+  assert.equal(needsDictionaryConfirmation(preview, undefined), true)
+  assert.equal(needsDictionaryConfirmation(empty, undefined), false)
+  assert.equal(needsDictionaryConfirmation(empty, preview), true)
 })
