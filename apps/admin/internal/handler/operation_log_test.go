@@ -42,6 +42,7 @@ func TestAuditFiltersExportAndPreview(t *testing.T) {
 	router.GET("/export", handler.Export(model.LogOperation))
 	router.GET("/preview", handler.RetentionPreview)
 	router.GET("/login", handler.List(model.LogLogin))
+	router.GET("/login/export", handler.Export(model.LogLogin))
 	get := func(path string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
@@ -81,8 +82,9 @@ func TestAuditFiltersExportAndPreview(t *testing.T) {
 	}
 	const filter = "?username=editor&client_ip=127.0.0.1&module=settings&keyword=updated&config_key=site.long_name&success=true"
 	var page struct {
-		Total int
-		List  []model.SysOperationLog
+		Total    int
+		List     []model.SysOperationLog
+		Timezone string
 	}
 	read("/logs"+filter, 0, &page)
 	if page.Total != 1 || len(page.List) != 1 || page.List[0].ID != 1 {
@@ -93,6 +95,18 @@ func TestAuditFiltersExportAndPreview(t *testing.T) {
 		t.Fatalf("login filter: %+v", page)
 	}
 	read("/export?success=oops", errcode.ErrParam, nil)
+	for _, path := range []string{"/logs", "/login", "/export", "/login/export"} {
+		for _, query := range []string{
+			"start_time=2026-02-30", "end_time=oops", "start_time=2026-02-01&end_time=2026-01-31",
+			"end_time=2026-06-01T16:00:00%2B24:00", "start_time=2026-06-01T16:00:00%2B08:60",
+			"start_time=2026-06-01T08:00:00.001Z&end_time=2026-06-01T16:00:00.000%2B08:00",
+		} {
+			read(path+"?"+query, errcode.ErrParam, nil)
+		}
+	}
+	if page.Timezone != time.Local.String() {
+		t.Fatalf("list timezone=%q, want %q", page.Timezone, time.Local)
+	}
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
 	for path, want := range map[string]int{"/export" + filter: 2, "/export?username=nobody": 1} {
@@ -125,6 +139,17 @@ func TestAuditFiltersExportAndPreview(t *testing.T) {
 		}
 	}
 	read("/preview?days=3651", errcode.ErrParam, nil)
+}
+
+func TestCSVUsesSystemTimezoneWithOffset(t *testing.T) {
+	entry := &model.SysOperationLog{}
+	entry.CreatedAt = time.Date(2026, 6, 1, 8, 0, 0, 0, time.UTC)
+	want := entry.CreatedAt.Local().Format("2006-01-02 15:04:05 -07:00")
+	for _, kind := range []model.LogKind{model.LogLogin, model.LogOperation} {
+		if got := logRow(kind, entry)[0]; got != want {
+			t.Fatalf("%s time = %q, want %q", kind, got, want)
+		}
+	}
 }
 
 func TestCSVCell(t *testing.T) {

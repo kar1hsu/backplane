@@ -4,8 +4,9 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { clearOperationLogs, deleteOperationLog, exportLogs, getLogList, type LogFilter, type LogKind } from '@/api/operationLog'
 import { useUserStore } from '@/store/user'
+import { formatDateTime } from '@/utils/date-time'
 import { usePagedList } from '@/utils/paged-list'
-import { deviceName, emptyLogFilter, formatLogTime, logDateRange, logQuery } from './audit-log'
+import { deviceName, emptyLogFilter, logDateRange, logQuery } from './audit-log'
 import AuditLogDetail from './AuditLogDetail.vue'
 import LogRetentionPreview from './LogRetentionPreview.vue'
 
@@ -18,13 +19,14 @@ const canDelete = computed(() => !login && user.hasPermission('system:operlog:de
 const canClear = computed(() => !login && user.hasPermission('system:operlog:clear'))
 const details = ref<InstanceType<typeof AuditLogDetail>>()
 const filter = reactive(emptyLogFilter())
+const timezone = ref<string>()
 const route = useRoute()
 const router = useRouter()
 const configKey = computed(() => !login && route.name === 'SystemOperLog' && typeof route.query.config_key === 'string'
   ? route.query.config_key.trim() : '')
 const shortcuts = [1, 7, 30].map(days => ({
   text: days === 1 ? '今天' : `最近 ${days} 天`,
-  value: () => logDateRange(days),
+  value: () => logDateRange(days, new Date(), timezone.value),
 }))
 const defaultTime = logDateRange(1)
 const displayedFilter = shallowRef<LogFilter>()
@@ -35,7 +37,10 @@ const { page, pageSize, tableData, total, loading, fetchData, changePage } = use
   const current = applied
   try {
     const result = await getLogList(props.kind, { ...query, ...current }, signal)
-    if (!signal.aborted) displayedFilter.value = current
+    if (!signal.aborted) {
+      displayedFilter.value = current
+      timezone.value = result.data.timezone
+    }
     return result
   } catch (error) {
     if (!signal.aborted && displayedFilter.value) applied = displayedFilter.value
@@ -134,9 +139,9 @@ onScopeDispose(() => download?.abort())
   <el-card>
     <template #header>
       <div class="header">
-        <span>{{ title }}</span>
+        <span>{{ title }} <small v-if="timezone" class="timezone">系统时区 {{ timezone }}</small></span>
         <el-space wrap>
-          <LogRetentionPreview v-if="!login && user.hasPermission('system:operlog:list')" />
+          <LogRetentionPreview v-if="!login && timezone && user.hasPermission('system:operlog:list')" :timezone="timezone" />
           <el-button v-if="canExport" :loading="exporting" :disabled="loading || !total"
             title="导出本次查询的全部结果" @click="exportCSV">导出 CSV</el-button>
           <el-button v-if="canClear" type="danger" plain @click="clear">清空日志</el-button>
@@ -169,7 +174,7 @@ onScopeDispose(() => download?.abort())
       </el-form-item>
       <el-form-item label="时间" class="time-filter">
         <el-date-picker v-model="filter.range" type="datetimerange" :shortcuts="shortcuts" :default-time="defaultTime"
-          range-separator="至" start-placeholder="开始" end-placeholder="结束" />
+          value-format="YYYY-MM-DD HH:mm:ss" :disabled="!timezone" range-separator="至" start-placeholder="开始" end-placeholder="结束" />
       </el-form-item>
       <el-form-item>
         <el-button type="primary" native-type="submit">查询</el-button>
@@ -180,7 +185,7 @@ onScopeDispose(() => download?.abort())
     <el-table :data="tableData" v-loading="loading" stripe row-key="id">
       <el-table-column prop="id" label="ID" width="70" />
       <el-table-column label="时间" width="175">
-        <template #default="{ row }">{{ formatLogTime(row.created_at) }}</template>
+        <template #default="{ row }">{{ formatDateTime(row.created_at, timezone) }}</template>
       </el-table-column>
       <el-table-column :label="login ? '登录账号' : '操作人'" min-width="100" show-overflow-tooltip>
         <template #default="{ row }">
@@ -240,12 +245,13 @@ onScopeDispose(() => download?.abort())
     </el-table>
     <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :total="total" :page-sizes="[10, 20, 50, 100]"
       layout="total, sizes, prev, pager, next" @change="changePage" />
-    <AuditLogDetail ref="details" :kind="kind" />
+    <AuditLogDetail v-if="timezone" ref="details" :kind="kind" :timezone="timezone" />
   </el-card>
 </template>
 
 <style scoped>
 .header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+.timezone { margin-left: 8px; color: var(--el-text-color-secondary); font-weight: normal; }
 .el-form-item { margin-right: 16px; max-width: 100%; }
 .config-key { max-width: min(360px, 56vw); }
 .config-key :deep(.el-tag__content) { overflow: hidden; text-overflow: ellipsis; }

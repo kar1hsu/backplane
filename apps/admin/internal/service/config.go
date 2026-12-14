@@ -31,9 +31,10 @@ func NewConfigService(repo *repository.ConfigRepo, cache *setting.Cache) *Config
 }
 
 var (
-	configKeyPattern     = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$`)
-	errConfigRevision    = errors.New("配置版本须为正整数")
-	ErrConfigSyncPending = errors.New("配置已保存，缓存待同步")
+	configKeyPattern       = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$`)
+	errConfigRevision      = errors.New("配置版本须为正整数")
+	ErrConfigSyncPending   = errors.New("配置已保存，缓存待同步")
+	ErrConfigBatchTooLarge = errors.New("配置项过多，无法完整记录变更，请分批保存")
 )
 
 func validateConfigKey(key string) error {
@@ -145,6 +146,9 @@ func (s *ConfigService) BatchUpdate(ctx context.Context, items []ConfigItem) err
 			return err
 		}
 		keys = append(keys, it.Key)
+	}
+	if !audit.ConfigBatchFits(keys) {
+		return ErrConfigBatchTooLarge
 	}
 	existing, err := s.repo.ListByKeys(ctx, keys)
 	if err != nil {

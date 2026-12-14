@@ -58,12 +58,16 @@ func (h *OperationLogHandler) List(kind model.LogKind) gin.HandlerFunc {
 		}
 		p := GetPagination(c)
 		list, total, err := h.svc.List(c.Request.Context(), p.Page, p.PageSize, filter)
+		if errors.Is(err, service.ErrLogTimeRange) {
+			response.Fail(c, errcode.ErrParam, err.Error())
+			return
+		}
 		if err != nil {
 			h.log.Errorw("list logs", "err", err)
 			response.Fail(c, errcode.ErrServer, "查询日志失败")
 			return
 		}
-		response.OK(c, gin.H{"list": list, "total": total, "page": p.Page, "size": p.PageSize})
+		response.OK(c, gin.H{"list": list, "total": total, "page": p.Page, "size": p.PageSize, "timezone": time.Local.String()})
 	}
 }
 
@@ -148,7 +152,7 @@ func logRow(kind model.LogKind, e *model.SysOperationLog) []string {
 	if e.Success {
 		result = "成功"
 	}
-	fields := []string{e.CreatedAt.Format(time.DateTime), e.Username}
+	fields := []string{e.CreatedAt.Local().Format("2006-01-02 15:04:05 -07:00"), e.Username}
 	if kind == model.LogLogin {
 		fields = append(fields, e.Action, result, e.ClientIP, e.UserAgent)
 	} else {
@@ -189,6 +193,10 @@ func (h *OperationLogHandler) Export(kind model.LogKind) gin.HandlerFunc {
 		// Finish the query before committing download headers. Spool to disk so
 		// an interrupted scan can return JSON without buffering all rows in RAM.
 		fail := func(err error) {
+			if errors.Is(err, service.ErrLogTimeRange) {
+				response.Fail(c, errcode.ErrParam, err.Error())
+				return
+			}
 			h.log.Errorw("export logs", "kind", kind, "err", err)
 			response.Fail(c, errcode.ErrServer, "导出日志失败")
 		}

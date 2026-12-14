@@ -50,7 +50,7 @@ export interface RetentionPreview {
 }
 
 export function getLogList(kind: LogKind, params: OperationLogQuery, signal?: AbortSignal) {
-  return request.get<PageResult<OperationLog>>(logPaths[kind], { params, signal })
+  return request.get<PageResult<OperationLog> & { timezone: string }>(logPaths[kind], { params, signal })
 }
 
 export function getLogById(kind: LogKind, id: number, signal?: AbortSignal) {

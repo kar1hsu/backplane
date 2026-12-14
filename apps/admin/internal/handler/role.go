@@ -122,7 +122,7 @@ func (h *RoleHandler) SetMenus(c *gin.Context) {
 		response.Fail(c, errcode.ErrParam, "参数错误: "+err.Error())
 		return
 	}
-	if err := h.svc.SetMenus(c.Request.Context(), operatorFrom(c), uint(id), req.MenuIDs); err != nil {
+	if err := h.svc.SetMenus(c.Request.Context(), operatorFrom(c), uint(id), req); err != nil {
 		failWith(c, err)
 		return
 	}

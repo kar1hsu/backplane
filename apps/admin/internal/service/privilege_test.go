@@ -175,10 +175,10 @@ func TestRolePrivilegeGuards(t *testing.T) {
 		wantForbidden bool
 	}{
 		{name: "non-super edits own role menus", wantForbidden: true, run: func() error {
-			return svc.SetMenus(ctx, f.aliceOp(), f.editorRole.ID, []uint{f.menuA.ID, f.menuB.ID})
+			return setCurrentMenus(t, svc, f.aliceOp(), f.editorRole.ID, []uint{f.menuA.ID, f.menuB.ID})
 		}},
 		{name: "non-super grants a menu they lack", wantForbidden: true, run: func() error {
-			return svc.SetMenus(ctx, f.aliceOp(), f.auditorRole.ID, []uint{f.menuB.ID})
+			return setCurrentMenus(t, svc, f.aliceOp(), f.auditorRole.ID, []uint{f.menuB.ID})
 		}},
 		{name: "non-super edits super admin role", wantForbidden: true, run: func() error {
 			return svc.Update(ctx, f.aliceOp(), f.adminRole.ID, &UpdateRoleRequest{Name: ptr("x")})
@@ -190,10 +190,10 @@ func TestRolePrivilegeGuards(t *testing.T) {
 			return svc.SetAPIs(ctx, f.aliceOp(), f.auditorRole.ID, []RoleAPIItem{{Path: "/admin/users", Method: "GET"}})
 		}},
 		{name: "non-super grants a menu they hold", run: func() error {
-			return svc.SetMenus(ctx, f.aliceOp(), f.auditorRole.ID, []uint{f.menuA.ID})
+			return setCurrentMenus(t, svc, f.aliceOp(), f.auditorRole.ID, []uint{f.menuA.ID})
 		}},
 		{name: "super grants any menu", run: func() error {
-			return svc.SetMenus(ctx, f.rootOp(), f.editorRole.ID, []uint{f.menuA.ID, f.menuB.ID})
+			return setCurrentMenus(t, svc, f.rootOp(), f.editorRole.ID, []uint{f.menuA.ID, f.menuB.ID})
 		}},
 	}
 

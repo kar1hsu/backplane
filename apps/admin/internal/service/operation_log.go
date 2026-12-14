@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -31,8 +32,14 @@ type ListOperationLogRequest struct {
 	EndTime   string
 }
 
+var ErrLogTimeRange = errors.New("日志时间无效，请检查日期格式和起止顺序")
+
 // The route selects the log kind. Listing and exporting share exactly the same filters.
-func (req *ListOperationLogRequest) query() *sharedrepo.QueryOptions {
+func (req *ListOperationLogRequest) query() (*sharedrepo.QueryOptions, error) {
+	times, err := req.timeConditions()
+	if err != nil {
+		return nil, err
+	}
 	kind := req.Kind
 	if kind == "" {
 		kind = model.LogOperation
@@ -40,6 +47,7 @@ func (req *ListOperationLogRequest) query() *sharedrepo.QueryOptions {
 	q := &sharedrepo.QueryOptions{
 		Where: map[string]interface{}{"kind": kind},
 		Order: []string{"id DESC"},
+		Conds: times,
 	}
 	if req.Username != "" {
 		q.Where["username"] = req.Username
@@ -52,23 +60,6 @@ func (req *ListOperationLogRequest) query() *sharedrepo.QueryOptions {
 	}
 	if req.Success != nil {
 		q.Where["success"] = *req.Success
-	}
-	if start := parseTimeRange(req.StartTime); !start.IsZero() {
-		q.Conds = append(q.Conds, sharedrepo.Cond{Query: "created_at >= ?", Args: []interface{}{start}})
-	}
-	if end := parseTimeRange(req.EndTime); !end.IsZero() {
-		// Include the entire second (or local calendar day) selected in the UI.
-		query := "created_at < ?"
-		switch {
-		case len(req.EndTime) == len(time.DateOnly):
-			end = end.AddDate(0, 0, 1)
-		case strings.ContainsAny(req.EndTime, ".,"):
-			// An explicit fraction, even .000, requests an exact cutoff.
-			query = "created_at <= ?"
-		default:
-			end = end.Add(time.Second)
-		}
-		q.Conds = append(q.Conds, sharedrepo.Cond{Query: query, Args: []interface{}{end}})
 	}
 	if req.ConfigKey != "" {
 		// Match only the field name or a metadata suffix in the encoded change.
@@ -87,7 +78,7 @@ func (req *ListOperationLogRequest) query() *sharedrepo.QueryOptions {
 		}
 		q.Conds = append(q.Conds, sharedrepo.Cond{Query: match, Args: []any{kw, kw, kw}})
 	}
-	return q
+	return q, nil
 }
 
 func escapeLikeText(value string) string {
@@ -95,11 +86,19 @@ func escapeLikeText(value string) string {
 }
 
 func (s *OperationLogService) List(ctx context.Context, page, pageSize int, req *ListOperationLogRequest) ([]model.SysOperationLog, int64, error) {
-	return s.repo.PageList(ctx, page, pageSize, req.query())
+	q, err := req.query()
+	if err != nil {
+		return nil, 0, err
+	}
+	return s.repo.PageList(ctx, page, pageSize, q)
 }
 
 func (s *OperationLogService) Export(ctx context.Context, req *ListOperationLogRequest, write func(*model.SysOperationLog) error) error {
-	return s.repo.Export(ctx, req.query(), write)
+	q, err := req.query()
+	if err != nil {
+		return err
+	}
+	return s.repo.Export(ctx, q, write)
 }
 
 func (s *OperationLogService) GetByID(ctx context.Context, kind model.LogKind, id uint) (*model.SysOperationLog, error) {
@@ -138,16 +137,62 @@ func (s *OperationLogService) Preview(ctx context.Context, days *int) (Retention
 	return RetentionPreview{Enabled: true, Days: *days, Cutoff: &cutoff, Count: count}, err
 }
 
-// Convert RFC3339 instants to the database timezone. Legacy dates and
-// timestamps without offsets are already expressed in that timezone.
-func parseTimeRange(s string) time.Time {
-	if s == "" {
-		return time.Time{}
-	}
-	for _, layout := range []string{time.RFC3339, time.DateTime, time.DateOnly} {
-		if t, err := time.ParseInLocation(layout, s, time.Local); err == nil {
-			return t.Local()
+func (req *ListOperationLogRequest) timeConditions() ([]sharedrepo.Cond, error) {
+	var conditions []sharedrepo.Cond
+	var start time.Time
+	if req.StartTime != "" {
+		var err error
+		start, err = parseLogTime(req.StartTime)
+		if err != nil {
+			return nil, err
 		}
+		conditions = append(conditions, sharedrepo.Cond{Query: "created_at >= ?", Args: []any{start}})
 	}
-	return time.Time{}
+	if req.EndTime == "" {
+		return conditions, nil
+	}
+	end, err := parseLogTime(req.EndTime)
+	if err != nil {
+		return nil, err
+	}
+	// Include the entire selected second or local calendar day. An explicit
+	// fraction, even .000, requests an exact inclusive cutoff.
+	query := "created_at < ?"
+	exact := strings.ContainsAny(req.EndTime, ".,")
+	switch {
+	case len(req.EndTime) == len(time.DateOnly):
+		end = end.AddDate(0, 0, 1)
+	case exact:
+		query = "created_at <= ?"
+	default:
+		end = end.Add(time.Second)
+	}
+	if req.StartTime != "" && (start.After(end) || (!exact && start.Equal(end))) {
+		return nil, ErrLogTimeRange
+	}
+	return append(conditions, sharedrepo.Cond{Query: query, Args: []any{end}}), nil
+}
+
+// Offset-free inputs use the system timezone. Convert RFC3339 instants to
+// the same location before comparing them with database timestamps.
+func parseLogTime(s string) (time.Time, error) {
+	for _, layout := range []string{time.RFC3339, time.DateTime, time.DateOnly} {
+		t, err := time.ParseInLocation(layout, s, time.Local)
+		if err != nil {
+			continue
+		}
+		if layout == time.RFC3339 && !strings.HasSuffix(s, "Z") {
+			// Go also accepts offsets with hour 24 or minute 60.
+			offset := s[len(s)-len("-07:00"):]
+			if offset[1:3] > "23" || offset[4:] > "59" {
+				return time.Time{}, ErrLogTimeRange
+			}
+		}
+		if layout != time.RFC3339 && !strings.HasPrefix(s, t.Format(layout)) {
+			// A wall clock time in a daylight-saving gap is normalized by Go.
+			return time.Time{}, ErrLogTimeRange
+		}
+		return t.Local(), nil
+	}
+	return time.Time{}, ErrLogTimeRange
 }

@@ -2,11 +2,14 @@ package service
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/kar1hsu/backplane/apps/admin/internal/audit"
 	"github.com/kar1hsu/backplane/apps/admin/internal/repository"
 	"github.com/kar1hsu/backplane/internal/model"
+	sharedrepo "github.com/kar1hsu/backplane/internal/repository"
 	"github.com/kar1hsu/backplane/internal/setting"
 	"gorm.io/gorm"
 )
@@ -106,6 +109,46 @@ func TestBuiltinReadOnlyConfigAllowsMetadataEdits(t *testing.T) {
 	if err != nil || stored.DictionaryID == nil || *stored.DictionaryID != dictionary.ID || !stored.Enabled || stored.Editable ||
 		stored.Value != record.Value || stored.Name != update.Name || stored.Revision != record.Revision+1 {
 		t.Fatalf("updated record = %+v, error %v", stored, err)
+	}
+}
+
+func TestBatchConfigHistoryRetainsEveryKey(t *testing.T) {
+	f := setupServiceFixture(t)
+	if err := f.db.AutoMigrate(&model.SysOperationLog{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, changes := audit.Begin(t.Context())
+	var items []ConfigItem
+	for i := 0; i < 7; i++ {
+		row := model.SysConfig{Key: fmt.Sprintf("site.help%d", i), Type: "text", Value: strings.Repeat("a", 4096), Enabled: true, Editable: true}
+		f.mustCreate(t, &row)
+		items = append(items, ConfigItem{ID: row.ID, Key: row.Key, Revision: row.Revision, Value: strings.Repeat("b", 4096)})
+	}
+	if err := f.configs.BatchUpdate(ctx, items); err != nil {
+		t.Fatal(err)
+	}
+	f.mustCreate(t, &model.SysOperationLog{Kind: model.LogOperation, Route: "/admin/configs", Changes: changes.Rows()})
+	logs := NewOperationLogService(sharedrepo.NewOperationLogRepo(f.db), nil)
+	for _, item := range items {
+		_, total, err := logs.List(ctx, 1, 10, &ListOperationLogRequest{ConfigKey: item.Key})
+		if err != nil || total != 1 {
+			t.Fatalf("history for %s: count=%d, err=%v", item.Key, total, err)
+		}
+		saved, err := f.configs.repo.GetByKey(ctx, item.Key)
+		if err != nil || saved.Value != item.Value {
+			t.Fatalf("configuration %s was truncated: %v", item.Key, err)
+		}
+	}
+}
+
+func TestBatchConfigRejectsUnindexableBatch(t *testing.T) {
+	f := setupServiceFixture(t)
+	items := make([]ConfigItem, 1000)
+	for i := range items {
+		items[i] = ConfigItem{ID: uint(i + 1), Key: fmt.Sprintf("site.help%d", i), Revision: 1}
+	}
+	if err := f.configs.BatchUpdate(t.Context(), items); !errors.Is(err, ErrConfigBatchTooLarge) {
+		t.Fatalf("expected split-batch error before writing, got %v", err)
 	}
 }
 

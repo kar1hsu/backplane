@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/kar1hsu/backplane/internal/model"
@@ -16,8 +17,9 @@ import (
 type contextKey struct{}
 
 type Changes struct {
-	rows []model.AuditChange
-	size int
+	rows       []model.AuditChange
+	fieldBytes int
+	omitted    bool
 }
 
 func Begin(ctx context.Context) (context.Context, *Changes) {
@@ -25,29 +27,82 @@ func Begin(ctx context.Context) (context.Context, *Changes) {
 	return context.WithValue(ctx, contextKey{}, c), c
 }
 
-func (c *Changes) Rows() []model.AuditChange { return c.rows }
+// Keep the serialized array within MySQL TEXT. Field names are also the
+// search index for configuration history, so reserve them before values.
+const (
+	maxChangeBytes = 48 << 10
+	truncated      = "…（已截断）"
+	omitted        = "其余变更已省略"
+)
 
-// Bound the encoded form as well as the input so even a large batch fits a MySQL TEXT column.
-const maxChangeBytes = 48 << 10
+func fieldBytes(field string) int {
+	row, _ := json.Marshal(model.AuditChange{Field: field})
+	return len(row) + 1 // separator (or closing bracket)
+}
+
+func fits(fields, count int) bool {
+	// Leave room for the opening bracket and the omission notice used by
+	// non-configuration changes such as large dictionaries.
+	const reserve = 128
+	return reserve+fields+2*count*len(truncated) <= maxChangeBytes
+}
+
+// ConfigBatchFits rejects batches that cannot be indexed even with both
+// values reduced to truncation markers. Check before writing any records.
+func ConfigBatchFits(keys []string) bool {
+	fields := 0
+	for _, key := range keys {
+		fields += fieldBytes(key)
+	}
+	return fits(fields, len(keys))
+}
+
+func (c *Changes) Rows() []model.AuditChange {
+	data, _ := json.Marshal(c.rows)
+	if len(data) <= maxChangeBytes {
+		return c.rows
+	}
+	limit := (maxChangeBytes - 1 - c.fieldBytes) / (2 * len(c.rows))
+	rows := slices.Clone(c.rows)
+	for i := range rows {
+		rows[i].Before = clip(rows[i].Before, limit)
+		rows[i].After = clip(rows[i].After, limit)
+	}
+	return rows
+}
+
+func clip(value string, limit int) string {
+	// JSON escapes can consume up to six bytes per character.
+	encoded, _ := json.Marshal(value)
+	if len(encoded)-2 <= limit {
+		return value
+	}
+	chars := []rune(value)
+	n := sort.Search(len(chars), func(i int) bool {
+		prefix, _ := json.Marshal(string(chars[:i+1]))
+		return len(prefix)-2+len(truncated) > limit
+	})
+	return string(chars[:n]) + truncated
+}
 
 func Add(ctx context.Context, field string, before, after any) {
 	c, _ := ctx.Value(contextKey{}).(*Changes)
-	if c == nil || c.size >= maxChangeBytes {
+	if c == nil || c.omitted {
 		return
 	}
 	from, to := format(before), format(after)
 	if from == to {
 		return
 	}
-	row := model.AuditChange{Field: field, Before: from, After: to}
-	data, _ := json.Marshal(row)
-	if c.size+len(data)+1 >= maxChangeBytes {
-		c.rows = append(c.rows, model.AuditChange{Field: "其余变更已省略"})
-		c.size = maxChangeBytes
+	size := fieldBytes(field)
+	if !fits(c.fieldBytes+size, len(c.rows)+1) {
+		c.omitted = true
+		c.fieldBytes += fieldBytes(omitted)
+		c.rows = append(c.rows, model.AuditChange{Field: omitted})
 		return
 	}
-	c.size += len(data) + 1
-	c.rows = append(c.rows, row)
+	c.fieldBytes += size
+	c.rows = append(c.rows, model.AuditChange{Field: field, Before: from, After: to})
 }
 
 func format(v any) string {

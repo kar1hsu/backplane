@@ -2,9 +2,11 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"unicode/utf8"
 
 	"github.com/casbin/casbin/v2"
@@ -44,8 +46,11 @@ type UpdateRoleRequest struct {
 	Remark *string `json:"remark"`
 }
 
+var ErrRoleMenusChanged = errors.New("角色菜单已变更，请重新加载后再分配")
+
 type SetRoleMenusRequest struct {
-	MenuIDs []uint `json:"menu_ids" binding:"required"`
+	MenuIDs     []uint `json:"menu_ids" binding:"required"`
+	MenuVersion string `json:"menu_version" binding:"required,len=64,hexadecimal"`
 }
 
 type SetRoleAPIsRequest struct {
@@ -114,16 +119,45 @@ func (s *RoleService) Create(ctx context.Context, op Operator, req *CreateRoleRe
 		if !allowed {
 			return forbidden("无权分配角色菜单")
 		}
+		if err := checkRoleWritable(op, role); err != nil {
+			return err
+		}
 		return s.setMenus(ctx, op, enforcer, role, req.MenuIDs)
 	})
 }
 
-func (s *RoleService) GetByID(ctx context.Context, id uint) (*model.SysRole, error) {
-	return s.roleRepo.GetByID(ctx, id)
+type RoleDetail struct {
+	*model.SysRole
+	MenuVersion string `json:"menu_version"`
+}
+
+// Include the role ID and the unordered assignment, even when no menus are
+// assigned. A different preload order or a renamed role is not a conflict.
+func roleDetail(role *model.SysRole) RoleDetail {
+	ids := roleMenuIDs(role)
+	slices.Sort(ids)
+	version := sha256.Sum256([]byte(fmt.Sprintf("%d:%v", role.ID, ids)))
+	return RoleDetail{SysRole: role, MenuVersion: fmt.Sprintf("%x", version)}
+}
+
+func roleMenuIDs(role *model.SysRole) []uint {
+	ids := make([]uint, len(role.Menus))
+	for i, menu := range role.Menus {
+		ids[i] = menu.ID
+	}
+	return ids
+}
+
+func (s *RoleService) GetByID(ctx context.Context, id uint) (RoleDetail, error) {
+	role, err := s.roleRepo.GetByID(ctx, id)
+	if err != nil {
+		return RoleDetail{}, err
+	}
+	return roleDetail(role), nil
 }
 
 type RolePreview struct {
-	*model.SysRole
+	RoleDetail
 	// nil means the rules aren't visible or applicable, [] means no grants.
 	APIRules []RolePreviewRule `json:"api_rules"`
 }
@@ -146,7 +180,7 @@ func (s *RoleService) Preview(ctx context.Context, op Operator, id uint) (*RoleP
 	if err != nil {
 		return nil, err
 	}
-	preview := &RolePreview{SysRole: role}
+	preview := &RolePreview{RoleDetail: roleDetail(role)}
 	if !allowed {
 		return preview, nil
 	}
@@ -243,20 +277,30 @@ func (s *RoleService) ListAll(ctx context.Context) ([]model.SysRole, error) {
 //
 // A non-super admin may only grant menus they hold themselves, so the "edit
 // role" permission cannot be used to hand out more than the operator has.
-func (s *RoleService) SetMenus(ctx context.Context, op Operator, roleID uint, menuIDs []uint) error {
-	return s.policies.update(ctx, func(ctx context.Context, enforcer *casbin.Enforcer) error {
-		role, err := s.roleRepo.GetByID(ctx, roleID)
+func (s *RoleService) SetMenus(ctx context.Context, op Operator, roleID uint, req SetRoleMenusRequest) error {
+	return s.policies.mutate(ctx, func(ctx context.Context) (policyChange, error) {
+		// Lock before loading the bindings or staging Casbin policies so a
+		// waiting writer compares against the committed assignment.
+		role, err := s.roleRepo.LockWithMenus(ctx, roleID)
 		if err != nil {
-			return notFoundOr(err, "角色不存在")
+			return policyChange{}, notFoundOr(err, "角色不存在")
 		}
-		return s.setMenus(ctx, op, enforcer, role, menuIDs)
+		if err := checkRoleWritable(op, role); err != nil {
+			return policyChange{}, err
+		}
+		if req.MenuVersion != roleDetail(role).MenuVersion {
+			return policyChange{}, ErrRoleMenusChanged
+		}
+		return policyChange{
+			clearPermissions: true,
+			updateRules: func(enforcer *casbin.Enforcer) error {
+				return s.setMenus(ctx, op, enforcer, role, req.MenuIDs)
+			},
+		}, nil
 	})
 }
 
 func (s *RoleService) setMenus(ctx context.Context, op Operator, enforcer *casbin.Enforcer, role *model.SysRole, menuIDs []uint) error {
-	if err := checkRoleWritable(op, role); err != nil {
-		return err
-	}
 	if !op.IsSuperAdmin() {
 		owned, err := s.roleRepo.GetMenuIDsByCodes(ctx, op.RoleCodes)
 		if err != nil {
@@ -280,11 +324,7 @@ func (s *RoleService) setMenus(ctx context.Context, op Operator, enforcer *casbi
 		return errors.New("菜单不存在")
 	}
 
-	currentIDs := make([]uint, 0, len(role.Menus))
-	for _, item := range role.Menus {
-		currentIDs = append(currentIDs, item.ID)
-	}
-	audit.Add(ctx, "菜单与按钮 ID", currentIDs, menuIDs)
+	audit.Add(ctx, "菜单与按钮 ID", roleMenuIDs(role), menuIDs)
 	if err := s.roleRepo.SetMenus(ctx, role.ID, menuIDs); err != nil {
 		return err
 	}

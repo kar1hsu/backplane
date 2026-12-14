@@ -30,6 +30,8 @@ func TestOperationLogIncludesEntireEndSecondAndDay(t *testing.T) {
 	}{
 		{"2026-01-31 23:59:59", "2026-01-31 23:59:59", 3, 999 * time.Millisecond},
 		{"2026-01-31", "2026-01-31", 4, 999 * time.Millisecond},
+		{"2026-01-31 23:59:59.500", "2026-01-31", 2, 999 * time.Millisecond},
+		{"2026-01-31 23:59:59.500", "2026-01-31 23:59:59", 2, 999 * time.Millisecond},
 		{"2026-01-31 23:59:59", "2026-01-31 23:59:59.500", 2, 500 * time.Millisecond},
 		{utc, offset, 3, 999 * time.Millisecond},
 		{offset, utc, 3, 999 * time.Millisecond},

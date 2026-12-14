@@ -21,7 +21,7 @@ func TestMenuChangesResyncRolePolicies(t *testing.T) {
 	f.mustCreate(t, &deleteAPI)
 	menu := model.SysMenu{Name: "用户", Type: 2, Status: 1, Visible: 1, APIs: []model.SysAPI{readAPI}}
 	f.mustCreate(t, &menu)
-	if err := f.roles.SetMenus(ctx, superAdmin, role.ID, []uint{menu.ID}); err != nil {
+	if err := setCurrentMenus(t, f.roles, superAdmin, role.ID, []uint{menu.ID}); err != nil {
 		t.Fatalf("SetMenus() error = %v", err)
 	}
 	menus := f.menus
@@ -61,7 +61,7 @@ func TestAPIChangesResyncRolePolicies(t *testing.T) {
 	f.mustCreate(t, &api)
 	menu := model.SysMenu{Name: "报表", Type: 1, Status: 1, Visible: 1, APIs: []model.SysAPI{api}}
 	f.mustCreate(t, &menu)
-	if err := f.roles.SetMenus(ctx, superAdmin, role.ID, []uint{menu.ID}); err != nil {
+	if err := setCurrentMenus(t, f.roles, superAdmin, role.ID, []uint{menu.ID}); err != nil {
 		t.Fatalf("SetMenus() error = %v", err)
 	}
 	apis := f.apis
@@ -105,7 +105,7 @@ func TestUnknownIDsAreRejected(t *testing.T) {
 	role := model.SysRole{Name: "Editor", Code: "editor", Status: 1}
 	f.mustCreate(t, &role)
 
-	if err := f.roles.SetMenus(ctx, superAdmin, role.ID, []uint{9000}); err == nil {
+	if err := setCurrentMenus(t, f.roles, superAdmin, role.ID, []uint{9000}); err == nil {
 		t.Fatal("SetMenus() accepted an unknown menu ID")
 	}
 	if err := f.users.Create(ctx, superAdmin, &CreateUserRequest{Username: "bob", Password: "secret-pass", RoleIDs: []uint{8000}}); err == nil {

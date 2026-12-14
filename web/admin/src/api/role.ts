@@ -16,7 +16,11 @@ export interface RoleRecord extends RoleFields {
   updated_at: string
 }
 
-export interface RolePreviewRecord extends RoleRecord {
+export interface RoleDetail extends RoleRecord {
+  menu_version: string
+}
+
+export interface RolePreviewRecord extends RoleDetail {
   api_rules: { method: string; path: string; menu_match: boolean }[] | null
 }
 
@@ -32,7 +36,7 @@ export function getAllRoles() {
 }
 
 export function getRoleById(id: number, signal?: AbortSignal) {
-  return request.get<RoleRecord>(`/admin/roles/${id}`, { signal })
+  return request.get<RoleDetail>(`/admin/roles/${id}`, { signal })
 }
 
 export function getRolePreview(id: number, signal?: AbortSignal) {
@@ -51,6 +55,6 @@ export function deleteRole(id: number) {
   return request.delete<null>(`/admin/roles/${id}`)
 }
 
-export function setRoleMenus(id: number, menuIds: number[]) {
-  return request.put<null>(`/admin/roles/${id}/menus`, { menu_ids: menuIds })
+export function setRoleMenus(role: RoleDetail, menuIds: number[]) {
+  return request.put<null>(`/admin/roles/${role.id}/menus`, { menu_ids: menuIds, menu_version: role.menu_version })
 }

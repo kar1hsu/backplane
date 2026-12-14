@@ -3,8 +3,9 @@ import { onScopeDispose, ref, shallowRef } from 'vue'
 import { useRouter } from 'vue-router'
 import { previewLogRetention, type RetentionPreview } from '@/api/operationLog'
 import { useUserStore } from '@/store/user'
-import { formatLogTime } from './audit-log'
+import { formatDateTime } from '@/utils/date-time'
 
+defineProps<{ timezone: string }>()
 const user = useUserStore()
 const router = useRouter()
 const visible = ref(false)
@@ -58,7 +59,7 @@ onScopeDispose(() => pending?.abort())
         <el-descriptions-item :label="trial ? '试算结果' : '当前配置'">
           {{ preview.days }} 天{{ preview.enabled ? '' : '（自动清理已关闭）' }}
         </el-descriptions-item>
-        <el-descriptions-item label="截止时间">{{ formatLogTime(preview.cutoff) }}</el-descriptions-item>
+        <el-descriptions-item label="截止时间">{{ formatDateTime(preview.cutoff, timezone) }} · {{ timezone }}</el-descriptions-item>
         <el-descriptions-item label="预计删除">{{ preview.count.toLocaleString() }} 条</el-descriptions-item>
       </el-descriptions>
       <el-empty v-else-if="!loading" description="预览失败，请重试" :image-size="56" />

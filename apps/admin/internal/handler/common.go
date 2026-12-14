@@ -24,7 +24,7 @@ func operatorFrom(c *gin.Context) service.Operator {
 }
 
 func failWith(c *gin.Context, err error) {
-	if errors.Is(err, repository.ErrUserChanged) {
+	if errors.Is(err, repository.ErrUserChanged) || errors.Is(err, service.ErrRoleMenusChanged) {
 		response.Fail(c, http.StatusConflict, err.Error())
 		return
 	}

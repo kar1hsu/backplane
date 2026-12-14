@@ -33,7 +33,7 @@ func configFailure(c *gin.Context, err error) {
 		response.Fail(c, http.StatusConflict, err.Error())
 		return
 	}
-	if errors.Is(err, setting.ErrOperationLogRetainDays) {
+	if errors.Is(err, setting.ErrOperationLogRetainDays) || errors.Is(err, service.ErrConfigBatchTooLarge) {
 		response.Fail(c, errcode.ErrParam, err.Error())
 		return
 	}

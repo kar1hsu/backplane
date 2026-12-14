@@ -2,9 +2,11 @@ package audit
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/kar1hsu/backplane/internal/setting"
 )
@@ -34,11 +36,40 @@ func TestConfigChanges(t *testing.T) {
 func TestChangesBoundEncodedSize(t *testing.T) {
 	ctx, changes := Begin(t.Context())
 	for i := 0; i < 100; i++ {
-		Add(ctx, "字段", nil, strings.Repeat("<", 1024))
+		Add(ctx, fmt.Sprintf("字段%d", i), "原值", strings.Repeat("界<&\"\n", 500))
 	}
+	before, after := "private-value", "new-private-value"
+	Config(ctx, "billing.api_key", "string", &before, &after)
 	rows := changes.Rows()
 	raw, err := json.Marshal(rows)
-	if err != nil || len(raw) >= 65536 || len(rows) < 2 || rows[len(rows)-1].Field != "其余变更已省略" {
+	if err != nil || len(raw) > maxChangeBytes || len(rows) != 101 {
 		t.Fatalf("changes size=%d, count=%d, err=%v", len(raw), len(rows), err)
+	}
+	for i, row := range rows[:100] {
+		if row.Field != fmt.Sprintf("字段%d", i) || row.Before != "原值" || !utf8.ValidString(row.After) ||
+			!strings.HasSuffix(row.After, "…（已截断）") {
+			t.Fatalf("invalid change: %+v", row)
+		}
+	}
+	if strings.Contains(string(raw), "private-value") || rows[100].After != "已修改（脱敏）" {
+		t.Fatal("sensitive change lost or exposed")
+	}
+}
+
+func TestChangeFieldBudget(t *testing.T) {
+	ctx, changes := Begin(t.Context())
+	var keys []string
+	for i := 0; i < 1000; i++ {
+		key := fmt.Sprintf("site.message_%d", i)
+		keys = append(keys, key)
+		Add(ctx, key, strings.Repeat("前", 64), strings.Repeat("后", 64))
+	}
+	rows := changes.Rows()
+	last := len(rows) - 1
+	if last < 1 || rows[last].Field != omitted || !ConfigBatchFits(keys[:last]) || ConfigBatchFits(keys[:last+1]) {
+		t.Fatalf("inconsistent configuration and audit limits at %d fields", last)
+	}
+	if raw, err := json.Marshal(rows); err != nil || len(raw) > maxChangeBytes {
+		t.Fatalf("oversized field list: %d bytes, %v", len(raw), err)
 	}
 }

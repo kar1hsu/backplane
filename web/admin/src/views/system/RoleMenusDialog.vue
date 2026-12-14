@@ -4,12 +4,14 @@ import { ElMessage, type TreeInstance } from 'element-plus'
 import { getMenuTree, type MenuNode } from '@/api/menu'
 import { getRolePreview, setRoleMenus, type RolePreviewRecord } from '@/api/role'
 import { useUserStore } from '@/store/user'
+import { ApiError } from '@/utils/request'
 import { flattenMenus, menuChanges, updateSelection } from './role-permissions'
 
 const userStore = useUserStore()
 const visible = ref(false)
 const loading = ref(false)
 const saving = ref(false)
+const conflict = ref(false)
 const tree = ref<TreeInstance>()
 const data = shallowRef<MenuNode[]>([])
 const role = shallowRef<RolePreviewRecord>()
@@ -25,6 +27,7 @@ async function open(id: number) {
   pending?.abort()
   const request = new AbortController()
   pending = request
+  conflict.value = false
   role.value = undefined
   data.value = []
   selected.value = []
@@ -55,13 +58,13 @@ function onCheck(node: MenuNode, state: { checkedKeys: number[] }) {
 }
 
 async function save() {
-  if (!role.value || saving.value || !changed.value) return
+  if (!role.value || saving.value || conflict.value || !changed.value) return
   const id = role.value.id
   saving.value = true
   try {
-    await setRoleMenus(id, selected.value)
-  } catch {
-    // Preserve the current selection for correction after an API error.
+    await setRoleMenus(role.value, selected.value)
+  } catch (error) {
+    conflict.value = error instanceof ApiError && error.kind === 'conflict'
     return
   } finally {
     saving.value = false
@@ -85,12 +88,14 @@ defineExpose({ open })
     :close-on-click-modal="false" :show-close="!saving" :close-on-press-escape="!saving" destroy-on-close @close="pending?.abort()">
     <div v-if="loading" v-loading="loading" class="loading" />
     <template v-else-if="role">
-      <el-alert v-if="role.code === 'admin'" type="info" :closable="false"
+      <el-alert v-if="conflict" type="warning" :closable="false"
+        title="其他人已修改该角色的菜单，本次分配未保存。请重新加载后再核对。" />
+      <el-alert v-else-if="role.code === 'admin'" type="info" :closable="false"
         title="菜单分配影响超级管理员的导航，不限制其按钮和 API 权限。" />
       <el-alert v-else type="warning" :closable="false" title="保存后将按启用的菜单和按钮重建 API 规则，覆盖已有的直接授权。"
         :description="role.status === 1 ? undefined : '此角色已禁用，重新启用后权限才会生效。'" />
       <div class="assignment" v-loading="saving">
-        <el-tree ref="tree" :data="data" show-checkbox check-strictly default-expand-all node-key="id"
+        <el-tree ref="tree" :data="data" :inert="saving || conflict" show-checkbox check-strictly default-expand-all node-key="id"
           :default-checked-keys="original" :props="{ label: 'name', children: 'children' }" empty-text="暂无可分配的菜单" @check="onCheck">
           <template #default="{ data: item }">
             <span>{{ item.name }}{{ item.status === 1 ? '' : '（已禁用）' }}</span>
@@ -121,7 +126,8 @@ defineExpose({ open })
     </template>
     <template #footer>
       <el-button :disabled="saving" @click="visible = false">取消</el-button>
-      <el-button type="primary" :loading="saving" :disabled="loading || !changed" @click="save">保存分配</el-button>
+      <el-button v-if="conflict && role" type="primary" @click="open(role.id)">放弃修改并重新加载</el-button>
+      <el-button v-else type="primary" :loading="saving" :disabled="loading || !changed" @click="save">保存分配</el-button>
     </template>
   </el-dialog>
 </template>

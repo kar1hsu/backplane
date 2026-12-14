@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, shallowRef } from 'vue'
 import { getLogById, type LogKind, type OperationLog } from '@/api/operationLog'
-import { deviceName, formatLogTime, logParams } from './audit-log'
+import { formatDateTime } from '@/utils/date-time'
+import { deviceName, logParams } from './audit-log'
 
-const props = defineProps<{ kind: LogKind }>()
+const props = defineProps<{ kind: LogKind; timezone: string }>()
 const login = props.kind === 'login'
 const visible = ref(false)
 const loading = ref(false)
@@ -44,7 +45,7 @@ defineExpose({ open })
         <el-descriptions-item :label="login ? '登录账号' : '操作人'">
           {{ detail.username || '—' }}<span v-if="detail.user_id">（ID {{ detail.user_id }}）</span>
         </el-descriptions-item>
-        <el-descriptions-item label="时间">{{ formatLogTime(detail.created_at) }}</el-descriptions-item>
+        <el-descriptions-item label="时间">{{ formatDateTime(detail.created_at, timezone) }} · {{ timezone }}</el-descriptions-item>
         <el-descriptions-item label="行为">{{ detail.action || '—' }}</el-descriptions-item>
         <el-descriptions-item label="结果">
           <el-tag :type="detail.success ? 'success' : 'danger'" size="small">{{ detail.success ? '成功' : '失败' }}</el-tag>

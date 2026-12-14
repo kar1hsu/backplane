@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -45,7 +46,6 @@ var superAdmin = Operator{UserID: 1, RoleCodes: []string{model.SuperAdminRoleCod
 
 func TestSetMenusSynchronizesCasbinPolicies(t *testing.T) {
 	f := setupServiceFixture(t)
-	ctx := context.Background()
 
 	role := model.SysRole{Name: "Editor", Code: "editor", Status: 1}
 	if err := f.db.Create(&role).Error; err != nil {
@@ -75,13 +75,13 @@ func TestSetMenusSynchronizesCasbinPolicies(t *testing.T) {
 	}
 
 	service := f.roles
-	if err := service.SetMenus(ctx, superAdmin, role.ID, []uint{readMenu.ID}); err != nil {
+	if err := setCurrentMenus(t, service, superAdmin, role.ID, []uint{readMenu.ID}); err != nil {
 		t.Fatalf("SetMenus(read) error = %v", err)
 	}
 	assertEnforced(t, f.enforcer, "editor", "/admin/users/42", "GET", true)
 	assertEnforced(t, f.enforcer, "editor", "/admin/configs", "PUT", false)
 
-	if err := service.SetMenus(ctx, superAdmin, role.ID, []uint{writeMenu.ID}); err != nil {
+	if err := setCurrentMenus(t, service, superAdmin, role.ID, []uint{writeMenu.ID}); err != nil {
 		t.Fatalf("SetMenus(write) error = %v", err)
 	}
 	assertEnforced(t, f.enforcer, "editor", "/admin/users/42", "GET", false)
@@ -113,14 +113,14 @@ func TestPolicyWriteFailureRollsBackMenusAndDirectGrants(t *testing.T) {
 	f.mustCreate(t, &role)
 	f.mustCreate(t, &old)
 	f.mustCreate(t, &next)
-	if err := f.roles.SetMenus(ctx, superAdmin, role.ID, []uint{old.ID}); err != nil {
+	if err := setCurrentMenus(t, f.roles, superAdmin, role.ID, []uint{old.ID}); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.db.Exec(`CREATE TRIGGER reject_rule BEFORE INSERT ON casbin_rule
 		BEGIN SELECT RAISE(ABORT, 'injected rule write failure'); END`).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := f.roles.SetMenus(ctx, superAdmin, role.ID, []uint{next.ID}); err == nil {
+	if err := setCurrentMenus(t, f.roles, superAdmin, role.ID, []uint{next.ID}); err == nil {
 		t.Fatal("menu assignment succeeded after rule write failed")
 	}
 	if err := f.roles.SetAPIs(ctx, superAdmin, role.ID, []RoleAPIItem{{Path: "/next", Method: "GET"}}); err == nil {
@@ -140,7 +140,6 @@ func TestPolicyWriteFailureRollsBackMenusAndDirectGrants(t *testing.T) {
 // Assigning both must not trip casbin_rule's unique index and wipe the role.
 func TestSetMenusWithSharedAPIs(t *testing.T) {
 	f := setupServiceFixture(t)
-	ctx := context.Background()
 
 	role := model.SysRole{Name: "Editor", Code: "editor", Status: 1}
 	if err := f.db.Create(&role).Error; err != nil {
@@ -164,10 +163,10 @@ func TestSetMenusWithSharedAPIs(t *testing.T) {
 	}
 
 	service := f.roles
-	if err := service.SetMenus(ctx, superAdmin, role.ID, []uint{detailMenu.ID}); err != nil {
+	if err := setCurrentMenus(t, service, superAdmin, role.ID, []uint{detailMenu.ID}); err != nil {
 		t.Fatalf("SetMenus(detail) error = %v", err)
 	}
-	if err := service.SetMenus(ctx, superAdmin, role.ID, []uint{detailMenu.ID, editMenu.ID}); err != nil {
+	if err := setCurrentMenus(t, service, superAdmin, role.ID, []uint{detailMenu.ID, editMenu.ID}); err != nil {
 		t.Fatalf("SetMenus(detail, edit) error = %v", err)
 	}
 
@@ -338,4 +337,82 @@ func TestEnforceConcurrentWithPolicyUpdates(t *testing.T) {
 	}
 	close(done)
 	wg.Wait()
+}
+
+// Existing grant tests always submit the version of the menus they just read.
+func setCurrentMenus(t *testing.T, svc *RoleService, op Operator, roleID uint, ids []uint) error {
+	t.Helper()
+	role, err := svc.GetByID(t.Context(), roleID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return svc.SetMenus(t.Context(), op, roleID, SetRoleMenusRequest{MenuIDs: ids, MenuVersion: role.MenuVersion})
+}
+
+func TestRoleMenuVersionRejectsStaleAssignment(t *testing.T) {
+	f := setupPrivilegeFixture(t)
+	ctx, id := t.Context(), f.editorRole.ID
+	other := model.SysMenu{Name: "C", Type: 1, Status: 1}
+	f.mustCreate(t, &other)
+	api := model.SysAPI{Path: "/reports", Method: "GET"}
+	f.mustCreate(t, &api)
+	if err := f.db.Model(&f.menuB).Association("APIs").Replace(&api); err != nil {
+		t.Fatal(err)
+	}
+	first, err := f.roles.GetByID(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := f.roles.Preview(ctx, superAdmin, id)
+	if err != nil || second.MenuVersion == "" || second.MenuVersion != first.MenuVersion {
+		t.Fatalf("inconsistent role snapshot: %+v, %v", second, err)
+	}
+	assign := func(version string, ids ...uint) error {
+		return f.roles.SetMenus(ctx, superAdmin, id, SetRoleMenusRequest{MenuIDs: ids, MenuVersion: version})
+	}
+	if err := assign(first.MenuVersion, f.menuB.ID, f.menuA.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := assign(second.MenuVersion, f.menuA.ID, other.ID); !errors.Is(err, ErrRoleMenusChanged) {
+		t.Fatalf("stale assignment: %v", err)
+	}
+	latest, err := f.roles.Preview(ctx, superAdmin, id)
+	if err != nil || latest.MenuVersion == first.MenuVersion || len(latest.Menus) != 2 {
+		t.Fatalf("latest menus: %+v, %v", latest, err)
+	}
+	assertEnforced(t, f.enforcer, f.editorRole.Code, api.Path, api.Method, true)
+	if err := assign(latest.MenuVersion, f.menuA.ID, f.menuB.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := assign(latest.MenuVersion, []uint{}...); err != nil {
+		t.Fatalf("clearing after reordering the same set: %v", err)
+	}
+	assertEnforced(t, f.enforcer, f.editorRole.Code, api.Path, api.Method, false)
+}
+
+func TestConcurrentMenuAssignmentsCommitOnce(t *testing.T) {
+	f := setupPrivilegeFixture(t)
+	ctx, id := t.Context(), f.auditorRole.ID
+	original, err := f.roles.GetByID(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	for _, menu := range []uint{f.menuA.ID, f.menuB.ID} {
+		go func() {
+			<-start
+			results <- f.roles.SetMenus(ctx, superAdmin, id, SetRoleMenusRequest{
+				MenuVersion: original.MenuVersion, MenuIDs: []uint{menu},
+			})
+		}()
+	}
+	close(start)
+	a, b := <-results, <-results
+	if a != nil {
+		a, b = b, a
+	}
+	if a != nil || !errors.Is(b, ErrRoleMenusChanged) {
+		t.Fatalf("want one success and one conflict, got %v, %v", a, b)
+	}
 }

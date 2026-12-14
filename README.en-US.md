@@ -334,15 +334,17 @@ Custom clients need to send the following fields. Responses retain the `{ code, 
 | `GET /admin/dictionaries/:id` | Includes `references` when in use. Setting details require permission to list settings. |
 | `PUT /admin/configs` | Each entry in `items` requires `id`, `key`, `revision`, and `value`. A conflict rolls back the entire batch. |
 | `POST /admin/roles` | Optional `menu_ids`. Assigning a nonempty list requires permission to assign menus. |
-| `GET /admin/roles/:id?preview=1` | Returns the role and its menus, plus effective `api_rules` when applicable and permitted. |
+| `GET /admin/roles/:id` | Returns the role, its menus and the assignment version `menu_version`. Add `?preview=1` to include effective `api_rules` when applicable and permitted. |
+| `PUT /admin/roles/:id/menus` | Send `menu_ids` and the `menu_version` read when opening the dialog. An empty array clears the assignment. If someone has changed the assignment, the server returns business code `409` and keeps the latest assignment. |
 
 On business code `409`, reload and review the latest values before submitting again. When a settings write returns code `0` with `data.cache_status=pending`, retry only the cache refresh with `POST /admin/configs/refresh?key=site.name`. Omit `key` to refresh all settings.
 
 ### Audit logs and retention
 
 - `GET /admin/operation-logs` and `GET /admin/login-logs` list admin operations and authentication events respectively. Append `/:id` for details or `/export/csv` for all matching summaries. Each export requires its own permission. CSV files omit request and response bodies and field changes.
-- Log lists and exports use the same time range. The UI uses the browser’s time zone. The API accepts RFC 3339 timestamps with an offset and interprets dates and times without an offset in the server’s time zone. Admin prepares each CSV in the system temporary directory before sending it. Allow enough disk space for large exports.
-- Filter operation logs by `config_key` for exact setting history. The audit log omits raw settings request bodies, masks passwords and identifiable sensitive values, and marks oversized change lists as truncated. Clearing or purging operations removes their setting history. Login events are retained separately.
+- Log lists return the system time zone in `timezone`. Timestamps, calendar shortcuts, filters and exports use that zone. CSV timestamps include the UTC offset. Admin prepares each CSV in the system temporary directory before sending it. Allow enough disk space for large exports.
+- `start_time` and `end_time` accept RFC 3339 timestamps with offsets and system times in `YYYY-MM-DD` or `YYYY-MM-DD HH:mm:ss` format. The end includes the entire day or second. An explicit fraction specifies an exact inclusive cutoff. Invalid dates and reversed ranges return business code `10001` for both lists and exports.
+- Filter operation logs by `config_key` for exact setting history. The audit log omits raw settings request bodies and masks passwords and identifiable sensitive values. If the changes exceed 48 KiB, the log keeps every changed key and marks truncated values. Stored settings retain their full values. If the keys alone cannot fit with truncation markers, the server rejects the entire batch. Submit smaller batches. Clearing or purging operations removes their setting history. Login events are retained separately.
 - `GET /admin/operation-logs/retention/preview` counts operations eligible for deletion under the current database setting, including soft-deleted rows. Append `?days=30` to simulate a 30-day policy without changing settings or deleting data.
 
 Set `log.operation_retain_days` to an integer from 0 to 3650. An absent or disabled setting or a value of 0 skips cleanup. The Worker reads the database before deleting any logs. A read failure or invalid value returns an error so the queue can retry.

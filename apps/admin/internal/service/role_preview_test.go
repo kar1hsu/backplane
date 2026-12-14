@@ -94,7 +94,7 @@ func TestRolePreviewUsesAuthorizedActualRules(t *testing.T) {
 	menu := model.SysMenu{Name: "Reports", APIs: []model.SysAPI{{Path: "/reports", Method: "GET"}}}
 	f.mustCreate(t, &menu)
 	id := f.auditorRole.ID
-	if err := f.roles.SetMenus(ctx, superAdmin, id, []uint{menu.ID}); err != nil {
+	if err := setCurrentMenus(t, f.roles, superAdmin, id, []uint{menu.ID}); err != nil {
 		t.Fatal(err)
 	}
 	preview, err := f.roles.Preview(ctx, f.aliceOp(), id)

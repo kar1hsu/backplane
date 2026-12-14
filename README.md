@@ -334,15 +334,17 @@ if err := app.Run(ctx, *cfgFile, yourmodule.New()); err != nil {
 | `GET /admin/dictionaries/:id` | 有引用时返回 `references`，配置明细按查看权限返回。 |
 | `PUT /admin/configs` | `items` 中每项均需 `id`、`key`、`revision` 和 `value`。任一项冲突会回滚整批。 |
 | `POST /admin/roles` | 可选 `menu_ids`。分配非空菜单需同时具备分配菜单的权限。 |
-| `GET /admin/roles/:id?preview=1` | 返回角色和菜单，有权查看时同时提供当前生效的 `api_rules`。 |
+| `GET /admin/roles/:id` | 返回角色、菜单和分配版本 `menu_version`。加上 `?preview=1`，有权查看时同时返回当前生效的 `api_rules`。 |
+| `PUT /admin/roles/:id/menus` | 同时提交 `menu_ids` 和打开分配窗口时取得的 `menu_version`。空数组表示清空菜单。若其他人已更改分配，返回业务码 `409` 并保留最新分配。 |
 
 遇到业务码 `409`，请加载最新数据并核对后重新提交。配置写入返回业务码 `0` 和 `data.cache_status=pending` 时，只需调用 `POST /admin/configs/refresh?key=site.name` 同步对应键，省略 `key` 可同步全部。
 
 ### 日志与清理
 
 - `GET /admin/operation-logs` 和 `GET /admin/login-logs` 分别查询操作和登录事件。追加 `/:id` 查看详情，追加 `/export/csv` 导出当前筛选范围内的全部摘要。导出需要对应的导出权限，文件不包含请求体、响应体和字段变更内容。
-- 日志列表和导出使用相同的时间范围。后台按浏览器时区选择起止时间，接口支持带时区的 RFC 3339 时间。未指定时区的日期和时间按服务时区解释。Admin 会先在系统临时目录生成完整 CSV，再发送文件，请为大批量导出预留磁盘空间。
-- 操作日志可用 `config_key` 精确筛选配置历史。配置写入省略原始请求体，密码和可识别的敏感配置值会脱敏。过大的变更列表会标记省略。清空或定时清理操作日志也会移除对应的配置历史，登录日志单独保留。
+- 日志列表返回系统时区 `timezone`。页面显示、日期快捷选项、筛选和导出都使用该时区，CSV 时间附带 UTC 偏移量。Admin 会先在系统临时目录生成完整 CSV，再发送文件，请为大批量导出预留磁盘空间。
+- `start_time` 和 `end_time` 支持带偏移量的 RFC 3339 时间，也支持系统时区的 `YYYY-MM-DD` 和 `YYYY-MM-DD HH:mm:ss`。结束日期包含当天，结束时间包含指定秒。显式提供小数秒时按精确时刻截止。日期无效或起止颠倒时，列表和导出均返回业务码 `10001`。
+- 操作日志可用 `config_key` 精确筛选配置历史。配置写入省略原始请求体，密码和可识别的敏感配置值会脱敏。审计记录超过 48 KiB 时，系统保留全部变更键并标记截断的值，实际配置值不受影响。如果连配置键都无法完整记录，整批写入会被拒绝，请分批保存。清空或定时清理操作日志也会移除对应的配置历史，登录日志单独保留。
 - `GET /admin/operation-logs/retention/preview` 按当前数据库配置统计预计删除条数，包括已软删除的操作记录。传入 `?days=30` 仅试算，不修改配置或删除数据。
 
 日志清理使用整数配置 `log.operation_retain_days`，允许 0 至 3650 天。未配置、停用或设为 0 时跳过。Worker 执行前直接读取数据库，读取失败或值无效时返回错误，交由队列重试。

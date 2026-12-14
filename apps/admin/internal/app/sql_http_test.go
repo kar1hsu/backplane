@@ -20,6 +20,7 @@ import (
 	"github.com/kar1hsu/backplane/apps/admin/internal/errcode"
 	"github.com/kar1hsu/backplane/apps/admin/internal/repository"
 	"github.com/kar1hsu/backplane/apps/admin/internal/service"
+	"github.com/kar1hsu/backplane/internal/config"
 	"github.com/kar1hsu/backplane/internal/database"
 	"github.com/kar1hsu/backplane/internal/model"
 	"github.com/kar1hsu/backplane/internal/password"
@@ -53,6 +54,11 @@ func TestAdminSQLMigrationsAndHTTP(t *testing.T) {
 	cfg, err := LoadConfig(configFile)
 	if err != nil {
 		t.Fatalf("load integration config: %v", err)
+	}
+	previousLocation := time.Local
+	t.Cleanup(func() { time.Local = previousLocation })
+	if err := config.SetTimezone(cfg.Timezone); err != nil {
+		t.Fatal(err)
 	}
 	log := zap.NewNop().Sugar()
 	db, err := database.Open(cfg.Database, cfg.Timezone, cfg.Server.Mode, log)
@@ -103,6 +109,23 @@ func TestAdminSQLMigrationsAndHTTP(t *testing.T) {
 	editorMenus := append(slices.Clone(viewerMenus), adminMenuID(t, db, "system:config:edit"))
 	grantAdminMenus(t, server, adminToken, viewer.role.ID, viewerMenus)
 	grantAdminMenus(t, server, adminToken, editor.role.ID, editorMenus)
+	t.Run("stale role assignment", func(t *testing.T) {
+		path := fmt.Sprintf("/admin/roles/%d", editor.role.ID)
+		rec := adminIntegrationRequest(t, server, http.MethodGet, path, adminToken, "")
+		var original service.RoleDetail
+		if err := json.Unmarshal(requireAdminResponse(t, rec, http.StatusOK, 0), &original); err != nil {
+			t.Fatal(err)
+		}
+		grantAdminMenus(t, server, adminToken, editor.role.ID, viewerMenus)
+		update := func(body string, code int) {
+			t.Helper()
+			rec := adminIntegrationRequest(t, server, http.MethodPut, path+"/menus", adminToken, body)
+			requireAdminResponse(t, rec, http.StatusOK, code)
+		}
+		update(`{"menu_ids":[]}`, errcode.ErrParam)
+		update(fmt.Sprintf(`{"menu_ids":[],"menu_version":%q}`, original.MenuVersion), http.StatusConflict)
+		grantAdminMenus(t, server, adminToken, editor.role.ID, editorMenus)
+	})
 
 	ungrantedToken := loginAdminIntegration(t, server, ungranted.user.Username)
 	t.Run("configuration dictionary authorization", func(t *testing.T) {
@@ -369,11 +392,17 @@ func checkAdminDictionaryChoices(t *testing.T, server *httptest.Server, token st
 
 func grantAdminMenus(t *testing.T, server *httptest.Server, token string, roleID uint, menuIDs []uint) {
 	t.Helper()
-	body, err := json.Marshal(map[string][]uint{"menu_ids": menuIDs})
+	base := fmt.Sprintf("/admin/roles/%d", roleID)
+	read := adminIntegrationRequest(t, server, http.MethodGet, base+"?preview=1", token, "")
+	var snapshot service.RolePreview
+	if err := json.Unmarshal(requireAdminResponse(t, read, http.StatusOK, 0), &snapshot); err != nil || snapshot.MenuVersion == "" {
+		t.Fatalf("load role menu version: %v", err)
+	}
+	body, err := json.Marshal(service.SetRoleMenusRequest{MenuIDs: menuIDs, MenuVersion: snapshot.MenuVersion})
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := fmt.Sprintf("/admin/roles/%d/menus", roleID)
+	path := base + "/menus"
 	requireAdminResponse(t, adminIntegrationRequest(t, server, http.MethodPut, path, token, string(body)), http.StatusOK, 0)
 }
 
@@ -531,10 +560,11 @@ func checkAuditHistory(t *testing.T, db *gorm.DB, server *httptest.Server, admin
 		t.Helper()
 		data := call(http.MethodGet, path, token, "", 0)
 		var page struct {
-			List  []model.SysOperationLog
-			Total int
+			List     []model.SysOperationLog
+			Total    int
+			Timezone string
 		}
-		if err := json.Unmarshal(data, &page); err != nil || page.Total != want || len(page.List) != want {
+		if err := json.Unmarshal(data, &page); err != nil || page.Total != want || len(page.List) != want || page.Timezone != time.Local.String() {
 			t.Fatalf("unexpected audit page %s: %s (%v)", path, data, err)
 		}
 		return page.List
@@ -548,6 +578,24 @@ func checkAuditHistory(t *testing.T, db *gorm.DB, server *httptest.Server, admin
 	if raw, err := json.Marshal(secret); err != nil || strings.Contains(string(raw), "hidden-test-value") {
 		t.Fatalf("sensitive configuration in audit record: %v", err)
 	}
+	var batch []service.ConfigItem
+	for i := 0; i < 7; i++ {
+		key := fmt.Sprintf("site.help%d", i)
+		row := model.SysConfig{Key: key, Type: "text", Value: strings.Repeat("a", 4096), Editable: true, Enabled: true}
+		checkAdminSQL(t, "create long configuration", db.Create(&row))
+		batch = append(batch, service.ConfigItem{ID: row.ID, Key: key, Revision: row.Revision, Value: strings.Repeat("b", 4096)})
+	}
+	raw, err := json.Marshal(map[string][]service.ConfigItem{"items": batch})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call(http.MethodPut, configList, adminToken, string(raw), 0)
+	for _, item := range batch {
+		entry := getLogs(operations+"?config_key="+item.Key, 1)[0]
+		if len(entry.Changes) != len(batch) {
+			t.Fatalf("%s: only %d changes logged", item.Key, len(entry.Changes))
+		}
+	}
 	menus = append(menus, adminMenuID(t, db, "system:loginlog:list"), adminMenuID(t, db, "system:loginlog:export"))
 	grantAdminMenus(t, server, adminToken, reader.role.ID, menus)
 	login := getLogs(logins+"?username=log_reader", 1)[0]
@@ -557,9 +605,13 @@ func checkAuditHistory(t *testing.T, db *gorm.DB, server *httptest.Server, admin
 	call(http.MethodGet, fmt.Sprintf("%s/%d", operations, login.ID), token, "", errcode.ErrNotFound)
 	call(http.MethodGet, fmt.Sprintf("%s/%d", logins, entries[0].ID), token, "", errcode.ErrNotFound)
 	call(http.MethodGet, operations+"/export/csv", token, "", http.StatusForbidden)
+	for _, path := range []string{operations, logins, logins + "/export/csv"} {
+		call(http.MethodGet, path+"?start_time=2026-02-30", token, "", errcode.ErrParam)
+	}
 	csv := adminIntegrationRequest(t, server, http.MethodGet, logins+"/export/csv?username=log_reader", token, "")
+	timestamp := login.CreatedAt.Local().Format("2006-01-02 15:04:05 -07:00")
 	if csv.status != http.StatusOK || !strings.HasPrefix(string(csv.body), "\uFEFF时间,账号,") ||
-		strings.Count(string(csv.body), "\n") != 2 || !strings.Contains(string(csv.body), ",log_reader,") {
+		strings.Count(string(csv.body), "\n") != 2 || !strings.Contains(string(csv.body), timestamp+",log_reader,") {
 		t.Fatalf("unexpected login export %d: %s", csv.status, csv.body)
 	}
 }

@@ -3,16 +3,12 @@ import type { LogFilter } from '@/api/operationLog'
 export function emptyLogFilter() {
   return {
     username: '', module: '', client_ip: '', success: undefined as LogFilter['success'],
-    keyword: '', range: null as [Date, Date] | null,
+    keyword: '', range: null as [string, string] | null,
   }
 }
 
-// The picker has second precision. A fractional end time would exclude
-// records written later within the selected second.
-function logTimestamp(value?: Date) {
-  return value?.toISOString().replace(/\.\d{3}Z$/, 'Z')
-}
-
+// The picker emits system wall times to the second. Admin applies the
+// configured timezone, including the offset in effect on the selected day.
 export function logQuery(form: ReturnType<typeof emptyLogFilter>, configKey?: string): LogFilter {
   return {
     config_key: configKey || undefined,
@@ -21,26 +17,22 @@ export function logQuery(form: ReturnType<typeof emptyLogFilter>, configKey?: st
     client_ip: form.client_ip.trim() || undefined,
     success: form.success || undefined,
     keyword: form.keyword.trim() || undefined,
-    start_time: logTimestamp(form.range?.[0]),
-    end_time: logTimestamp(form.range?.[1]),
+    start_time: form.range?.[0],
+    end_time: form.range?.[1],
   }
 }
 
-export function logDateRange(days: number, now = new Date()): [Date, Date] {
-  const start = new Date(now)
+export function logDateRange(days: number, now = new Date(), timeZone?: string): [Date, Date] {
+  // Element Plus reads local calendar fields from shortcut Dates.
+  const parts = new Intl.DateTimeFormat('en', {
+    timeZone, year: 'numeric', month: 'numeric', day: 'numeric',
+  }).formatToParts(now)
+  const part = (name: string) => Number(parts.find(p => p.type === name)?.value)
+  const start = new Date(part('year'), part('month') - 1, part('day'))
+  const end = new Date(start)
   start.setDate(start.getDate() - days + 1)
-  start.setHours(0, 0, 0, 0)
-  const end = new Date(now)
   end.setHours(23, 59, 59, 0)
   return [start, end]
-}
-
-export function formatLogTime(value: string | null) {
-  if (!value) return '—'
-  return new Date(value).toLocaleString('zh-CN', {
-    year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
-  })
 }
 
 export function deviceName(agent: string) {

@@ -6,6 +6,7 @@ import (
 	"github.com/kar1hsu/backplane/internal/model"
 	sharedrepo "github.com/kar1hsu/backplane/internal/repository"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type RoleRepo struct {
@@ -19,6 +20,12 @@ func NewRoleRepo(db *gorm.DB) *RoleRepo {
 // GetByID overrides the generic version to preload Menus.
 func (d *RoleRepo) GetByID(ctx context.Context, id uint) (*model.SysRole, error) {
 	return d.BaseRepo.GetByID(ctx, id, "Menus")
+}
+
+func (d *RoleRepo) LockWithMenus(ctx context.Context, id uint) (*model.SysRole, error) {
+	var role model.SysRole
+	err := d.DB(ctx).Clauses(clause.Locking{Strength: "UPDATE"}).Preload("Menus").First(&role, id).Error
+	return &role, err
 }
 
 func (d *RoleRepo) GetByCode(ctx context.Context, code string) (*model.SysRole, error) {

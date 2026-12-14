@@ -19,7 +19,7 @@ func TestMetadataUpdatesKeepRulesAndPermissionCache(t *testing.T) {
 	f.mustCreate(t, &api)
 	menu := model.SysMenu{Name: "Reports", Permission: "reports:read", APIs: []model.SysAPI{api}}
 	f.mustCreate(t, &menu)
-	if err := f.roles.SetMenus(ctx, superAdmin, role.ID, []uint{menu.ID}); err != nil {
+	if err := setCurrentMenus(t, f.roles, superAdmin, role.ID, []uint{menu.ID}); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.roles.SetAPIs(ctx, superAdmin, role.ID, []RoleAPIItem{{Path: "/direct", Method: "GET"}}); err != nil {
