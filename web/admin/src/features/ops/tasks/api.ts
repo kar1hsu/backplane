@@ -47,6 +47,7 @@ export interface TaskExecution {
   retried: number
 }
 export interface TaskOverview {
+  timezone: string
   as_of: string
   scheduler_heartbeat_at: string | null
   schedulers: { id: string; heartbeat_at: string }[]

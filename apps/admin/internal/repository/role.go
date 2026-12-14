@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 
 	"github.com/kar1hsu/backplane/internal/model"
 	sharedrepo "github.com/kar1hsu/backplane/internal/repository"
@@ -36,11 +37,10 @@ func (d *RoleRepo) GetByCode(ctx context.Context, code string) (*model.SysRole, 
 	return &role, nil
 }
 
-func (d *RoleRepo) UpdateColumns(ctx context.Context, id uint, values map[string]any) error {
-	if len(values) == 0 {
-		return nil
-	}
-	return d.DB(ctx).Model(&model.SysRole{}).Where("id = ?", id).Updates(values).Error
+var ErrRoleChanged = errors.New("角色已被其他人修改，请重新加载后再试")
+
+func (d *RoleRepo) UpdateAtRevision(ctx context.Context, id uint, revision int64, values map[string]any) error {
+	return updateAtRevision(d.DB(ctx).Model(&model.SysRole{}), id, revision, values, ErrRoleChanged)
 }
 
 // Delete soft-deletes the role, clears its menu and user associations

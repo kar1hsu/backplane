@@ -53,7 +53,7 @@ func TestCreateRoleWithMenusAppliesBothGrantChecks(t *testing.T) {
 	}
 	// Only menu bindings generate the new rules, independent of the source's
 	// direct grant. They take effect when the role is enabled.
-	if err := f.roles.Update(ctx, superAdmin, copyRole.ID, &UpdateRoleRequest{Status: ptr(int8(1))}); err != nil {
+	if err := f.roles.Update(ctx, superAdmin, copyRole.ID, &UpdateRoleRequest{Revision: copyRole.Revision, Status: ptr(int8(1))}); err != nil {
 		t.Fatal(err)
 	}
 	assertEnforced(t, f.enforcer, req.Code, api.Path, api.Method, true)
@@ -125,7 +125,7 @@ func TestRolePreviewUsesAuthorizedActualRules(t *testing.T) {
 	if err != nil || preview.APIRules == nil || len(preview.APIRules) != 0 {
 		t.Fatalf("empty preview = %+v, %v", preview, err)
 	}
-	if err := f.roles.Update(ctx, superAdmin, id, &UpdateRoleRequest{Status: ptr(int8(0))}); err != nil {
+	if err := f.roles.Update(ctx, superAdmin, id, &UpdateRoleRequest{Revision: preview.Revision, Status: ptr(int8(0))}); err != nil {
 		t.Fatal(err)
 	}
 	for _, roleID := range []uint{id, f.adminRole.ID} {

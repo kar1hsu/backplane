@@ -36,7 +36,7 @@ func TestWorkerRecordsEachAsynqAttempt(t *testing.T) {
 		return nil
 	})
 	server := asynq.NewServerFromRedisClient(client, asynq.Config{
-		Concurrency: 1, Queues: map[string]int{"low": 1}, Logger: zap.NewNop().Sugar(),
+		Concurrency: 1, Queues: map[string]int{"test:low": 1}, Logger: zap.NewNop().Sugar(),
 		RetryDelayFunc:    func(int, error, *asynq.Task) time.Duration { return 0 },
 		TaskCheckInterval: 10 * time.Millisecond, DelayedTaskCheckInterval: 10 * time.Millisecond,
 		ShutdownTimeout: time.Second,
@@ -46,7 +46,7 @@ func TestWorkerRecordsEachAsynqAttempt(t *testing.T) {
 	}
 	defer server.Shutdown()
 	info, err := asynq.NewClientFromRedisClient(client).EnqueueContext(t.Context(),
-		asynq.NewTask("test:retry", []byte("private payload")), asynq.Queue("low"), asynq.MaxRetry(1))
+		asynq.NewTask("test:retry", []byte("private payload")), asynq.Queue("test:low"), asynq.MaxRetry(1))
 	if err != nil {
 		t.Fatal(err)
 	}

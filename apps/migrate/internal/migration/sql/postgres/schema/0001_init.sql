@@ -33,6 +33,7 @@ CREATE TABLE sys_role (
     sort BIGINT DEFAULT 0,
     status SMALLINT DEFAULT 1,
     remark VARCHAR(255),
+    revision BIGINT NOT NULL DEFAULT 1,
     created_at TIMESTAMPTZ,
     updated_at TIMESTAMPTZ,
     deleted_at TIMESTAMPTZ
@@ -59,6 +60,7 @@ CREATE TABLE sys_menu (
     permission VARCHAR(128),
     visible SMALLINT DEFAULT 1,
     status SMALLINT DEFAULT 1,
+    revision BIGINT NOT NULL DEFAULT 1,
     created_at TIMESTAMPTZ,
     updated_at TIMESTAMPTZ,
     deleted_at TIMESTAMPTZ

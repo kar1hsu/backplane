@@ -4,6 +4,7 @@ import { formatDateTime } from '@/utils/date-time'
 import { workerStatus, type taskSummary } from './task-monitor'
 
 defineProps<{
+  timezone: string
   schedulers: TaskOverview['schedulers']
   workers: TaskOverview['workers']
   running: ReturnType<typeof taskSummary>['active']
@@ -15,7 +16,7 @@ defineProps<{
   <el-table :data="schedulers" row-key="id" stripe max-height="260" empty-text="暂无在线 Scheduler">
     <el-table-column prop="id" label="实例 ID" min-width="220" />
     <el-table-column label="最近心跳" min-width="180">
-      <template #default="{ row }">{{ formatDateTime(row.heartbeat_at) }}</template>
+      <template #default="{ row }">{{ formatDateTime(row.heartbeat_at, timezone) }}</template>
     </el-table-column>
   </el-table>
 
@@ -39,7 +40,7 @@ defineProps<{
       <template #default="{ row }">{{ row.active?.length ?? 0 }}</template>
     </el-table-column>
     <el-table-column label="启动时间" min-width="178">
-      <template #default="{ row }">{{ formatDateTime(row.started_at) }}</template>
+      <template #default="{ row }">{{ formatDateTime(row.started_at, timezone) }}</template>
     </el-table-column>
   </el-table>
 
@@ -51,7 +52,7 @@ defineProps<{
     <el-table-column prop="queue" label="队列" min-width="108" />
     <el-table-column prop="worker" label="Worker 实例" min-width="192" />
     <el-table-column label="开始时间" min-width="178">
-      <template #default="{ row }">{{ formatDateTime(row.started_at) }}</template>
+      <template #default="{ row }">{{ formatDateTime(row.started_at, timezone) }}</template>
     </el-table-column>
   </el-table>
 </template>

@@ -97,13 +97,19 @@ func TestMonitorExecutionBoundAndPrefix(t *testing.T) {
 	ctx := t.Context()
 	var zero int64
 	for i := 0; i <= historyLimit; i++ {
-		if err := m.Record(ctx, Execution{ID: strconv.Itoa(i), Status: "success", Deleted: &zero}); err != nil {
+		if err := m.Record(ctx, Execution{ID: strconv.Itoa(i), Queue: "dev:low", Status: "success", Deleted: &zero}); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := m.Record(ctx, Execution{ID: "foreign", Queue: "dev:other:low"}); err == nil {
+		t.Fatal("accepted an execution from a different project")
 	}
 	h, err := m.History(ctx)
 	if err != nil || len(h.Executions) != historyLimit || h.Executions[0].ID != strconv.Itoa(historyLimit) || h.Executions[historyLimit-1].ID != "1" || h.Executions[0].Deleted == nil || *h.Executions[0].Deleted != 0 {
 		t.Fatalf("recent execution list: %+v, %v", h, err)
+	}
+	if h.Executions[0].Queue != "low" {
+		t.Fatalf("execution queue = %q, want low", h.Executions[0].Queue)
 	}
 	other, err := NewMonitor(m.client, "test:").History(ctx)
 	if err != nil || len(other.Executions) > 0 {

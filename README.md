@@ -113,7 +113,7 @@ docker compose up -d --build --no-deps admin
 
 `migrate` 按版本执行 MySQL 或 PostgreSQL 的 SQL 脚本，并初始化基础权限和超级管理员 `admin`。初始密码取自 `ADMIN_PASSWORD`，留空时可在首次初始化后通过 `docker compose logs migrate` 查看随机密码。首次登录后，从右上角的「个人中心」修改密码，再用新密码登录。
 
-当前处于开发阶段，SQL 按当前结构直接初始化，不提供旧开发库的兼容升级。每种数据库使用一份 `0001_init.sql` 建表，完整的 API 目录、菜单、按钮和角色绑定统一放在 [权限初始化 SQL](apps/migrate/internal/migration/sql/common/bootstrap/rbac.sql)。数据库记录已执行文件和校验和，重复启动不会覆盖已有账号和业务数据。本版为用户表增加了编辑版本号、最近登录时间和 IP，并为审计表增加了日志分类和变更字段。已执行过旧版 `0001_init.sql` 的开发库会触发校验和检查，请先导出需保留的数据，再使用新的空库。
+当前处于开发阶段，SQL 按当前结构直接初始化，不提供旧开发库的兼容升级。每种数据库使用一份 `0001_init.sql` 建表，完整的 API 目录、菜单、按钮和角色绑定统一放在 [权限初始化 SQL](apps/migrate/internal/migration/sql/common/bootstrap/rbac.sql)。数据库记录已执行文件和校验和，重复启动不会覆盖已有账号和业务数据。本版为用户、角色和菜单增加了编辑版本号。用户表还记录最近登录时间和 IP，审计表记录日志分类和字段变更。已执行过旧版 `0001_init.sql` 的开发库会触发校验和检查，请先导出需保留的数据，再使用新的空库。
 
 「系统管理」下的系统配置、数据字典、操作日志、登录日志依次排列。内置管理权限默认授予 `admin` 角色，其他角色可在「角色管理」中分配。
 
@@ -150,6 +150,8 @@ DATABASE_DBNAME=backplane
 REDIS_HOST=redis.example.internal
 REDIS_PORT=6379
 REDIS_PASSWORD=replace-with-redis-password
+REDIS_DB=0
+REDIS_KEY_PREFIX=backplane:
 ```
 
 使用外部依赖时，从 `deploy` 目录按实际组合准备依赖。
@@ -186,7 +188,13 @@ docker compose up -d --no-deps worker scheduler
 
 `config.yaml` 中的 `task.concurrency` 控制单个 Worker 容器的并发数。`task.queues` 默认按 `critical`、`default`、`low` 的顺序分配消费权重。
 
-Scheduler 每天按配置时区在 `02:00` 将操作日志清理投到 `low` 队列。共用 Redis 和时区配置的副本对同一任务名和计划时刻使用相同的 Asynq TaskID，Worker 成功处理后保留任务记录 24 小时。Scheduler 每秒检查到期任务，单次入队超时最长 2 秒，失败时用相同 ID 补投，截止时间为计划时刻后 5 分钟。如果到点时所有副本都停机，或全部重启时仍有计划待补投，新进程会跳过这些计划。Worker 仍可按 Asynq 的机制重试，业务处理函数应支持安全重跑。
+同一项目的各服务使用相同的 Redis 库和 `redis.key_prefix`。多个项目共用一个库时，给每个项目设置不同的前缀，例如 `shop:` 和 `billing:`。`task.queues` 始终填写短名，Scheduler 和 Worker 会自动把 `low` 映射到 `shop:low` 或 `billing:low`。Asynq 在各自队列内按任务 ID 去重。任务运维只统计当前前缀的队列和 Worker，页面显示短名。前缀只隔离业务队列，Redis 资源和 Asynq 的全局索引仍然共享。
+
+队列前缀会自动补齐末尾的 `:`，因此 `shop` 和 `shop:` 对应同一组队列。空前缀保留 `low` 等原队列名。自行投递任务时，请通过 `asynq.Queue(task.NewQueueNames(cfg.Redis.KeyPrefix).Physical("low"))` 指定实际队列，`default` 也要显式指定。
+
+**切换队列前缀时**，先停止旧 Scheduler 和其他投递端，让旧 Worker 处理完等待、执行中、延迟和重试的任务，再一起切换 Admin、Worker 和 Scheduler。首次从无前缀队列升级也需要这一步，旧任务不会自动迁移。
+
+Scheduler 每天按配置时区在 `02:00` 将操作日志清理投到 `low` 队列。共用 Redis 库、队列前缀和时区的副本对同一任务名和计划时刻使用相同的 Asynq TaskID，Worker 成功处理后保留任务记录 24 小时。Scheduler 每秒检查到期任务，单次入队超时最长 2 秒，失败时用相同 ID 补投，截止时间为计划时刻后 5 分钟。如果到点时所有副本都停机，或全部重启时仍有计划待补投，新进程会跳过这些计划。Worker 仍可按 Asynq 的机制重试，业务处理函数应支持安全重跑。
 
 Compose 将共享的 `app_logs` 卷挂载到 `/app/logs/`。Worker 和 Scheduler 分别在 `worker/<容器主机名>/worker.log` 和 `scheduler/<容器主机名>/scheduler.log` 写入和轮转日志。容器重建后，旧目录保留在卷中。若此前采集固定日志路径，请改为 `/app/logs/worker/*/worker.log` 和 `/app/logs/scheduler/*/scheduler.log`。API、Admin 和 Migrate 的日志仍位于 `/app/logs/` 下。
 
@@ -329,12 +337,14 @@ if err := app.Run(ctx, *cfgFile, yourmodule.New()); err != nil {
 | 接口 | 请求约定 |
 | --- | --- |
 | `PUT /admin/users/:id` | 传入用户的 `revision` 和修改字段。重置密码只传 `revision` 和 `password`。 |
+| `GET /admin/profile`、`GET /admin/tasks` | 返回系统时区 `timezone`，用于显示最近登录及任务相关时间。 |
 | `PUT /admin/profile`、`PUT /admin/profile/password` | 使用 `GET /admin/profile` 返回的 `revision`，前者更新 `nickname`、`avatar`，后者提交 `old_password`、`new_password`。 |
 | `GET /admin/configs?view=overview` | 返回配置列表、缓存状态和残留键数量。通过行内的 `builtin` 标识内置项。省略 `view` 时仍返回数组。 |
 | `GET /admin/dictionaries/:id` | 有引用时返回 `references`，配置明细按查看权限返回。 |
-| `PUT /admin/configs` | `items` 中每项均需 `id`、`key`、`revision` 和 `value`。任一项冲突会回滚整批。 |
+| `PUT /admin/configs` | `items` 中每项均需 `id`、`key`、`revision` 和 `value`。缺少 `value`、传入 `null` 或发生版本冲突时整批不写入。允许清空的字段需显式传 `""`。 |
 | `POST /admin/roles` | 可选 `menu_ids`。分配非空菜单需同时具备分配菜单的权限。 |
 | `GET /admin/roles/:id` | 返回角色、菜单和分配版本 `menu_version`。加上 `?preview=1`，有权查看时同时返回当前生效的 `api_rules`。 |
+| `PUT /admin/roles/:id`、`PUT /admin/menus/:id` | 提交编辑时读取的 `revision`，仅修改菜单绑定的 API 时也需要。版本过期返回业务码 `409`。角色分配菜单单独使用 `menu_version`。 |
 | `PUT /admin/roles/:id/menus` | 同时提交 `menu_ids` 和打开分配窗口时取得的 `menu_version`。空数组表示清空菜单。若其他人已更改分配，返回业务码 `409` 并保留最新分配。 |
 
 遇到业务码 `409`，请加载最新数据并核对后重新提交。配置写入返回业务码 `0` 和 `data.cache_status=pending` 时，只需调用 `POST /admin/configs/refresh?key=site.name` 同步对应键，省略 `key` 可同步全部。
@@ -342,9 +352,9 @@ if err := app.Run(ctx, *cfgFile, yourmodule.New()); err != nil {
 ### 日志与清理
 
 - `GET /admin/operation-logs` 和 `GET /admin/login-logs` 分别查询操作和登录事件。追加 `/:id` 查看详情，追加 `/export/csv` 导出当前筛选范围内的全部摘要。导出需要对应的导出权限，文件不包含请求体、响应体和字段变更内容。
-- 日志列表返回系统时区 `timezone`。页面显示、日期快捷选项、筛选和导出都使用该时区，CSV 时间附带 UTC 偏移量。Admin 会先在系统临时目录生成完整 CSV，再发送文件，请为大批量导出预留磁盘空间。
+- 日志列表返回系统时区 `timezone`。页面显示、日期快捷选项、筛选和导出都使用该时区，CSV 时间附带 UTC 偏移量。Admin 会先在系统临时目录生成完整 CSV，再发送文件，请为大批量导出预留磁盘空间。导出查询限时 150 秒，响应写入截止时间为导出开始后 175 秒，前端超时为 180 秒。反向代理应至少允许 180 秒。
 - `start_time` 和 `end_time` 支持带偏移量的 RFC 3339 时间，也支持系统时区的 `YYYY-MM-DD` 和 `YYYY-MM-DD HH:mm:ss`。结束日期包含当天，结束时间包含指定秒。显式提供小数秒时按精确时刻截止。日期无效或起止颠倒时，列表和导出均返回业务码 `10001`。
-- 操作日志可用 `config_key` 精确筛选配置历史。配置写入省略原始请求体，密码和可识别的敏感配置值会脱敏。审计记录超过 48 KiB 时，系统保留全部变更键并标记截断的值，实际配置值不受影响。如果连配置键都无法完整记录，整批写入会被拒绝，请分批保存。清空或定时清理操作日志也会移除对应的配置历史，登录日志单独保留。
+- 操作日志可用 `config_key` 精确筛选配置历史。切换后台标签页后返回，仍保留该筛选。配置写入省略原始请求体，密码和可识别的敏感配置值会脱敏。审计记录超过 48 KiB 时，系统保留全部变更键并标记截断的值，实际配置值不受影响。如果连配置键都无法完整记录，整批写入会被拒绝，请分批保存。清空或定时清理操作日志也会移除对应的配置历史，手动清空以开始时的最大操作日志 ID 为界，保留清空期间新增的更大 ID 记录。登录日志单独保留。
 - `GET /admin/operation-logs/retention/preview` 按当前数据库配置统计预计删除条数，包括已软删除的操作记录。传入 `?days=30` 仅试算，不修改配置或删除数据。
 
 日志清理使用整数配置 `log.operation_retain_days`，允许 0 至 3650 天。未配置、停用或设为 0 时跳过。Worker 执行前直接读取数据库，读取失败或值无效时返回错误，交由队列重试。
@@ -369,7 +379,7 @@ if err := app.Run(ctx, *cfgFile, yourmodule.New()); err != nil {
 - **运行实例**展示 Asynq 上报的 Worker 并发上限、监听队列和执行中任务。页头的执行中总数按队列汇总，实例明细来自 Worker 最近一次心跳，可能稍有延迟。Scheduler 启动后每 10 秒上报一次心跳，30 秒未续期即视为离线，正常退出时主动移除。上次成功投递只统计确认入队的任务，其他副本遇到同一任务 ID 时不会改写时间。下次计划按 Cron 和配置时区计算。
 - **最近执行**保留 Worker 最近上报的 100 次处理记录，每次重试单独计数。日志清理会显示实际删除条数，未配置、停用或设为 0 时显示具体跳过原因。**失败任务**可按队列查询待重试和归档任务，查看失败原因、重试次数和下次重试时间。
 
-部署本批改动时同步更新 Admin、Worker 和 Scheduler。三个进程共用 Redis 数据库和 `redis.key_prefix`，无需新增 SQL。监控记录异步写入 Redis，活动记录和执行列表各自在停止更新 7 天后过期。Redis 故障或上报缓冲区已满时可能缺少记录，任务投递、重试和消费仍由 Asynq 处理。若依赖故障导致后台鉴权不可用，可检查 `GET /admin/ready`。
+监控记录异步写入 Redis，活动记录和执行列表各自在停止更新 7 天后过期。Redis 故障或上报缓冲区已满时可能缺少记录，任务投递、重试和消费仍由 Asynq 处理。若依赖故障导致后台鉴权不可用，可检查 `GET /admin/ready`。
 
 ## 项目结构
 

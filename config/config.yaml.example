@@ -40,7 +40,7 @@ redis:
   port: 6379
   password: ""
   db: 0
-  key_prefix: "backplane:"   # Redis key 全局前缀，避免多项目 key 冲突
+  key_prefix: "backplane:"   # 缓存、任务队列和监控的项目前缀，共用 Redis 时各环境须不同
 
 jwt:
   # 管理端启动时校验，至少 32 字节。生成：openssl rand -hex 32
@@ -59,7 +59,7 @@ seed:
 
 task:
   concurrency: 10                  # 每个 Worker 的消费并发数
-  queues:                          # 队列列表（按优先级从高到低）
+  queues:                          # 填队列短名，自动加上 redis.key_prefix（权重从高到低）
     - critical
     - default
     - low

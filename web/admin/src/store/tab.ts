@@ -3,6 +3,7 @@ import { ref } from 'vue'
 
 export interface TabItem {
   path: string
+  fullPath: string
   name: string
   title: string
   affix?: boolean // 固定标签，不可关闭（如控制台）
@@ -10,16 +11,15 @@ export interface TabItem {
 
 export const useTabStore = defineStore('tab', () => {
   const tabs = ref<TabItem[]>([
-    { path: '/dashboard', name: 'Dashboard', title: '控制台', affix: true },
+    { path: '/dashboard', fullPath: '/dashboard', name: 'Dashboard', title: '控制台', affix: true },
   ])
   const activeTab = ref('/dashboard')
 
   function addTab(tab: TabItem) {
-    if (tabs.value.some((t) => t.path === tab.path)) {
-      activeTab.value = tab.path
-      return
-    }
-    tabs.value.push(tab)
+    // Keep one cached view per path, and restore its latest query and hash.
+    const existing = tabs.value.find((t) => t.path === tab.path)
+    if (existing) existing.fullPath = tab.fullPath
+    else tabs.value.push(tab)
     activeTab.value = tab.path
   }
 
@@ -31,7 +31,7 @@ export const useTabStore = defineStore('tab', () => {
     if (activeTab.value === path) {
       const next = tabs.value[Math.min(idx, tabs.value.length - 1)]
       activeTab.value = next.path
-      return next.path
+      return next.fullPath
     }
     return null
   }
@@ -44,7 +44,7 @@ export const useTabStore = defineStore('tab', () => {
   function closeAll() {
     tabs.value = tabs.value.filter((t) => t.affix)
     activeTab.value = tabs.value[0]?.path || '/dashboard'
-    return activeTab.value
+    return tabs.value[0]?.fullPath || activeTab.value
   }
 
   const cachedNames = () => tabs.value.map((t) => t.name)

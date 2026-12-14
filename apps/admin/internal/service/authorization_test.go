@@ -30,7 +30,7 @@ func TestMetadataUpdatesKeepRulesAndPermissionCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	snapshot := f.enforcer.Enforcer
-	if err := f.menus.Update(ctx, superAdmin, menu.ID, &UpdateMenuRequest{
+	if err := f.menus.Update(ctx, superAdmin, menu.ID, &UpdateMenuRequest{Revision: menu.Revision,
 		Name: ptr("Activity"), Status: ptr(int8(1)), Permission: ptr("reports:read"), APIIDs: ptr([]uint{api.ID}),
 	}); err != nil {
 		t.Fatal(err)
@@ -40,7 +40,7 @@ func TestMetadataUpdatesKeepRulesAndPermissionCache(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.roles.Update(ctx, superAdmin, role.ID, &UpdateRoleRequest{Name: ptr("Report editor"), Status: ptr(int8(1))}); err != nil {
+	if err := f.roles.Update(ctx, superAdmin, role.ID, &UpdateRoleRequest{Revision: role.Revision, Name: ptr("Report editor"), Status: ptr(int8(1))}); err != nil {
 		t.Fatal(err)
 	}
 	if snapshot != f.enforcer.Enforcer {
@@ -51,7 +51,7 @@ func TestMetadataUpdatesKeepRulesAndPermissionCache(t *testing.T) {
 	}
 	assertEnforced(t, f.enforcer, role.Code, "/direct", "GET", true)
 
-	if err := f.menus.Update(ctx, superAdmin, menu.ID, &UpdateMenuRequest{Permission: ptr("reports:list")}); err != nil {
+	if err := f.menus.Update(ctx, superAdmin, menu.ID, &UpdateMenuRequest{Revision: f.loadMenu(t, menu.ID).Revision, Permission: ptr("reports:list")}); err != nil {
 		t.Fatal(err)
 	}
 	if snapshot != f.enforcer.Enforcer {

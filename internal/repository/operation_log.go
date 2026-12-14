@@ -98,7 +98,14 @@ func (d *OperationLogRepo) DeleteOperation(ctx context.Context, id uint) error {
 
 // Clear removes operation logs including soft-deleted rows, leaving login events intact.
 func (d *OperationLogRepo) Clear(ctx context.Context) error {
-	_, err := d.purge(ctx, "1 = 1")
+	// Freeze the upper bound before the first batch. Operations recorded
+	// during a long clear belong to the next audit period.
+	var lastID uint
+	if err := d.DB(ctx).Unscoped().Model(&model.SysOperationLog{}).
+		Where("kind = ?", model.LogOperation).Select("COALESCE(MAX(id), 0)").Scan(&lastID).Error; err != nil {
+		return err
+	}
+	_, err := d.purge(ctx, "id <= ?", lastID)
 	return err
 }
 

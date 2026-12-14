@@ -24,6 +24,7 @@ export interface MenuAPI {
 
 export interface MenuNode extends MenuFields {
   id: number
+  revision: number
   apis?: MenuAPI[]
   children?: MenuNode[]
   created_at: string
@@ -31,7 +32,7 @@ export interface MenuNode extends MenuFields {
 }
 
 export type CreateMenuBody = Partial<MenuFields> & Pick<MenuFields, 'name'> & { api_ids?: number[] }
-export type UpdateMenuBody = Partial<MenuFields> & { api_ids?: number[] }
+export type UpdateMenuBody = Partial<MenuFields> & { revision: number; api_ids?: number[] }
 
 export function getMenuTree() {
   return request.get<MenuNode[]>('/admin/menus/tree')

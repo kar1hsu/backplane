@@ -111,13 +111,16 @@ jobs:
           DATABASE_PASSWORD: ci-db
           DATABASE_DBNAME: backplane
           REDIS_HOST: redis.example.internal
+          REDIS_DB: "4"
+          REDIS_KEY_PREFIX: "ci:"
           REDIS_PORT: "6379"
           REDIS_PASSWORD: ci-redis
         run: |
           docker compose --env-file /dev/null -f deploy/docker-compose.yaml config --format json |
             jq -e '.services | [.api,.admin,.worker,.scheduler,.migrate] |
               all(.environment.DATABASE_HOST == "postgres.example.internal" and
-                .environment.DATABASE_PASSWORD == "ci-db" and .environment.REDIS_HOST == "redis.example.internal")'
+                .environment.DATABASE_PASSWORD == "ci-db" and .environment.REDIS_HOST == "redis.example.internal" and
+                .environment.REDIS_DB == "4" and .environment.REDIS_KEY_PREFIX == "ci:")'
 
       - name: Validate explicit upload opt-in
         env:

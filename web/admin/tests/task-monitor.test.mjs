@@ -145,3 +145,10 @@ test('shrinking results, refresh and queue removal keep page and selection in ra
   assert.equal(list.total.value, 0)
   assert.deepEqual(list.rows.value, [])
 })
+
+test('an execution and its schedule use the same system day across time zones', () => {
+  const instant = '2026-12-13T18:00:00Z'
+  assert.equal(formatDateTime(instant, 'Asia/Shanghai'), '2026/12/14 02:00:00')
+  assert.equal(formatDateTime(instant, 'America/Los_Angeles'), '2026/12/13 10:00:00')
+  assert.equal(formatDateTime(instant, undefined), instant)
+})

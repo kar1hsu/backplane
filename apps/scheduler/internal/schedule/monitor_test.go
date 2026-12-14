@@ -54,7 +54,7 @@ func TestSchedulerInstanceLifecycle(t *testing.T) {
 		observers := []*testObserver{{}, {}}
 		done := make(chan error, len(observers))
 		for _, monitor := range observers {
-			s, err := New(submitFunc(func() error { return nil }), time.UTC, zap.NewNop().Sugar())
+			s, err := New(submitFunc(func() error { return nil }), time.UTC, zap.NewNop().Sugar(), "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -120,7 +120,7 @@ func TestSlowHeartbeatDoesNotDelaySubmissionOrShutdown(t *testing.T) {
 		monitor := &testObserver{slow: true}
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		s, err := New(submitFunc(func() error { queued = true; return nil }), time.UTC, zap.NewNop().Sugar(), dailyJob("low"))
+		s, err := New(submitFunc(func() error { queued = true; return nil }), time.UTC, zap.NewNop().Sugar(), "", dailyJob("low"))
 		if err != nil {
 			t.Fatal(err)
 		}

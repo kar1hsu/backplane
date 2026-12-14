@@ -22,13 +22,17 @@ const (
 // Monitor shares observations between the task processes and Admin. These
 // keys are independent of Asynq's queue state and never control task delivery.
 type Monitor struct {
+	Queues                           QueueNames
 	client                           *redis.Client
 	schedulers, activity, executions string
 }
 
 func NewMonitor(client *redis.Client, keyPrefix string) *Monitor {
 	prefix := keyPrefix + "task:monitor:"
-	return &Monitor{client: client, schedulers: prefix + "schedulers", activity: prefix + "activity", executions: prefix + "executions"}
+	return &Monitor{
+		Queues: NewQueueNames(keyPrefix), client: client,
+		schedulers: prefix + "schedulers", activity: prefix + "activity", executions: prefix + "executions",
+	}
 }
 
 type SchedulerInstance struct {
@@ -87,7 +91,13 @@ func (m *Monitor) Dispatched(ctx context.Context, name string, at time.Time) err
 	return err
 }
 
+// Record accepts the physical queue from Asynq and stores only the local name.
 func (m *Monitor) Record(ctx context.Context, run Execution) error {
+	name, ok := m.Queues.Logical(run.Queue)
+	if !ok {
+		return fmt.Errorf("execution queue %q does not belong to this project", run.Queue)
+	}
+	run.Queue = name
 	data, err := json.Marshal(run)
 	if err != nil {
 		return err

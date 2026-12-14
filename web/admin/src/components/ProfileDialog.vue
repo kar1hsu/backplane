@@ -3,6 +3,7 @@ import { onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
 import { changePassword, updateProfile } from '@/api/auth'
+import { formatDateTime } from '@/utils/date-time'
 import { useUserStore } from '@/store/user'
 import { useTabStore } from '@/store/tab'
 import { ApiError } from '@/utils/request'
@@ -90,7 +91,7 @@ onMounted(reload)
           <el-input v-model.trim="form.avatar" maxlength="255" clearable placeholder="请输入图片 URL" />
         </el-form-item>
         <el-form-item label="最近登录" v-if="store.userInfo?.last_login_at">
-          {{ new Date(store.userInfo.last_login_at).toLocaleString() }} · {{ store.userInfo.last_login_ip }}
+          {{ formatDateTime(store.userInfo.last_login_at, store.userInfo.timezone) }} · {{ store.userInfo.last_login_ip }}
         </el-form-item>
       </template>
       <template v-else>

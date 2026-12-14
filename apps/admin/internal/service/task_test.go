@@ -32,7 +32,9 @@ func monitorForTest(t *testing.T) *task.Monitor {
 	return task.NewMonitor(pool, "test:")
 }
 
-func (i inspectorStub) Queues() ([]string, error) { return []string{"low", "default"}, i.err }
+func (i inspectorStub) Queues() ([]string, error) {
+	return []string{"test:low", "test:default", "test:other:low", "other:low", "low"}, i.err
+}
 func (i inspectorStub) GetQueueInfo(queue string) (*asynq.QueueInfo, error) {
 	return &asynq.QueueInfo{Queue: queue, Pending: 3, Retry: 1, Archived: 1, Latency: 5 * time.Second}, i.err
 }
@@ -51,7 +53,7 @@ func TestTaskMonitorViewsAndDependencyFailure(t *testing.T) {
 	monitor := monitorForTest(t)
 	s := NewTaskService(inspectorStub{}, monitor, location)
 	view, err := s.Overview(t.Context())
-	if err != nil || len(view.Schedules) != 1 || view.Schedules[0].NextRun.Hour() != 2 || view.Schedules[0].Timezone != "Asia/Shanghai" || len(view.Queues) != 2 || view.Queues[0].Name != "default" || view.Queues[0].Pending != 3 {
+	if err != nil || view.Timezone != location.String() || len(view.Schedules) != 1 || view.Schedules[0].NextRun.Hour() != 2 || view.Schedules[0].Timezone != "Asia/Shanghai" || len(view.Queues) != 2 || view.Queues[0].Name != "default" || view.Queues[0].Pending != 3 {
 		t.Fatalf("overview = %+v, error %v", view, err)
 	}
 	for _, state := range []string{"retry", "archived"} {
@@ -77,7 +79,8 @@ func TestTaskMonitorWithRealRedis(t *testing.T) {
 	}
 	pool := redis.NewClient(&redis.Options{Addr: addr, Password: os.Getenv("BACKPLANE_TASK_TEST_REDIS_PASSWORD"), ContextTimeoutEnabled: true})
 	t.Cleanup(func() { _ = pool.Close() })
-	queue := fmt.Sprintf("backplane-monitor-test-%d", time.Now().UnixNano())
+	prefix := fmt.Sprintf("backplane-monitor-test-%d:", time.Now().UnixNano())
+	queue := prefix + "low"
 	inspector := asynq.NewInspectorFromRedisClient(pool)
 	t.Cleanup(func() {
 		if err := inspector.DeleteQueue(queue, true); err != nil {
@@ -90,7 +93,7 @@ func TestTaskMonitorWithRealRedis(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	s := NewTaskService(inspector, task.NewMonitor(pool, queue+":"), time.UTC)
+	s := NewTaskService(inspector, task.NewMonitor(pool, prefix), time.UTC)
 	checkConsumers := func(want int, wantState string) {
 		t.Helper()
 		deadline := time.Now().Add(5 * time.Second)
@@ -100,7 +103,7 @@ func TestTaskMonitorWithRealRedis(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, q := range view.Queues {
-				if q.Name == queue && q.Consumers == want && q.Status == wantState {
+				if q.Name == "low" && q.Consumers == want && q.Status == wantState {
 					return
 				}
 			}
@@ -125,6 +128,10 @@ func TestTaskMonitorWithRealRedis(t *testing.T) {
 	}
 	t.Cleanup(worker.Shutdown)
 	checkConsumers(1, "running")
+	other := NewTaskService(inspector, task.NewMonitor(pool, prefix+"other:"), time.UTC)
+	if view, err := other.Overview(t.Context()); err != nil || len(view.Queues) != 0 || len(view.Workers) != 0 {
+		t.Fatalf("unrelated project saw queue or workers: %+v, %v", view, err)
+	}
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		info, err := inspector.GetQueueInfo(queue)
@@ -140,7 +147,13 @@ func TestTaskMonitorWithRealRedis(t *testing.T) {
 	worker.Shutdown()
 	checkConsumers(0, "unserved")
 	for _, state := range []string{"retry", "archived"} {
-		rows, total, err := s.Failures(queue, state, 1, 20)
+		for _, name := range []string{"low", queue} {
+			rows, total, err := other.Failures(name, state, 1, 20)
+			if err != nil || total != 0 || len(rows) != 0 {
+				t.Fatalf("unrelated project saw failures: %+v, %d, %v", rows, total, err)
+			}
+		}
+		rows, total, err := s.Failures("low", state, 1, 20)
 		if err != nil || total != 1 || len(rows) != 1 || rows[0].State != state || rows[0].LastError == "" || rows[0].LastFailedAt == nil {
 			t.Fatalf("%s inspection = %+v, total %d, error %v", state, rows, total, err)
 		}
@@ -179,12 +192,15 @@ func TestTaskMonitorLiveInstancesAndHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	deleted := int64(8)
-	if err := monitor.Record(ctx, task.Execution{ID: "attempt", Status: "success", Deleted: &deleted}); err != nil {
+	if err := monitor.Record(ctx, task.Execution{ID: "attempt", Queue: "test:low", Status: "success", Deleted: &deleted}); err != nil {
 		t.Fatal(err)
 	}
 	inspector := inspectorStub{servers: []*asynq.ServerInfo{
-		{ID: "stopping", Status: "stopped", Queues: map[string]int{"low": 1}},
-		{ID: "active", Status: "active", Concurrency: 3, Queues: map[string]int{"default": 1}, ActiveWorkers: []*asynq.WorkerInfo{{TaskID: "busy", TaskType: "work", Queue: "default", TaskPayload: []byte("private payload")}}},
+		{ID: "other", Status: "active", Concurrency: 10, Queues: map[string]int{"test:other:low": 1}},
+		{ID: "stopping", Status: "stopped", Queues: map[string]int{"test:low": 1}},
+		{ID: "active", Status: "active", Concurrency: 3, Queues: map[string]int{"test:default": 1, "other:low": 1}, ActiveWorkers: []*asynq.WorkerInfo{
+			{TaskID: "other-task", TaskType: "work", Queue: "other:low"},
+			{TaskID: "busy", TaskType: "work", Queue: "test:default", TaskPayload: []byte("private payload")}}},
 	}}
 	s := NewTaskService(inspector, monitor, time.UTC)
 	view, err := s.Overview(ctx)
@@ -196,10 +212,10 @@ func TestTaskMonitorLiveInstancesAndHistory(t *testing.T) {
 		len(view.Executions) != 1 || view.Executions[0].Deleted == nil || *view.Executions[0].Deleted != deleted {
 		t.Fatalf("monitor data = %+v", view)
 	}
-	if view.Queues[0].Consumers != 1 || view.Queues[0].Status != "running" || view.Queues[1].Consumers != 0 || view.Queues[1].Status != "unserved" || view.Queues[1].LatencySeconds != 5 {
+	if len(view.Queues) != 2 || view.Queues[0].Name != "default" || view.Queues[1].Name != "low" || view.Queues[0].Consumers != 1 || view.Queues[0].Status != "running" || view.Queues[1].Consumers != 0 || view.Queues[1].Status != "unserved" || view.Queues[1].LatencySeconds != 5 {
 		t.Fatalf("queue consumers = %+v", view.Queues)
 	}
-	if len(view.Workers) != 2 || view.Workers[0].Concurrency != 3 || len(view.Workers[0].Active) != 1 || view.Workers[0].Active[0].ID != "busy" {
+	if len(view.Workers) != 2 || view.Workers[0].Concurrency != 3 || len(view.Workers[0].Active) != 1 || view.Workers[0].Active[0].ID != "busy" || view.Workers[0].Active[0].Queue != "default" || len(view.Workers[0].Queues) != 1 || view.Workers[0].Queues[0] != "default" {
 		t.Fatalf("workers = %+v", view.Workers)
 	}
 	data, err := json.Marshal(view)

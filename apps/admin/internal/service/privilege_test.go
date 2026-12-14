@@ -181,10 +181,10 @@ func TestRolePrivilegeGuards(t *testing.T) {
 			return setCurrentMenus(t, svc, f.aliceOp(), f.auditorRole.ID, []uint{f.menuB.ID})
 		}},
 		{name: "non-super edits super admin role", wantForbidden: true, run: func() error {
-			return svc.Update(ctx, f.aliceOp(), f.adminRole.ID, &UpdateRoleRequest{Name: ptr("x")})
+			return svc.Update(ctx, f.aliceOp(), f.adminRole.ID, &UpdateRoleRequest{Revision: f.adminRole.Revision, Name: ptr("x")})
 		}},
 		{name: "super disables super admin role", wantForbidden: true, run: func() error {
-			return svc.Update(ctx, f.rootOp(), f.adminRole.ID, &UpdateRoleRequest{Status: &disabled})
+			return svc.Update(ctx, f.rootOp(), f.adminRole.ID, &UpdateRoleRequest{Revision: f.adminRole.Revision, Status: &disabled})
 		}},
 		{name: "non-super sets raw API rules", wantForbidden: true, run: func() error {
 			return svc.SetAPIs(ctx, f.aliceOp(), f.auditorRole.ID, []RoleAPIItem{{Path: "/admin/users", Method: "GET"}})
@@ -218,17 +218,17 @@ func TestMenuAPIBindingIsSuperAdminOnly(t *testing.T) {
 	f.mustCreate(t, &api)
 
 	unchanged := []uint{}
-	if err := svc.Update(ctx, f.aliceOp(), f.menuA.ID, &UpdateMenuRequest{Name: ptr("A2"), APIIDs: &unchanged}); err != nil {
+	if err := svc.Update(ctx, f.aliceOp(), f.menuA.ID, &UpdateMenuRequest{Revision: f.menuA.Revision, Name: ptr("A2"), APIIDs: &unchanged}); err != nil {
 		t.Fatalf("Update(unchanged api_ids) error = %v", err)
 	}
 	changed := []uint{api.ID}
-	if err := svc.Update(ctx, f.aliceOp(), f.menuA.ID, &UpdateMenuRequest{APIIDs: &changed}); !IsForbidden(err) {
+	if err := svc.Update(ctx, f.aliceOp(), f.menuA.ID, &UpdateMenuRequest{Revision: f.loadMenu(t, f.menuA.ID).Revision, APIIDs: &changed}); !IsForbidden(err) {
 		t.Fatalf("Update(api_ids) by non-super error = %v, want forbidden", err)
 	}
 	if err := svc.Create(ctx, f.aliceOp(), &CreateMenuRequest{Name: "C", APIIDs: []uint{api.ID}}); !IsForbidden(err) {
 		t.Fatalf("Create(api_ids) by non-super error = %v, want forbidden", err)
 	}
-	if err := svc.Update(ctx, f.rootOp(), f.menuA.ID, &UpdateMenuRequest{Name: ptr("A3"), APIIDs: &changed}); err != nil {
+	if err := svc.Update(ctx, f.rootOp(), f.menuA.ID, &UpdateMenuRequest{Revision: f.loadMenu(t, f.menuA.ID).Revision, Name: ptr("A3"), APIIDs: &changed}); err != nil {
 		t.Fatalf("Update(api_ids) by super error = %v", err)
 	}
 }

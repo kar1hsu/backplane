@@ -203,6 +203,53 @@ func TestAdminSQLMigrationsAndHTTP(t *testing.T) {
 		}
 		update(detail.References.Version, 0)
 	})
+	t.Run("role and menu revisions", func(t *testing.T) {
+		role := model.SysRole{Name: "Original", Code: "revision_test", Status: 1}
+		menu := model.SysMenu{Name: "Original", Type: 1, Visible: 1, Status: 1}
+		checkAdminSQL(t, "create role", db.Create(&role))
+		checkAdminSQL(t, "create menu", db.Create(&menu))
+		for _, path := range []string{fmt.Sprintf("/admin/roles/%d", role.ID), fmt.Sprintf("/admin/menus/%d", menu.ID)} {
+			put := func(body string, code int) {
+				t.Helper()
+				requireAdminResponse(t, adminIntegrationRequest(t, server, http.MethodPut, path, adminToken, body), http.StatusOK, code)
+			}
+			put(`{"status":0}`, errcode.ErrParam)
+			put(`{"revision":0,"status":0}`, errcode.ErrParam)
+			put(`{"revision":1,"status":0}`, 0)
+			put(`{"revision":1,"status":1,"name":"Stale"}`, http.StatusConflict)
+			var saved struct {
+				Revision int64
+				Status   int
+				Name     string
+			}
+			data := requireAdminResponse(t, adminIntegrationRequest(t, server, http.MethodGet, path, adminToken, ""), http.StatusOK, 0)
+			if err := json.Unmarshal(data, &saved); err != nil || saved.Revision != 2 || saved.Status != 0 || saved.Name != "Original" {
+				t.Fatalf("%s overwritten by a stale form: %s (%v)", path, data, err)
+			}
+			put(`{"revision":2,"name":"Reloaded"}`, 0)
+		}
+	})
+	t.Run("batch config requires an explicit value", func(t *testing.T) {
+		cfg := model.SysConfig{Key: "review.title", Name: "Title", Type: "string", Value: "original", Enabled: true, Editable: true}
+		checkAdminSQL(t, "create test setting", db.Create(&cfg))
+		put := func(field string, code int) {
+			t.Helper()
+			body := fmt.Sprintf(`{"items":[{"id":%d,"key":%q,"revision":1%s}]}`, cfg.ID, cfg.Key, field)
+			requireAdminResponse(t, adminIntegrationRequest(t, server, http.MethodPut, configList, adminToken, body), http.StatusOK, code)
+		}
+		put("", errcode.ErrParam)
+		put(`,"value":null`, errcode.ErrParam)
+		var saved model.SysConfig
+		checkAdminSQL(t, "read unchanged config", db.First(&saved, cfg.ID))
+		if saved.Value != cfg.Value || saved.Revision != 1 {
+			t.Fatal("missing value cleared the setting")
+		}
+		put(`,"value":""`, 0)
+		checkAdminSQL(t, "read cleared config", db.First(&saved, cfg.ID))
+		if saved.Value != "" || saved.Revision != 2 {
+			t.Fatal("explicit empty string did not clear the setting")
+		}
+	})
 	t.Run("readiness and dependency recovery", func(t *testing.T) {
 		check := func(status int, databaseState, redisState string) {
 			t.Helper()
@@ -253,8 +300,11 @@ func checkProfileEdits(t *testing.T, db *gorm.DB, server *httptest.Server, admin
 	call(http.MethodPut, "/admin/profile", token, profile, 0)
 	stale := fmt.Sprintf(`{"revision":%d,"nickname":"stale"}`, rev)
 	call(http.MethodPut, fmt.Sprintf("/admin/users/%d", viewer.user.ID), adminToken, stale, http.StatusConflict)
-	var user model.SysUser
-	if err := json.Unmarshal(call(http.MethodGet, "/admin/profile", token, "", 0), &user); err != nil ||
+	var user struct {
+		model.SysUser
+		Timezone string
+	}
+	if err := json.Unmarshal(call(http.MethodGet, "/admin/profile", token, "", 0), &user); err != nil || user.Timezone != time.Local.String() ||
 		user.ID != viewer.user.ID || user.Revision != rev+1 || user.Nickname != "Alice" || user.Avatar != "https://example.org/a.png" {
 		t.Fatalf("profile changed unexpectedly: %v", err)
 	}
@@ -579,11 +629,12 @@ func checkAuditHistory(t *testing.T, db *gorm.DB, server *httptest.Server, admin
 		t.Fatalf("sensitive configuration in audit record: %v", err)
 	}
 	var batch []service.ConfigItem
+	newValue := strings.Repeat("b", 4096)
 	for i := 0; i < 7; i++ {
 		key := fmt.Sprintf("site.help%d", i)
 		row := model.SysConfig{Key: key, Type: "text", Value: strings.Repeat("a", 4096), Editable: true, Enabled: true}
 		checkAdminSQL(t, "create long configuration", db.Create(&row))
-		batch = append(batch, service.ConfigItem{ID: row.ID, Key: key, Revision: row.Revision, Value: strings.Repeat("b", 4096)})
+		batch = append(batch, service.ConfigItem{ID: row.ID, Key: key, Revision: row.Revision, Value: &newValue})
 	}
 	raw, err := json.Marshal(map[string][]service.ConfigItem{"items": batch})
 	if err != nil {

@@ -122,7 +122,7 @@ func TestBatchConfigHistoryRetainsEveryKey(t *testing.T) {
 	for i := 0; i < 7; i++ {
 		row := model.SysConfig{Key: fmt.Sprintf("site.help%d", i), Type: "text", Value: strings.Repeat("a", 4096), Enabled: true, Editable: true}
 		f.mustCreate(t, &row)
-		items = append(items, ConfigItem{ID: row.ID, Key: row.Key, Revision: row.Revision, Value: strings.Repeat("b", 4096)})
+		items = append(items, ConfigItem{ID: row.ID, Key: row.Key, Revision: row.Revision, Value: ptr(strings.Repeat("b", 4096))})
 	}
 	if err := f.configs.BatchUpdate(ctx, items); err != nil {
 		t.Fatal(err)
@@ -135,7 +135,7 @@ func TestBatchConfigHistoryRetainsEveryKey(t *testing.T) {
 			t.Fatalf("history for %s: count=%d, err=%v", item.Key, total, err)
 		}
 		saved, err := f.configs.repo.GetByKey(ctx, item.Key)
-		if err != nil || saved.Value != item.Value {
+		if err != nil || saved.Value != *item.Value {
 			t.Fatalf("configuration %s was truncated: %v", item.Key, err)
 		}
 	}
@@ -145,7 +145,7 @@ func TestBatchConfigRejectsUnindexableBatch(t *testing.T) {
 	f := setupServiceFixture(t)
 	items := make([]ConfigItem, 1000)
 	for i := range items {
-		items[i] = ConfigItem{ID: uint(i + 1), Key: fmt.Sprintf("site.help%d", i), Revision: 1}
+		items[i] = ConfigItem{ID: uint(i + 1), Key: fmt.Sprintf("site.help%d", i), Revision: 1, Value: ptr("")}
 	}
 	if err := f.configs.BatchUpdate(t.Context(), items); !errors.Is(err, ErrConfigBatchTooLarge) {
 		t.Fatalf("expected split-batch error before writing, got %v", err)
@@ -165,11 +165,11 @@ func TestBatchConfigConflictRollsBackAllValuesAndCache(t *testing.T) {
 		}
 		ids[key] = record.ID
 	}
-	if err := svc.BatchUpdate(ctx, []ConfigItem{{ID: ids["prices.high"], Key: "prices.high", Value: "20", Revision: 1}}); err != nil {
+	if err := svc.BatchUpdate(ctx, []ConfigItem{{ID: ids["prices.high"], Key: "prices.high", Value: ptr("20"), Revision: 1}}); err != nil {
 		t.Fatal(err)
 	}
-	first := ConfigItem{ID: ids["prices.low"], Key: "prices.low", Value: "5", Revision: 1}
-	stale := ConfigItem{ID: ids["prices.high"], Key: "prices.high", Value: "30", Revision: 1}
+	first := ConfigItem{ID: ids["prices.low"], Key: "prices.low", Value: ptr("5"), Revision: 1}
+	stale := ConfigItem{ID: ids["prices.high"], Key: "prices.high", Value: ptr("30"), Revision: 1}
 	if err := svc.BatchUpdate(ctx, []ConfigItem{first, stale}); !errors.Is(err, repository.ErrConfigChanged) {
 		t.Fatalf("stale batch returned %v", err)
 	}
@@ -206,8 +206,8 @@ func TestBatchConfigRejectsRecreatedKey(t *testing.T) {
 	first := create("site.title", "title")
 	old := create(setting.SiteNameKey, "old")
 	items := []ConfigItem{
-		{ID: first.ID, Key: first.Key, Revision: first.Revision, Value: "edited title"},
-		{ID: old.ID, Key: old.Key, Revision: old.Revision, Value: "stale draft"},
+		{ID: first.ID, Key: first.Key, Revision: first.Revision, Value: ptr("edited title")},
+		{ID: old.ID, Key: old.Key, Revision: old.Revision, Value: ptr("stale draft")},
 	}
 	if err := svc.Update(ctx, old.ID, &UpdateConfigRequest{
 		Name: old.Name, Value: old.Value, Revision: old.Revision, Enabled: ptr(false),
@@ -261,11 +261,11 @@ func TestOperationLogRetentionSetting(t *testing.T) {
 	}); !errors.Is(err, setting.ErrOperationLogRetainDays) {
 		t.Fatalf("invalid edit returned %v", err)
 	}
-	item := ConfigItem{ID: row.ID, Key: key, Revision: row.Revision, Value: "-1"}
+	item := ConfigItem{ID: row.ID, Key: key, Revision: row.Revision, Value: ptr("-1")}
 	if err := svc.BatchUpdate(ctx, []ConfigItem{item}); !errors.Is(err, setting.ErrOperationLogRetainDays) {
 		t.Fatalf("invalid batch returned %v", err)
 	}
-	item.Value = "3650"
+	item.Value = ptr("3650")
 	if err := svc.BatchUpdate(ctx, []ConfigItem{item}); err != nil {
 		t.Fatalf("valid upper bound returned %v", err)
 	}
@@ -362,10 +362,10 @@ func TestSelectUsesEnabledDictionaryItems(t *testing.T) {
 	if err := svc.Update(ctx, c.ID, &edit); err == nil {
 		t.Fatal("rebound to disabled dictionary")
 	}
-	if err := svc.BatchUpdate(ctx, []ConfigItem{{ID: c.ID, Key: c.Key, Value: "de", Revision: c.Revision}}); err == nil {
+	if err := svc.BatchUpdate(ctx, []ConfigItem{{ID: c.ID, Key: c.Key, Value: ptr("de"), Revision: c.Revision}}); err == nil {
 		t.Fatal("batch selected a disabled item")
 	}
-	if err := svc.BatchUpdate(ctx, []ConfigItem{{ID: c.ID, Key: c.Key, Value: "en", Revision: c.Revision}}); err != nil {
+	if err := svc.BatchUpdate(ctx, []ConfigItem{{ID: c.ID, Key: c.Key, Value: ptr("en"), Revision: c.Revision}}); err != nil {
 		t.Fatal(err)
 	}
 	if got, ok := svc.cache.Get(c.Key); !ok || got != "en" {

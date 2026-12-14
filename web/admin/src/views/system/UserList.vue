@@ -3,6 +3,7 @@ import { computed, onActivated, onMounted, reactive, ref, shallowRef, watch } fr
 import { ElMessage } from 'element-plus'
 import { getUserList, deleteUser, type UserFilter, type UserRecord } from '@/api/user'
 import { getAllRoles, type RoleRecord } from '@/api/role'
+import { formatDateTime } from '@/utils/date-time'
 import { useUserStore } from '@/store/user'
 import { usePagedList } from '@/utils/paged-list'
 import UserEditor from './UserEditor.vue'
@@ -118,7 +119,7 @@ onActivated(() => fetchRoles().catch(() => {}))
       <el-table-column label="最近登录" min-width="184">
         <template #default="{ row }">
           <template v-if="row.last_login_at">
-            {{ new Date(row.last_login_at).toLocaleString() }}
+            {{ formatDateTime(row.last_login_at, userStore.userInfo?.timezone) }}
             <div class="login-ip">{{ row.last_login_ip }}</div>
           </template>
           <span v-else>从未登录</span>

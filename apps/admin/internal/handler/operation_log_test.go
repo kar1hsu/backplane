@@ -3,6 +3,7 @@ package handler
 import (
 	"encoding/csv"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +15,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/kar1hsu/backplane/apps/admin/internal/errcode"
+	"github.com/kar1hsu/backplane/apps/admin/internal/middleware"
+	"github.com/kar1hsu/backplane/apps/admin/internal/repository"
 	"github.com/kar1hsu/backplane/apps/admin/internal/service"
 	"github.com/kar1hsu/backplane/internal/model"
 	sharedrepo "github.com/kar1hsu/backplane/internal/repository"
@@ -139,6 +142,55 @@ func TestAuditFiltersExportAndPreview(t *testing.T) {
 		}
 	}
 	read("/preview?days=3651", errcode.ErrParam, nil)
+}
+
+func TestSlowExportExtendsWriteDeadlineThroughAudit(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = pool.Close() })
+	if err := db.AutoMigrate(&model.SysOperationLog{}, &model.SysAPI{}); err != nil {
+		t.Fatal(err)
+	}
+	log := zap.NewNop().Sugar()
+	repo := sharedrepo.NewOperationLogRepo(db)
+	h := NewOperationLogHandler(service.NewOperationLogService(repo, nil), log)
+	r := gin.New()
+	r.Use(middleware.NewAuditLog(repo, log).OperationLog(repository.NewApiRepo(db)))
+	const path = "/admin/operation-logs/export/csv"
+	r.GET(path, h.Export(model.LogOperation))
+
+	// The production server normally permits 60 seconds. Scale down both
+	// delays to exercise a slower query without a minute-long unit test.
+	const normalLimit = 100 * time.Millisecond
+	const queryDelay = 200 * time.Millisecond
+	if err := db.Callback().Row().Before("gorm:row").Register("test:slow_export", func(tx *gorm.DB) {
+		if _, ok := tx.Statement.Context.Deadline(); !ok {
+			t.Error("unbounded export query")
+		}
+		time.Sleep(queryDelay)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewUnstartedServer(r)
+	srv.Config.WriteTimeout = normalLimit
+	srv.Start()
+	defer srv.Close()
+	res, err := srv.Client().Get(srv.URL + path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	body, err := io.ReadAll(res.Body)
+	if err != nil || res.StatusCode != http.StatusOK || !strings.HasPrefix(res.Header.Get("Content-Type"), "text/csv") || !strings.HasPrefix(string(body), "\uFEFF") {
+		t.Fatalf("slow CSV: status=%d, body=%q, err=%v", res.StatusCode, body, err)
+	}
 }
 
 func TestCSVUsesSystemTimezoneWithOffset(t *testing.T) {

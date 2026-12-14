@@ -64,15 +64,7 @@ func (d *UserRepo) UpdateAtRevision(ctx context.Context, id uint, revision int64
 	if len(values) == 0 {
 		return nil
 	}
-	values["revision"] = gorm.Expr("revision + 1")
-	res := d.DB(ctx).Model(&model.SysUser{}).Where("id = ? AND revision = ?", id, revision).Updates(values)
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected == 0 {
-		return ErrUserChanged
-	}
-	return nil
+	return updateAtRevision(d.DB(ctx).Model(&model.SysUser{}), id, revision, values, ErrUserChanged)
 }
 
 // Successful logins are independent of edits and don't invalidate open forms.

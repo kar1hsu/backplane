@@ -49,7 +49,10 @@
       <el-alert v-if="copySource && !copyLoading" type="info" :closable="false" style="margin-bottom: 16px"
         :title="'复制「' + copySource.name + '」的 ' + copyMenuIds.length + ' 项菜单和按钮'"
         description="API 权限按启用的菜单和按钮重新生成。不会复制直接授权或超级管理员身份。" />
-      <el-form ref="formRef" v-loading="copyLoading" :model="form" :rules="rules" label-width="auto" :disabled="submitLoading || copyLoading">
+      <el-alert v-if="conflict" type="warning" :closable="false" title="角色已变更，本次修改未保存">
+        <el-button link type="primary" :loading="submitLoading" @click="reload">放弃当前输入，重新加载</el-button>
+      </el-alert>
+      <el-form ref="formRef" v-loading="copyLoading" :model="form" :rules="rules" label-width="auto" :disabled="submitLoading || copyLoading || conflict">
         <el-form-item label="角色名称" prop="name">
           <el-input v-model.trim="form.name" maxlength="64" />
         </el-form-item>
@@ -71,7 +74,7 @@
       </el-form>
       <template #footer>
         <el-button :disabled="submitLoading" @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="submitLoading" :disabled="copyLoading" @click="handleSubmit">{{ copySource ? '创建副本' : '确定' }}</el-button>
+        <el-button type="primary" :loading="submitLoading" :disabled="copyLoading || conflict" @click="handleSubmit">{{ copySource ? '创建副本' : '确定' }}</el-button>
       </template>
     </el-dialog>
 
@@ -84,6 +87,7 @@
 import { computed, onMounted, onScopeDispose, reactive, ref, shallowRef } from 'vue'
 import { ElMessage, type FormInstance } from 'element-plus'
 import { createRole, deleteRole, getRoleById, getRoleList, updateRole, type RoleRecord } from '@/api/role'
+import { ApiError } from '@/utils/request'
 import { useUserStore } from '@/store/user'
 import { usePagedList } from '@/utils/paged-list'
 import RoleMenusDialog from './RoleMenusDialog.vue'
@@ -107,6 +111,7 @@ const { page, pageSize, tableData, total, loading, fetchData, changePage } = use
 const menuDialog = ref<InstanceType<typeof RoleMenusDialog>>()
 const permissionPreview = ref<InstanceType<typeof RolePermissionPreview>>()
 const submitLoading = ref(false)
+const conflict = ref(false)
 const dialogVisible = ref(false)
 const formRef = ref<FormInstance>()
 const copySource = shallowRef<RoleRecord>()
@@ -114,7 +119,7 @@ const copyMenuIds = computed(() => flattenMenus(copySource.value?.menus).map(men
 const copyLoading = ref(false)
 let copyRequest: AbortController | undefined
 
-const defaultForm = { id: 0, name: '', code: '', sort: 0, status: 1, remark: '' }
+const defaultForm = { id: 0, revision: 0, name: '', code: '', sort: 0, status: 1, remark: '' }
 const form = reactive({ ...defaultForm })
 
 const rules = {
@@ -128,8 +133,9 @@ function openDialog(row?: RoleRecord) {
   copySource.value = undefined
   Object.assign(form, defaultForm)
   if (row) {
-    Object.assign(form, { id: row.id, name: row.name, code: row.code, sort: row.sort, status: row.status, remark: row.remark })
+    Object.assign(form, { id: row.id, revision: row.revision, name: row.name, code: row.code, sort: row.sort, status: row.status, remark: row.remark })
   }
+  conflict.value = false
   dialogVisible.value = true
 }
 
@@ -151,21 +157,36 @@ async function copyRole(row: RoleRecord) {
   }
 }
 
-async function handleSubmit() {
-  if (copyLoading.value || submitLoading.value || !await formRef.value?.validate().catch(() => false)) return
+async function reload() {
+  if (submitLoading.value) return
   submitLoading.value = true
   try {
-    const { id, code, ...fields } = form
+    const { data } = await getRoleById(form.id)
+    openDialog(data)
+    formRef.value?.clearValidate()
+  } finally {
+    submitLoading.value = false
+  }
+}
+
+async function handleSubmit() {
+  if (conflict.value || copyLoading.value || submitLoading.value || !await formRef.value?.validate().catch(() => false)) return
+  submitLoading.value = true
+  try {
+    const { id, revision, code, ...fields } = form
     if (id) {
-      await updateRole(id, fields)
+      await updateRole(id, { ...fields, revision })
     } else {
       await createRole({ ...fields, code, menu_ids: copySource.value ? copyMenuIds.value : undefined })
     }
     ElMessage.success(copySource.value ? '角色复制成功' : '操作成功')
     dialogVisible.value = false
     fetchData()
-  } catch {
-    // The API client shows the reason. Keep the form open for corrections.
+  } catch (error) {
+    if (error instanceof ApiError && error.kind === 'conflict') {
+      conflict.value = true
+      void fetchData()
+    }
   } finally {
     submitLoading.value = false
   }

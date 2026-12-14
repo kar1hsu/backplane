@@ -33,6 +33,7 @@ CREATE TABLE sys_role (
     sort INTEGER DEFAULT 0,
     status INTEGER DEFAULT 1,
     remark VARCHAR(255),
+    revision INTEGER NOT NULL DEFAULT 1,
     created_at DATETIME,
     updated_at DATETIME,
     deleted_at DATETIME
@@ -59,6 +60,7 @@ CREATE TABLE sys_menu (
     permission VARCHAR(128),
     visible INTEGER DEFAULT 1,
     status INTEGER DEFAULT 1,
+    revision INTEGER NOT NULL DEFAULT 1,
     created_at DATETIME,
     updated_at DATETIME,
     deleted_at DATETIME

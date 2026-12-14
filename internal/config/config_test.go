@@ -34,6 +34,7 @@ func TestReadEnvOverrides(t *testing.T) {
 	}
 	t.Setenv("DATABASE_HOST", "remote-db")
 	t.Setenv("REDIS_DB", "4")
+	t.Setenv("REDIS_KEY_PREFIX", "ci:")
 	t.Setenv("LOG_DIRECTORY", t.TempDir())
 	t.Setenv("SERVER_TRUSTED_PROXIES", "127.0.0.1,10.0.0.0/8")
 
@@ -45,7 +46,7 @@ func TestReadEnvOverrides(t *testing.T) {
 	if err := v.Unmarshal(&cfg); err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Database.Host != "remote-db" || cfg.Redis.DB != 4 || cfg.Log.Directory != os.Getenv("LOG_DIRECTORY") {
+	if cfg.Database.Host != "remote-db" || cfg.Redis.DB != 4 || cfg.Redis.KeyPrefix != "ci:" || cfg.Log.Directory != os.Getenv("LOG_DIRECTORY") {
 		t.Error("common config did not pick up the environment overrides")
 	}
 	if got := strings.Join(cfg.Server.TrustedProxies, ","); got != "127.0.0.1,10.0.0.0/8" {

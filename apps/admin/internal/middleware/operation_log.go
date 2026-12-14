@@ -309,6 +309,9 @@ type bodyLogWriter struct {
 	body *bytes.Buffer
 }
 
+// Let http.ResponseController reach the server connection through Gin.
+func (w *bodyLogWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
 func (w *bodyLogWriter) Write(b []byte) (int, error) {
 	w.capture(b)
 	return w.ResponseWriter.Write(b)

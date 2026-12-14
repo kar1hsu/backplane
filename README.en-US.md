@@ -113,7 +113,7 @@ To build an image separately, run `docker compose build api` or `docker compose 
 
 The `migrate` job runs versioned SQL for MySQL or PostgreSQL and seeds permissions and the `admin` account. Its initial password comes from `ADMIN_PASSWORD`. If the value is empty, retrieve the generated password with `docker compose logs migrate` after the first migration. After your first sign-in, open your profile at the top right, change your password, and sign in again.
 
-This version is under development. SQL initializes the current structure directly; it does not upgrade earlier development databases. Each dialect has one `0001_init.sql`, and the complete API catalog, menus, buttons, and role bindings live in the [RBAC bootstrap SQL](apps/migrate/internal/migration/sql/common/bootstrap/rbac.sql). The migration ledger records filenames and checksums. Repeated runs preserve existing accounts and application data. The schema adds a revision, last login time, and last login IP to users, plus a log category and field changes to audit records. Development databases initialized with an earlier `0001_init.sql` will fail checksum validation. Back up any data you need and start with a new empty database.
+This version is under development. SQL initializes the current structure directly; it does not upgrade earlier development databases. Each dialect has one `0001_init.sql`, and the complete API catalog, menus, buttons, and role bindings live in the [RBAC bootstrap SQL](apps/migrate/internal/migration/sql/common/bootstrap/rbac.sql). The migration ledger records filenames and checksums. Repeated runs preserve existing accounts and application data. Users, roles and menus now have edit revisions. Users also record the last login time and IP. Audit records include a category and field changes. Development databases initialized with an earlier `0001_init.sql` will fail checksum validation. Back up any data you need and start with a new empty database.
 
 The System Management group lists Runtime Settings, Data Dictionaries, Operation Logs, and Login Logs in that order. The `admin` role receives the built-in permissions. Grant access to other roles through Role Management.
 
@@ -150,6 +150,8 @@ DATABASE_DBNAME=backplane
 REDIS_HOST=redis.example.internal
 REDIS_PORT=6379
 REDIS_PASSWORD=replace-with-redis-password
+REDIS_DB=0
+REDIS_KEY_PREFIX=backplane:
 ```
 
 When using external dependencies, prepare the dependencies for your setup from the `deploy` directory.
@@ -186,7 +188,13 @@ docker compose up -d --no-deps worker scheduler
 
 `task.concurrency` in `config.yaml` controls concurrency per Worker container. By default, `task.queues` assigns descending weights to `critical`, `default`, and `low`.
 
-Scheduler enqueues operation log cleanup on `low` every day at `02:00` in the configured time zone. Replicas that share Redis and the same time zone use the same Asynq TaskID for each job name and scheduled time. Asynq retains the task record for 24 hours after successful processing. Scheduler checks for due jobs every second and retries failed enqueue attempts with the same ID for up to five minutes after the scheduled time. Each attempt has a timeout of up to two seconds. New processes skip occurrences that fell due while all replicas were down or were still waiting for enqueue confirmation when all replicas restarted. Asynq can still retry task execution, so handlers should be safe to rerun.
+Use the same Redis database and `redis.key_prefix` for every service in one project. Give projects sharing a database distinct prefixes such as `shop:` and `billing:`. Keep short names in `task.queues`. Scheduler and Worker map `low` to `shop:low` or `billing:low` automatically. Asynq deduplicates task IDs within each queue. Task Operations shows only matching queues and Workers and displays short names. Redis resources and global Asynq indexes remain shared.
+
+Queue prefixes get a trailing `:` if needed, so `shop` and `shop:` map to the same queues. An empty prefix keeps names such as `low` unchanged. Custom producers should specify the physical queue with `asynq.Queue(task.NewQueueNames(cfg.Redis.KeyPrefix).Physical("low"))`. Specify `default` explicitly as well.
+
+**When changing queue prefixes**, stop the old Scheduler and other producers first. Let old Workers drain pending, active, scheduled and retry tasks before switching Admin, Worker and Scheduler together. This applies to the first upgrade from unprefixed queues. Existing tasks do not move automatically.
+
+Scheduler enqueues operation log cleanup on `low` every day at `02:00` in the configured time zone. Replicas that share a Redis database, queue prefix and time zone use the same Asynq TaskID for each job name and scheduled time. Asynq retains the task record for 24 hours after successful processing. Scheduler checks for due jobs every second and retries failed enqueue attempts with the same ID for up to five minutes after the scheduled time. Each attempt has a timeout of up to two seconds. New processes skip occurrences that fell due while all replicas were down or were still waiting for enqueue confirmation when all replicas restarted. Asynq can still retry task execution, so handlers should be safe to rerun.
 
 Compose mounts the shared `app_logs` volume at `/app/logs/`. Worker and Scheduler write and rotate their logs at `worker/<container-hostname>/worker.log` and `scheduler/<container-hostname>/scheduler.log` respectively. Old directories stay in the volume when containers are recreated. For log collection, use `/app/logs/worker/*/worker.log` and `/app/logs/scheduler/*/scheduler.log`. API, Admin, and Migrate write directly under `/app/logs/`.
 
@@ -329,12 +337,14 @@ Custom clients need to send the following fields. Responses retain the `{ code, 
 | Endpoint | Request contract |
 | --- | --- |
 | `PUT /admin/users/:id` | Send the user’s `revision` and changed fields. A password reset sends only `revision` and `password`. |
+| `GET /admin/profile` and `GET /admin/tasks` | Return the system `timezone` for last login and task timestamps. |
 | `PUT /admin/profile` and `PUT /admin/profile/password` | Use the `revision` from `GET /admin/profile`. Profile updates accept `nickname` and `avatar`. Password changes take `old_password` and `new_password`. |
 | `GET /admin/configs?view=overview` | Returns settings, cache status, and the orphan key count. Each row has a `builtin` flag. Omitting `view` still returns an array. |
 | `GET /admin/dictionaries/:id` | Includes `references` when in use. Setting details require permission to list settings. |
-| `PUT /admin/configs` | Each entry in `items` requires `id`, `key`, `revision`, and `value`. A conflict rolls back the entire batch. |
+| `PUT /admin/configs` | Each entry in `items` requires `id`, `key`, `revision`, and `value`. Missing or null `value` fields and revision conflicts reject the whole batch. Send `""` explicitly to clear a field that allows it. |
 | `POST /admin/roles` | Optional `menu_ids`. Assigning a nonempty list requires permission to assign menus. |
 | `GET /admin/roles/:id` | Returns the role, its menus and the assignment version `menu_version`. Add `?preview=1` to include effective `api_rules` when applicable and permitted. |
+| `PUT /admin/roles/:id` and `PUT /admin/menus/:id` | Send the `revision` read when opening the editor, even for menu API bindings alone. Stale edits return business code `409`. Role menu assignments use a separate `menu_version`. |
 | `PUT /admin/roles/:id/menus` | Send `menu_ids` and the `menu_version` read when opening the dialog. An empty array clears the assignment. If someone has changed the assignment, the server returns business code `409` and keeps the latest assignment. |
 
 On business code `409`, reload and review the latest values before submitting again. When a settings write returns code `0` with `data.cache_status=pending`, retry only the cache refresh with `POST /admin/configs/refresh?key=site.name`. Omit `key` to refresh all settings.
@@ -342,9 +352,9 @@ On business code `409`, reload and review the latest values before submitting ag
 ### Audit logs and retention
 
 - `GET /admin/operation-logs` and `GET /admin/login-logs` list admin operations and authentication events respectively. Append `/:id` for details or `/export/csv` for all matching summaries. Each export requires its own permission. CSV files omit request and response bodies and field changes.
-- Log lists return the system time zone in `timezone`. Timestamps, calendar shortcuts, filters and exports use that zone. CSV timestamps include the UTC offset. Admin prepares each CSV in the system temporary directory before sending it. Allow enough disk space for large exports.
+- Log lists return the system time zone in `timezone`. Timestamps, calendar shortcuts, filters and exports use that zone. CSV timestamps include the UTC offset. Admin prepares each CSV in the system temporary directory before sending it. Allow enough disk space for large exports. Queries have a 150-second timeout, the write deadline is 175 seconds from export start, and the client waits 180 seconds. Configure the reverse proxy to allow at least 180 seconds.
 - `start_time` and `end_time` accept RFC 3339 timestamps with offsets and system times in `YYYY-MM-DD` or `YYYY-MM-DD HH:mm:ss` format. The end includes the entire day or second. An explicit fraction specifies an exact inclusive cutoff. Invalid dates and reversed ranges return business code `10001` for both lists and exports.
-- Filter operation logs by `config_key` for exact setting history. The audit log omits raw settings request bodies and masks passwords and identifiable sensitive values. If the changes exceed 48 KiB, the log keeps every changed key and marks truncated values. Stored settings retain their full values. If the keys alone cannot fit with truncation markers, the server rejects the entire batch. Submit smaller batches. Clearing or purging operations removes their setting history. Login events are retained separately.
+- Filter operation logs by `config_key` for exact setting history. Switching between admin tabs preserves the filter. The audit log omits raw settings request bodies and masks passwords and identifiable sensitive values. If the changes exceed 48 KiB, the log keeps every changed key and marks truncated values. Stored settings retain their full values. If the keys alone cannot fit with truncation markers, the server rejects the entire batch. Submit smaller batches. Clearing or purging operations removes their setting history. Manual clearing stops at the highest operation log ID seen at the start. Later entries with higher IDs survive. Login events are retained separately.
 - `GET /admin/operation-logs/retention/preview` counts operations eligible for deletion under the current database setting, including soft-deleted rows. Append `?days=30` to simulate a 30-day policy without changing settings or deleting data.
 
 Set `log.operation_retain_days` to an integer from 0 to 3650. An absent or disabled setting or a value of 0 skips cleanup. The Worker reads the database before deleting any logs. A read failure or invalid value returns an error so the queue can retry.
@@ -369,7 +379,7 @@ Task Operations uses `GET /admin/tasks` and `GET /admin/tasks/failures` with `op
 - **Instances** shows Worker concurrency, queue subscriptions and active tasks reported by Asynq. The active count at the top comes from the queues. Worker details reflect the latest heartbeat and may lag behind. Scheduler sends a heartbeat on startup and every 10 seconds. It goes offline after 30 seconds without a heartbeat and unregisters on graceful shutdown. Only a confirmed enqueue updates the last dispatch time. Duplicate task IDs on other replicas leave it unchanged. The next run follows the cron expression and configured time zone.
 - **Recent executions** lists the latest 100 attempts reported by Workers, counting each retry separately. Cleanup shows the actual deletion count or a specific reason for skipping a missing, disabled or zero-day policy. **Failed tasks** lists retry and archived tasks per queue with the failure reason, retry count and next attempt time.
 
-Update Admin, Worker and Scheduler together. They share the Redis database and `redis.key_prefix`. No additional SQL is required for these features. Activity and execution history are reported asynchronously and each Redis key expires after seven days without updates. Redis outages or a full reporting buffer can leave gaps. Asynq continues to manage delivery, retries and consumption. If a dependency outage prevents authentication, check `GET /admin/ready`.
+Activity and execution history are reported asynchronously and each Redis key expires after seven days without updates. Redis outages or a full reporting buffer can leave gaps. Asynq continues to manage delivery, retries and consumption. If a dependency outage prevents authentication, check `GET /admin/ready`.
 
 ## Project Layout
 

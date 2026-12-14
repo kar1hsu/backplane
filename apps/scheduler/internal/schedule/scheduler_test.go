@@ -30,7 +30,7 @@ func dailyJob(queue string) Job {
 
 func replica(t *testing.T, client enqueuer, start time.Time, job Job) *Scheduler {
 	t.Helper()
-	s, err := New(client, start.Location(), zap.NewNop().Sugar(), job)
+	s, err := New(client, start.Location(), zap.NewNop().Sugar(), "", job)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,6 +57,7 @@ func pendingTasks(t *testing.T, inspector *asynq.Inspector, queue string) []*asy
 func TestReplicasDeduplicatePlannedOccurrences(t *testing.T) {
 	_, pool := redisFixture(t)
 	checkReplicaDelivery(t, pool, "low")
+	checkQueueIsolation(t, pool)
 }
 
 // Set this only to a dedicated test Redis. Each run owns a fresh queue and
@@ -81,6 +82,61 @@ func TestSchedulerWithRealRedis(t *testing.T) {
 		}
 	})
 	checkReplicaDelivery(t, pool, queue)
+	checkQueueIsolation(t, pool)
+}
+
+// Each project owns a queue even when task type, planned time, task ID
+// and Redis database are identical. Only replicas of that project deduplicate.
+func checkQueueIsolation(t *testing.T, pool *redis.Client) {
+	t.Helper()
+	client := asynq.NewClientFromRedisClient(pool)
+	inspector := asynq.NewInspectorFromRedisClient(pool)
+	slot := time.Date(2026, 12, 14, 2, 0, 0, 0, time.UTC)
+	first := fmt.Sprintf("backplane-isolation-%d:", time.Now().UnixNano())
+	second := first + "other:"
+	for _, prefix := range []string{first, second} {
+		for range 2 {
+			s, err := New(client, time.UTC, zap.NewNop().Sugar(), prefix, dailyJob("low"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.start(slot); err != nil {
+				t.Fatal(err)
+			}
+			tickAt(s, t.Context(), slot)
+		}
+		queue := prefix + "low"
+		t.Cleanup(func() {
+			if err := inspector.DeleteQueue(queue, true); err != nil {
+				t.Errorf("clean up queue %s: %v", queue, err)
+			}
+		})
+		pending := pendingTasks(t, inspector, queue)
+		if len(pending) != 1 || pending[0].ID != fmt.Sprintf("schedule:cleanup:%d", slot.Unix()) {
+			t.Fatalf("scheduled tasks on %s: %+v", queue, pending)
+		}
+	}
+	worker := asynq.NewServerFromRedisClient(pool, asynq.Config{
+		Concurrency: 1, Queues: map[string]int{second + "low": 1}, Logger: zap.NewNop().Sugar(),
+		TaskCheckInterval: 10 * time.Millisecond, ShutdownTimeout: time.Second,
+	})
+	done := make(chan string, 1)
+	if err := worker.Start(asynq.HandlerFunc(func(ctx context.Context, _ *asynq.Task) error {
+		name, _ := asynq.GetQueueName(ctx)
+		done <- name
+		return nil
+	})); err != nil {
+		t.Fatal(err)
+	}
+	defer worker.Shutdown()
+	select {
+	case name := <-done:
+		if name != second+"low" || len(pendingTasks(t, inspector, first+"low")) != 1 {
+			t.Fatal("worker consumed another project's task")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("second project's worker did not receive its task")
+	}
 }
 
 func checkReplicaDelivery(t *testing.T, pool *redis.Client, queue string) {
@@ -255,7 +311,7 @@ func TestRejectRelativeAndInvalidSchedules(t *testing.T) {
 	for _, spec := range []string{"@every 1m", "@daily", "61 2 * * *", "CRON_TZ=UTC 0 2 * * *", "CRON_TZ=UTC\t0\t2\t*\t*"} {
 		job := dailyJob("low")
 		job.Spec = spec
-		if _, err := New(asynq.NewClientFromRedisClient(pool), time.UTC, zap.NewNop().Sugar(), job); err == nil {
+		if _, err := New(asynq.NewClientFromRedisClient(pool), time.UTC, zap.NewNop().Sugar(), "", job); err == nil {
 			t.Fatalf("accepted non-standard or invalid cron %q", spec)
 		}
 	}
@@ -271,7 +327,7 @@ func (e blockingEnqueuer) EnqueueContext(ctx context.Context, _ *asynq.Task, _ .
 
 func TestRunCancelsInFlightEnqueue(t *testing.T) {
 	client := blockingEnqueuer{started: make(chan struct{})}
-	s, err := New(client, time.UTC, zap.NewNop().Sugar(), dailyJob("low"))
+	s, err := New(client, time.UTC, zap.NewNop().Sugar(), "", dailyJob("low"))
 	if err != nil {
 		t.Fatal(err)
 	}

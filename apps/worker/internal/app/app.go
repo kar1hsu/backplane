@@ -80,7 +80,7 @@ func Run(ctx context.Context, cfgFile string) error {
 	mux.Use(observe)
 	mux.HandleFunc(task.TypeCleanup, handler.Cleanup(log, settings, repository.NewOperationLogRepo(db)))
 
-	server := asynq.NewServerFromRedisClient(redisClient, serverConfig(cfg.Task.Concurrency, cfg.Task.Queues, log))
+	server := asynq.NewServerFromRedisClient(redisClient, serverConfig(cfg.Task.Concurrency, cfg.Task.Queues, cfg.Redis.KeyPrefix, log))
 	if err := server.Start(mux); err != nil {
 		return err
 	}
@@ -92,16 +92,17 @@ func Run(ctx context.Context, cfgFile string) error {
 	return nil
 }
 
-func serverConfig(concurrency int, queueNames []string, log *zap.SugaredLogger) asynq.Config {
+func serverConfig(concurrency int, queueNames []string, keyPrefix string, log *zap.SugaredLogger) asynq.Config {
 	if concurrency <= 0 {
 		concurrency = defaultConcurrency
 	}
 	if len(queueNames) == 0 {
 		queueNames = defaultQueues
 	}
+	names := task.NewQueueNames(keyPrefix)
 	queues := make(map[string]int, len(queueNames))
 	for i, name := range queueNames {
-		queues[name] = len(queueNames) - i
+		queues[names.Physical(name)] = len(queueNames) - i
 	}
 	return asynq.Config{
 		Concurrency: concurrency,

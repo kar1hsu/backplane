@@ -6,7 +6,7 @@
         :key="tab.path"
         class="tab-item"
         :class="{ active: tabStore.activeTab === tab.path }"
-        @click="switchTab(tab.path)"
+        @click="switchTab(tab)"
         @contextmenu.prevent="openCtxMenu($event, tab)"
       >
         <span class="tab-title">{{ tab.title }}</span>
@@ -52,9 +52,8 @@ const tabStore = useTabStore()
 
 const emit = defineEmits<{ refresh: [name: string] }>()
 
-function switchTab(path: string) {
-  tabStore.activeTab = path
-  router.push(path)
+function switchTab(tab: TabItem) {
+  router.push(tab.fullPath)
 }
 
 function closeTab(path: string) {
@@ -95,7 +94,7 @@ function closeOthers() {
   hideCtxMenu()
   if (ctxTab.value) {
     tabStore.closeOthers(ctxTab.value.path)
-    router.push(ctxTab.value.path)
+    switchTab(ctxTab.value)
   }
 }
 

@@ -16,6 +16,8 @@ x-app-environment: &app-environment
   LOG_DIRECTORY: /app/logs
   REDIS_HOST: ${REDIS_HOST:-redis}
   REDIS_PORT: ${REDIS_PORT:-}
+  REDIS_DB: ${REDIS_DB:-}
+  REDIS_KEY_PREFIX: ${REDIS_KEY_PREFIX:-}
   REDIS_PASSWORD: ${REDIS_PASSWORD:?set in deploy/.env}
   TIMEZONE: ${TZ:-Asia/Shanghai}
 

@@ -122,10 +122,10 @@ func (s *ConfigService) List(ctx context.Context, group string) ([]model.SysConf
 }
 
 type ConfigItem struct {
-	ID       uint   `json:"id" binding:"gte=1"`
-	Key      string `json:"key" binding:"required"`
-	Value    string `json:"value"`
-	Revision int64  `json:"revision" binding:"gte=1"`
+	ID       uint    `json:"id" binding:"gte=1"`
+	Key      string  `json:"key" binding:"required"`
+	Value    *string `json:"value" binding:"required"`
+	Revision int64   `json:"revision" binding:"gte=1"`
 }
 
 // BatchUpdate writes many values in one transaction, then re-syncs the cache.
@@ -138,6 +138,9 @@ func (s *ConfigService) BatchUpdate(ctx context.Context, items []ConfigItem) err
 	for _, it := range items {
 		if it.ID == 0 {
 			return errors.New("配置 ID 须为正整数")
+		}
+		if it.Value == nil {
+			return errors.New("请提交配置值，清空时传入空字符串")
 		}
 		if it.Revision < 1 {
 			return errConfigRevision
@@ -166,11 +169,11 @@ func (s *ConfigService) BatchUpdate(ctx context.Context, items []ConfigItem) err
 				return repository.ErrConfigChanged
 			}
 			delete(byKey, it.Key)
-			if err := s.checkConfigEdit(ctx, &c, it.Value, c.DictionaryID, false); err != nil {
+			if err := s.checkConfigEdit(ctx, &c, *it.Value, c.DictionaryID, false); err != nil {
 				return err
 			}
-			audit.Config(ctx, c.Key, c.Type, &c.Value, &it.Value)
-			if err := s.repo.UpdateAtRevision(ctx, &c, map[string]any{"value": it.Value}); err != nil {
+			audit.Config(ctx, c.Key, c.Type, &c.Value, it.Value)
+			if err := s.repo.UpdateAtRevision(ctx, &c, map[string]any{"value": *it.Value}); err != nil {
 				return err
 			}
 		}

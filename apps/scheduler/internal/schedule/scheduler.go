@@ -49,13 +49,14 @@ type Scheduler struct {
 	dispatch chan dispatch
 }
 
-func New(client enqueuer, location *time.Location, log *zap.SugaredLogger, jobs ...Job) (*Scheduler, error) {
+func New(client enqueuer, location *time.Location, log *zap.SugaredLogger, keyPrefix string, jobs ...Job) (*Scheduler, error) {
 	s := &Scheduler{client: client, location: location, log: log, now: time.Now}
 	if client == nil || location == nil || log == nil {
 		return nil, fmt.Errorf("scheduler requires an enqueuer, timezone and logger")
 	}
 	parser := cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
 	names := make(map[string]bool, len(jobs))
+	queues := task.NewQueueNames(keyPrefix)
 	for _, job := range jobs {
 		if strings.TrimSpace(job.Name) == "" || names[job.Name] || strings.TrimSpace(job.Queue) == "" || job.Task == nil || strings.TrimSpace(job.Task.Type()) == "" {
 			return nil, fmt.Errorf("invalid or duplicate scheduled job %q", job.Name)
@@ -70,6 +71,7 @@ func New(client enqueuer, location *time.Location, log *zap.SugaredLogger, jobs 
 			return nil, fmt.Errorf("parse cron for job %q: %w", job.Name, err)
 		}
 		names[job.Name] = true
+		job.Queue = queues.Physical(job.Queue)
 		s.entries = append(s.entries, entry{Job: job, schedule: parsed})
 	}
 	return s, nil

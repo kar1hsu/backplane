@@ -54,7 +54,7 @@ onScopeDispose(() => pending?.abort())
     <template #header>
       <div class="toolbar">
         <h2>任务运维</h2>
-        <span v-if="overview" class="secondary">数据时间 {{ formatDateTime(overview.as_of) }}</span>
+        <span v-if="overview" class="secondary">数据时间 {{ formatDateTime(overview.as_of, overview.timezone) }} · {{ overview.timezone }}</span>
         <el-button :loading="loading" @click="refresh">刷新</el-button>
       </div>
     </template>
@@ -63,7 +63,7 @@ onScopeDispose(() => pending?.abort())
       <template v-if="overview">
         <div class="summary">
           <span>Scheduler <strong>{{ overview.schedulers?.length ?? 0 }}</strong> 个在线</span>
-          <span>最近心跳 {{ formatDateTime(overview.scheduler_heartbeat_at) }}</span>
+          <span>最近心跳 {{ formatDateTime(overview.scheduler_heartbeat_at, overview.timezone) }}</span>
           <span>Worker <strong>{{ summary.online }}</strong> 个在线</span>
           <span>在线并发上限 <strong>{{ summary.concurrency }}</strong></span>
           <span>执行中 <strong>{{ summary.activeCount }}</strong></span>
@@ -105,13 +105,13 @@ onScopeDispose(() => pending?.abort())
             <p class="secondary">时间按计划时区显示。成功投递表示任务已入队，执行结果见「最近执行」。</p>
           </el-tab-pane>
           <el-tab-pane name="instances" label="运行实例" lazy>
-            <TaskInstances :workers="overview.workers ?? []" :schedulers="overview.schedulers ?? []" :running="summary.active" />
+            <TaskInstances :timezone="overview.timezone" :workers="overview.workers ?? []" :schedulers="overview.schedulers ?? []" :running="summary.active" />
           </el-tab-pane>
           <el-tab-pane name="executions" label="最近执行" lazy>
-            <TaskExecutions :records="overview.executions ?? []" />
+            <TaskExecutions :timezone="overview.timezone" :records="overview.executions ?? []" />
           </el-tab-pane>
           <el-tab-pane name="failures" label="失败任务" lazy>
-            <TaskFailures :queues="overview.queues" :active="active && !loading && tab === 'failures'" />
+            <TaskFailures :timezone="overview.timezone" :queues="overview.queues" :active="active && !loading && tab === 'failures'" />
           </el-tab-pane>
         </el-tabs>
       </template>

@@ -3,7 +3,7 @@ import { getFailedTasks, type TaskQueue } from './api'
 import { formatDateTime } from '@/utils/date-time'
 import { useTaskFailures } from './use-task-failures'
 
-const props = defineProps<{ queues: TaskQueue[]; active: boolean }>()
+const props = defineProps<{ timezone: string; queues: TaskQueue[]; active: boolean }>()
 const { queue, state, page, pageSize, total, rows, error, loading, retry } =
   useTaskFailures(() => props.queues, () => props.active, getFailedTasks)
 </script>
@@ -30,10 +30,10 @@ const { queue, state, page, pageSize, total, rows, error, loading, retry } =
         <template #default="{ row }">{{ row.retried }} / {{ row.max_retry }}</template>
       </el-table-column>
       <el-table-column label="最后失败时间" min-width="178">
-        <template #default="{ row }">{{ formatDateTime(row.last_failed_at) }}</template>
+        <template #default="{ row }">{{ formatDateTime(row.last_failed_at, timezone) }}</template>
       </el-table-column>
       <el-table-column label="下次重试时间" min-width="178">
-        <template #default="{ row }">{{ formatDateTime(row.next_process_at) }}</template>
+        <template #default="{ row }">{{ formatDateTime(row.next_process_at, timezone) }}</template>
       </el-table-column>
       <el-table-column prop="last_error" label="错误原因" min-width="220" />
     </el-table>

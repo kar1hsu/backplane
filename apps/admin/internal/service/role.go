@@ -40,10 +40,11 @@ type CreateRoleRequest struct {
 // UpdateRoleRequest: nil fields are left unchanged; a non-nil empty remark
 // clears it.
 type UpdateRoleRequest struct {
-	Name   *string `json:"name" binding:"omitempty,min=1"`
-	Sort   *int    `json:"sort"`
-	Status *int8   `json:"status" binding:"omitempty,oneof=0 1"`
-	Remark *string `json:"remark"`
+	Revision int64   `json:"revision" binding:"gte=1"`
+	Name     *string `json:"name" binding:"omitempty,min=1"`
+	Sort     *int    `json:"sort"`
+	Status   *int8   `json:"status" binding:"omitempty,oneof=0 1"`
+	Remark   *string `json:"remark"`
 }
 
 var ErrRoleMenusChanged = errors.New("角色菜单已变更，请重新加载后再分配")
@@ -99,7 +100,8 @@ func (s *RoleService) Create(ctx context.Context, op Operator, req *CreateRoleRe
 		if status == 0 {
 			// Create skips zero values on columns with a default (status has
 			// default:1), so a disabled role would be stored as enabled.
-			return s.roleRepo.UpdateColumns(ctx, role.ID, map[string]any{"status": status})
+			role.Status = status
+			return s.roleRepo.Update(ctx, role, "status")
 		}
 		return nil
 	}
@@ -214,6 +216,9 @@ func (s *RoleService) Update(ctx context.Context, op Operator, id uint, req *Upd
 		if err := checkRoleWritable(op, role); err != nil {
 			return policyChange{}, err
 		}
+		if role.Revision != req.Revision {
+			return policyChange{}, repository.ErrRoleChanged
+		}
 		// AdminAuth considers enabled roles only.
 		if role.Code == model.SuperAdminRoleCode && req.Status != nil && *req.Status != 1 {
 			return policyChange{}, forbidden("超级管理员角色不可禁用")
@@ -237,7 +242,7 @@ func (s *RoleService) Update(ctx context.Context, op Operator, id uint, req *Upd
 		audit.Changed(ctx, "状态", role.Status, req.Status)
 		audit.Changed(ctx, "排序", role.Sort, req.Sort)
 		audit.Changed(ctx, "备注", role.Remark, req.Remark)
-		return policyChange{clearPermissions: statusChanged}, s.roleRepo.UpdateColumns(ctx, id, values)
+		return policyChange{clearPermissions: statusChanged}, s.roleRepo.UpdateAtRevision(ctx, id, req.Revision, values)
 	})
 }
 

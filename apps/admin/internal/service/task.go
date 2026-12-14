@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"maps"
 	"slices"
 	"time"
 
@@ -74,6 +73,7 @@ type WorkerView struct {
 }
 
 type TaskOverview struct {
+	Timezone             string                   `json:"timezone"`
 	AsOf                 time.Time                `json:"as_of"`
 	SchedulerHeartbeatAt *time.Time               `json:"scheduler_heartbeat_at"`
 	Schedulers           []task.SchedulerInstance `json:"schedulers"`
@@ -127,34 +127,52 @@ func (s *TaskService) live(ctx context.Context, now time.Time) (*TaskOverview, e
 	if err != nil {
 		return nil, err
 	}
-	result := &TaskOverview{AsOf: now, Schedulers: schedulers, Workers: make([]WorkerView, 0, len(servers)), Queues: make([]QueueView, 0, len(queues))}
+	result := &TaskOverview{
+		Timezone: s.location.String(), AsOf: now, Schedulers: schedulers,
+		Workers: make([]WorkerView, 0, len(servers)), Queues: make([]QueueView, 0, len(queues)),
+	}
+	names := s.monitor.Queues
 	consumers := make(map[string]int)
 	for _, server := range servers {
 		worker := WorkerView{
 			ID: server.ID, Host: server.Host, PID: server.PID, Concurrency: server.Concurrency,
-			Status: server.Status, StartedAt: server.Started, Queues: slices.Sorted(maps.Keys(server.Queues)), Active: []ActiveTask{},
+			Status: server.Status, StartedAt: server.Started, Active: []ActiveTask{},
 		}
-		// Stopped servers can still be finishing a task but won't pick up new ones.
-		if server.Status == "active" {
-			for queue, weight := range server.Queues {
-				if weight > 0 {
-					consumers[queue]++
-				}
+		for physical, weight := range server.Queues {
+			name, ok := names.Logical(physical)
+			if !ok {
+				continue
+			}
+			worker.Queues = append(worker.Queues, name)
+			// Stopped servers can still be finishing a task but won't pick up new ones.
+			if server.Status == "active" && weight > 0 {
+				consumers[name]++
 			}
 		}
+		if len(worker.Queues) == 0 {
+			continue
+		}
+		slices.Sort(worker.Queues)
 		for _, running := range server.ActiveWorkers {
-			worker.Active = append(worker.Active, ActiveTask{ID: running.TaskID, Type: running.TaskType, Queue: running.Queue, StartedAt: running.Started})
+			name, ok := names.Logical(running.Queue)
+			if !ok {
+				continue
+			}
+			worker.Active = append(worker.Active, ActiveTask{ID: running.TaskID, Type: running.TaskType, Queue: name, StartedAt: running.Started})
 		}
 		slices.SortFunc(worker.Active, func(a, b ActiveTask) int { return a.StartedAt.Compare(b.StartedAt) })
 		result.Workers = append(result.Workers, worker)
 	}
 	slices.SortFunc(result.Workers, func(a, b WorkerView) int { return cmp.Compare(a.ID, b.ID) })
-	slices.Sort(queues)
-	for _, name := range queues {
+	for _, physical := range queues {
+		name, ok := names.Logical(physical)
+		if !ok {
+			continue
+		}
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		info, err := s.queueInfo(name)
+		info, err := s.queueInfo(physical)
 		if errors.Is(err, asynq.ErrQueueNotFound) {
 			continue
 		}
@@ -168,6 +186,7 @@ func (s *TaskService) live(ctx context.Context, now time.Time) (*TaskOverview, e
 			Consumers: consumers[name], Status: queueStatus(info, consumers[name]),
 		})
 	}
+	slices.SortFunc(result.Queues, func(a, b QueueView) int { return cmp.Compare(a.Name, b.Name) })
 	return result, nil
 }
 
@@ -211,6 +230,7 @@ func (s *TaskService) queueInfo(queue string) (*asynq.QueueInfo, error) {
 
 func (s *TaskService) Failures(queue, state string, page, pageSize int) ([]FailedTask, int, error) {
 	result := []FailedTask{}
+	queue = s.monitor.Queues.Physical(queue)
 	info, err := s.queueInfo(queue)
 	if errors.Is(err, asynq.ErrQueueNotFound) {
 		return result, 0, nil

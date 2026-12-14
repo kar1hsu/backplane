@@ -2,6 +2,7 @@ package handler
 
 import (
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/kar1hsu/backplane/apps/admin/internal/cache"
@@ -9,6 +10,7 @@ import (
 	"github.com/kar1hsu/backplane/apps/admin/internal/middleware"
 	"github.com/kar1hsu/backplane/apps/admin/internal/response"
 	"github.com/kar1hsu/backplane/apps/admin/internal/service"
+	"github.com/kar1hsu/backplane/internal/model"
 )
 
 type AuthHandler struct {
@@ -69,7 +71,10 @@ func (h *AuthHandler) GetProfile(c *gin.Context) {
 		response.Fail(c, errcode.ErrUserNotFound, err.Error())
 		return
 	}
-	response.OK(c, user)
+	response.OK(c, struct {
+		*model.SysUser
+		Timezone string `json:"timezone"`
+	}{SysUser: user, Timezone: time.Local.String()})
 }
 
 func (h *AuthHandler) UpdateProfile(c *gin.Context) {

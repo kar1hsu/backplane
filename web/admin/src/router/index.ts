@@ -97,6 +97,7 @@ router.beforeEach((to, _from, next) => {
     const tabStore = useTabStore()
     tabStore.addTab({
       path: to.path,
+      fullPath: to.fullPath,
       name: to.name as string,
       title: to.meta.title as string,
       affix: to.path === '/dashboard',

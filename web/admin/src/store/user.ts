@@ -1,12 +1,11 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
-import { login as loginApi, logout as logoutApi, getProfile, getUserMenuTree, getUserPermissions } from '@/api/auth'
+import { login as loginApi, logout as logoutApi, getProfile, getUserMenuTree, getUserPermissions, type Profile } from '@/api/auth'
 import type { MenuNode } from '@/api/menu'
-import type { UserRecord } from '@/api/user'
 
 export const useUserStore = defineStore('user', () => {
   const token = ref(localStorage.getItem('token') || '')
-  const userInfo = ref<UserRecord | null>(null)
+  const userInfo = ref<Profile | null>(null)
   const isSuperAdmin = computed(() => userInfo.value?.roles?.some(role => role.code === 'admin' && role.status === 1) ?? false)
   const menuTree = ref<MenuNode[]>([])
   const permissions = ref<string[]>([])

@@ -4,7 +4,7 @@ import type { TaskExecution } from './api'
 import { formatDateTime } from '@/utils/date-time'
 import { deletedCount, executionStatus } from './task-monitor'
 
-const props = defineProps<{ records: TaskExecution[] }>()
+const props = defineProps<{ timezone: string; records: TaskExecution[] }>()
 const status = ref<TaskExecution['status'] | ''>('')
 const page = ref(1)
 const pageSize = 10
@@ -36,8 +36,8 @@ watch(() => filtered.value.length, total => {
     </el-table-column>
     <el-table-column label="开始 / 结束时间" min-width="178">
       <template #default="{ row }">
-        <div>{{ formatDateTime(row.started_at) }}</div>
-        <div>{{ formatDateTime(row.finished_at) }}</div>
+        <div>{{ formatDateTime(row.started_at, timezone) }}</div>
+        <div>{{ formatDateTime(row.finished_at, timezone) }}</div>
       </template>
     </el-table-column>
     <el-table-column label="耗时" min-width="92">

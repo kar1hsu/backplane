@@ -35,7 +35,7 @@ func Run(ctx context.Context, cfgFile string) error {
 		return err
 	}
 	defer func() { _ = redisClient.Close() }()
-	scheduler, err := schedule.New(asynq.NewClientFromRedisClient(redisClient), time.Local, log, handler.OperationLogCleanup())
+	scheduler, err := schedule.New(asynq.NewClientFromRedisClient(redisClient), time.Local, log, cfg.Redis.KeyPrefix, handler.OperationLogCleanup())
 	if err != nil {
 		return err
 	}

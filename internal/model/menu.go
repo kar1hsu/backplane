@@ -11,6 +11,7 @@ type SysMenu struct {
 	Permission string     `json:"permission" gorm:"size:128;comment:权限标识"`
 	Visible    int8       `json:"visible" gorm:"default:1;comment:1-显示 0-隐藏"`
 	Status     int8       `json:"status" gorm:"default:1;comment:1-正常 0-禁用"`
+	Revision   int64      `json:"revision" gorm:"not null;default:1"`
 	APIs       []SysAPI   `json:"apis,omitempty" gorm:"many2many:sys_menu_api;"`
 	Children   []*SysMenu `json:"children,omitempty" gorm:"-"`
 	BaseModel

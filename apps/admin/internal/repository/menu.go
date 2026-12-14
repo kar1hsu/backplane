@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"slices"
 
 	"github.com/kar1hsu/backplane/internal/model"
@@ -22,11 +23,10 @@ func (d *MenuRepo) GetByID(ctx context.Context, id uint) (*model.SysMenu, error)
 	return d.BaseRepo.GetByID(ctx, id, "APIs")
 }
 
-func (d *MenuRepo) UpdateColumns(ctx context.Context, id uint, values map[string]any) error {
-	if len(values) == 0 {
-		return nil
-	}
-	return d.DB(ctx).Model(&model.SysMenu{}).Where("id = ?", id).Updates(values).Error
+var ErrMenuChanged = errors.New("菜单已被其他人修改，请重新加载后再试")
+
+func (d *MenuRepo) UpdateAtRevision(ctx context.Context, id uint, revision int64, values map[string]any) error {
+	return updateAtRevision(d.DB(ctx).Model(&model.SysMenu{}), id, revision, values, ErrMenuChanged)
 }
 
 // Delete removes the menu with its API and role associations (sys_menu_api,

@@ -184,6 +184,13 @@ func (h *OperationLogHandler) writeCSV(ctx context.Context, dst io.Writer, filte
 	return writer.Error()
 }
 
+// CSV generation finishes before any headers are sent. Leave time for the
+// download (or a JSON error) inside the client's three-minute timeout.
+const (
+	exportQueryTimeout = 150 * time.Second
+	exportWriteTimeout = 175 * time.Second
+)
+
 func (h *OperationLogHandler) Export(kind model.LogKind) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		filter := logFilter(c, kind)
@@ -200,6 +207,13 @@ func (h *OperationLogHandler) Export(kind model.LogKind) gin.HandlerFunc {
 			h.log.Errorw("export logs", "kind", kind, "err", err)
 			response.Fail(c, errcode.ErrServer, "导出日志失败")
 		}
+		deadline := time.Now().Add(exportWriteTimeout)
+		if err := http.NewResponseController(c.Writer).SetWriteDeadline(deadline); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			fail(err)
+			return
+		}
+		ctx, cancel := context.WithTimeout(c.Request.Context(), exportQueryTimeout)
+		defer cancel()
 		file, err := os.CreateTemp("", "backplane-logs-*.csv")
 		if err != nil {
 			fail(err)
@@ -209,7 +223,7 @@ func (h *OperationLogHandler) Export(kind model.LogKind) gin.HandlerFunc {
 			_ = file.Close()
 			_ = os.Remove(file.Name())
 		}()
-		if err := h.writeCSV(c.Request.Context(), file, filter); err != nil {
+		if err := h.writeCSV(ctx, file, filter); err != nil {
 			fail(err)
 			return
 		}

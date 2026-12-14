@@ -75,6 +75,47 @@ func TestOperationLogPurge(t *testing.T) {
 	}
 }
 
+func TestClearLeavesOperationsCommittedBetweenBatches(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = pool.Close() })
+	if err := db.AutoMigrate(&model.SysOperationLog{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`WITH RECURSIVE ids(id) AS (
+  SELECT 1 UNION ALL SELECT id+1 FROM ids WHERE id < ?
+ ) INSERT INTO sys_operation_log (id,kind) SELECT id,'operation' FROM ids`, purgeBatchSize+1).Error; err != nil {
+		t.Fatal(err)
+	}
+	late := model.SysOperationLog{Kind: model.LogOperation, Path: "/during-clear"}
+	err = db.Callback().Delete().After("gorm:commit_or_rollback_transaction").Register("test:insert_after_batch", func(*gorm.DB) {
+		if late.ID == 0 {
+			if err := db.Create(&late).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := NewOperationLogRepo(db).Clear(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if late.ID == 0 || countLogs(t, db) != 1 {
+		t.Fatal("expected only the newly committed log to remain")
+	}
+	if err := db.First(&model.SysOperationLog{}, late.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
 func countLogs(t *testing.T, db *gorm.DB) int64 {
 	t.Helper()
 	var n int64

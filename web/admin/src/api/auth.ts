@@ -22,8 +22,10 @@ export function logout() {
   return request.post<null>('/admin/logout')
 }
 
+export type Profile = UserRecord & { timezone: string }
+
 export function getProfile() {
-  return request.get<UserRecord>('/admin/profile')
+  return request.get<Profile>('/admin/profile')
 }
 
 export function updateProfile(data: Pick<UserRecord, 'revision' | 'nickname' | 'avatar'>) {

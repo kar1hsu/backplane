@@ -1,7 +1,8 @@
-export function formatDateTime(value: string | null, timeZone?: string) {
+export function formatDateTime(value: string | null, timeZone: string | undefined) {
   if (!value) return '—'
   const date = new Date(value)
   if (!Number.isFinite(date.getTime())) return '—'
+  if (!timeZone) return value
   try {
     return date.toLocaleString('zh-CN', {
       timeZone, year: 'numeric', month: '2-digit', day: '2-digit',

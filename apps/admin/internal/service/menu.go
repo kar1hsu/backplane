@@ -46,6 +46,7 @@ type CreateMenuRequest struct {
 // UpdateMenuRequest: nil fields are left unchanged; a non-nil empty string
 // clears the field (e.g. removing an icon or permission).
 type UpdateMenuRequest struct {
+	Revision   int64   `json:"revision" binding:"gte=1"`
 	ParentID   *uint   `json:"parent_id"`
 	Name       *string `json:"name" binding:"omitempty,min=1,max=64"`
 	Path       *string `json:"path"`
@@ -100,7 +101,8 @@ func (s *MenuService) Create(ctx context.Context, op Operator, req *CreateMenuRe
 		if visible == 0 || status == 0 {
 			// Create skips zero values on columns with a default (visible and
 			// status default to 1), so write the requested values explicitly.
-			if err := s.menuRepo.UpdateColumns(ctx, menu.ID, map[string]any{"visible": visible, "status": status}); err != nil {
+			menu.Visible, menu.Status = visible, status
+			if err := s.menuRepo.Update(ctx, menu, "visible", "status"); err != nil {
 				return policyChange{}, err
 			}
 		}
@@ -124,6 +126,9 @@ func (s *MenuService) Update(ctx context.Context, op Operator, id uint, req *Upd
 			return policyChange{}, notFoundOr(err, "菜单不存在")
 		}
 
+		if menu.Revision != req.Revision {
+			return policyChange{}, repository.ErrMenuChanged
+		}
 		var apiIDs []uint
 		apisChanged := false
 		if req.APIIDs != nil {
@@ -188,7 +193,7 @@ func (s *MenuService) Update(ctx context.Context, op Operator, id uint, req *Upd
 		audit.Changed(ctx, "状态", menu.Status, req.Status)
 		audit.Changed(ctx, "是否显示", menu.Visible, req.Visible)
 		audit.Changed(ctx, "排序", menu.Sort, req.Sort)
-		if err := s.menuRepo.UpdateColumns(ctx, id, values); err != nil {
+		if err := s.menuRepo.UpdateAtRevision(ctx, id, req.Revision, values); err != nil {
 			return policyChange{}, err
 		}
 		if apisChanged {

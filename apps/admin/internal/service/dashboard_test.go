@@ -27,13 +27,14 @@ func TestDashboardSectionsAreIndependent(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := t.Context()
-	monitor := task.NewMonitor(pool, "dev:")
+	monitor := task.NewMonitor(pool, "test:")
 	if err := monitor.Heartbeat(ctx, "one", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	inspector := inspectorStub{servers: []*asynq.ServerInfo{
-		{Status: "active", Queues: map[string]int{"low": 1}},
-		{Status: "stopped", Queues: map[string]int{"default": 1}},
+		{Status: "active", Queues: map[string]int{"other:default": 1}},
+		{Status: "active", Queues: map[string]int{"test:low": 1}},
+		{Status: "stopped", Queues: map[string]int{"test:default": 1}},
 	}}
 	tasks := NewTaskService(inspector, monitor, time.UTC)
 	s := NewDashboardService(f.enforcer, sharedrepo.NewOperationLogRepo(f.db), tasks, readiness, zap.NewNop().Sugar())

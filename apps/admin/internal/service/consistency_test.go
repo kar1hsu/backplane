@@ -27,18 +27,18 @@ func TestMenuChangesResyncRolePolicies(t *testing.T) {
 	menus := f.menus
 
 	rebind := []uint{deleteAPI.ID}
-	if err := menus.Update(ctx, superAdmin, menu.ID, &UpdateMenuRequest{APIIDs: &rebind}); err != nil {
+	if err := menus.Update(ctx, superAdmin, menu.ID, &UpdateMenuRequest{Revision: menu.Revision, APIIDs: &rebind}); err != nil {
 		t.Fatalf("Update(api_ids) error = %v", err)
 	}
 	assertEnforced(t, f.enforcer, "editor", "/admin/users", "GET", false)
 	assertEnforced(t, f.enforcer, "editor", "/admin/users/7", "DELETE", true)
 
-	if err := menus.Update(ctx, superAdmin, menu.ID, &UpdateMenuRequest{Status: ptr(int8(0))}); err != nil {
+	if err := menus.Update(ctx, superAdmin, menu.ID, &UpdateMenuRequest{Revision: f.loadMenu(t, menu.ID).Revision, Status: ptr(int8(0))}); err != nil {
 		t.Fatalf("Update(disable) error = %v", err)
 	}
 	assertEnforced(t, f.enforcer, "editor", "/admin/users/7", "DELETE", false)
 
-	if err := menus.Update(ctx, superAdmin, menu.ID, &UpdateMenuRequest{Status: ptr(int8(1))}); err != nil {
+	if err := menus.Update(ctx, superAdmin, menu.ID, &UpdateMenuRequest{Revision: f.loadMenu(t, menu.ID).Revision, Status: ptr(int8(1))}); err != nil {
 		t.Fatalf("Update(enable) error = %v", err)
 	}
 	assertEnforced(t, f.enforcer, "editor", "/admin/users/7", "DELETE", true)
@@ -148,7 +148,7 @@ func TestMenuParentValidation(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := svc.Update(ctx, superAdmin, tt.id, &UpdateMenuRequest{ParentID: ptr(tt.parentID)})
+			err := svc.Update(ctx, superAdmin, tt.id, &UpdateMenuRequest{Revision: f.loadMenu(t, tt.id).Revision, ParentID: ptr(tt.parentID)})
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("Update(parent %d) error = %v, wantErr %v", tt.parentID, err, tt.wantErr)
 			}
@@ -163,7 +163,7 @@ func TestMenuUpdateOnlyTouchesSentFields(t *testing.T) {
 	f.mustCreate(t, &menu)
 	svc := f.menus
 
-	if err := svc.Update(ctx, superAdmin, menu.ID, &UpdateMenuRequest{Name: ptr("用户管理")}); err != nil {
+	if err := svc.Update(ctx, superAdmin, menu.ID, &UpdateMenuRequest{Revision: menu.Revision, Name: ptr("用户管理")}); err != nil {
 		t.Fatalf("Update(name) error = %v", err)
 	}
 	got := f.loadMenu(t, menu.ID)
@@ -171,7 +171,7 @@ func TestMenuUpdateOnlyTouchesSentFields(t *testing.T) {
 		t.Fatalf("menu after a name-only update = %+v", got)
 	}
 
-	if err := svc.Update(ctx, superAdmin, menu.ID, &UpdateMenuRequest{Icon: ptr("")}); err != nil {
+	if err := svc.Update(ctx, superAdmin, menu.ID, &UpdateMenuRequest{Revision: got.Revision, Icon: ptr("")}); err != nil {
 		t.Fatalf("Update(clear icon) error = %v", err)
 	}
 	if got := f.loadMenu(t, menu.ID); got.Icon != "" {
@@ -281,19 +281,19 @@ func TestConfigValueValidation(t *testing.T) {
 		wantErr bool
 	}{
 		{name: "int config with text", wantErr: true, run: func() error {
-			return svc.BatchUpdate(ctx, []ConfigItem{{ID: retain.ID, Key: retain.Key, Value: "30天", Revision: retain.Revision}})
+			return svc.BatchUpdate(ctx, []ConfigItem{{ID: retain.ID, Key: retain.Key, Value: ptr("30天"), Revision: retain.Revision}})
 		}},
 		{name: "unknown key", wantErr: true, run: func() error {
-			return svc.BatchUpdate(ctx, []ConfigItem{{ID: retain.ID, Key: "no.such.key", Value: "1", Revision: 1}})
+			return svc.BatchUpdate(ctx, []ConfigItem{{ID: retain.ID, Key: "no.such.key", Value: ptr("1"), Revision: 1}})
 		}},
 		{name: "non-editable config", wantErr: true, run: func() error {
-			return svc.BatchUpdate(ctx, []ConfigItem{{ID: locked.ID, Key: locked.Key, Value: "b", Revision: locked.Revision}})
+			return svc.BatchUpdate(ctx, []ConfigItem{{ID: locked.ID, Key: locked.Key, Value: ptr("b"), Revision: locked.Revision}})
 		}},
 		{name: "builtin type change", wantErr: true, run: func() error {
 			return svc.Update(ctx, retain.ID, &UpdateConfigRequest{Name: "保留天数", Type: "string", Value: "30", Revision: retain.Revision})
 		}},
 		{name: "re-saving a non-editable value", run: func() error {
-			return svc.BatchUpdate(ctx, []ConfigItem{{ID: locked.ID, Key: locked.Key, Value: "a", Revision: locked.Revision}})
+			return svc.BatchUpdate(ctx, []ConfigItem{{ID: locked.ID, Key: locked.Key, Value: ptr("a"), Revision: locked.Revision}})
 		}},
 		{name: "valid int without type keeps type", run: func() error {
 			return svc.Update(ctx, retain.ID, &UpdateConfigRequest{Name: "保留天数", Value: "7", Revision: retain.Revision})
@@ -315,7 +315,7 @@ func TestConfigValueValidation(t *testing.T) {
 	if value, ok := svc.cache.Get(retain.Key); !ok || value != "7" {
 		t.Fatalf("cached retain config after update = %q, present %v, want 7", value, ok)
 	}
-	if err := svc.BatchUpdate(ctx, []ConfigItem{{ID: retain.ID, Key: retain.Key, Value: "14", Revision: got.Revision}}); err != nil {
+	if err := svc.BatchUpdate(ctx, []ConfigItem{{ID: retain.ID, Key: retain.Key, Value: ptr("14"), Revision: got.Revision}}); err != nil {
 		t.Fatal(err)
 	}
 	if value, ok := svc.cache.Get(retain.Key); !ok || value != "14" {

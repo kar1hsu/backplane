@@ -43,8 +43,12 @@
       </el-table>
     </el-card>
 
-    <el-dialog v-model="dialogVisible" :title="form.id ? '编辑菜单' : '新增菜单'" width="min(580px, 94vw)" top="8vh" destroy-on-close>
-      <el-form ref="formRef" :model="form" :rules="rules" label-width="90px">
+    <el-dialog v-model="dialogVisible" :title="form.id ? '编辑菜单' : '新增菜单'" width="min(580px, 94vw)" top="8vh"
+      :close-on-click-modal="false" :show-close="!submitLoading" :close-on-press-escape="!submitLoading" destroy-on-close>
+      <el-alert v-if="conflict" type="warning" :closable="false" title="菜单已变更，本次修改未保存">
+        <el-button link type="primary" :loading="submitLoading" @click="reload">放弃当前输入，重新加载</el-button>
+      </el-alert>
+      <el-form ref="formRef" :model="form" :rules="rules" label-width="90px" :disabled="submitLoading || conflict">
         <el-form-item label="上级菜单">
           <el-tree-select
             v-model="form.parent_id"
@@ -93,7 +97,7 @@
           <el-input v-model="form.permission" />
         </el-form-item>
         <el-form-item v-if="userStore.isSuperAdmin" label="关联 API">
-          <template v-if="!apiLoading && originalAPIIds === null">
+          <template v-if="!apiLoading && originalAPIIds === null && !conflict">
             <span>加载失败，保存时将保留原关联</span>
             <el-button link type="primary" @click="apiRetry++">重新加载</el-button>
           </template>
@@ -141,8 +145,8 @@
         </el-row>
       </el-form>
       <template #footer>
-        <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="submitLoading" :disabled="apiLoading" @click="handleSubmit">确定</el-button>
+        <el-button :disabled="submitLoading" @click="dialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="submitLoading" :disabled="apiLoading || conflict" @click="handleSubmit">确定</el-button>
       </template>
     </el-dialog>
   </div>
@@ -153,8 +157,10 @@ import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, type FormInstance } from 'element-plus'
 import { getMenuTree, getMenuById, getAllMenuAPIs, createMenu, updateMenu, deleteMenu, type MenuNode, type MenuAPI } from '@/api/menu'
+import { ApiError } from '@/utils/request'
 import { useUserStore } from '@/store/user'
 import { resolveIcon } from '@/utils/icons'
+import { flattenMenus } from './role-permissions'
 import { menuAPIChanges, suggestMenuPages } from './menu-editor'
 
 defineOptions({ name: 'SystemMenu' })
@@ -164,6 +170,7 @@ const router = useRouter()
 
 const loading = ref(false)
 const submitLoading = ref(false)
+const conflict = ref(false)
 const dialogVisible = ref(false)
 const hasChildren = ref(false)
 const formRef = ref<FormInstance>()
@@ -192,7 +199,7 @@ const parentOptions = computed(() => {
 })
 
 const defaultForm = {
-  id: 0, parent_id: 0, name: '', path: '',
+  id: 0, revision: 0, parent_id: 0, name: '', path: '',
   icon: '', sort: 0, type: 1, permission: '', visible: 1, status: 1,
 }
 const form = reactive({ ...defaultForm })
@@ -221,6 +228,10 @@ watch([dialogVisible, () => userStore.isSuperAdmin, apiRetry], async ([visible, 
       form.id ? getMenuById(form.id, request.signal) : undefined,
     ])
     if (request.signal.aborted) return
+    if (detail && detail.data.revision !== form.revision) {
+      conflict.value = true
+      return
+    }
     apiOptions.value = options.data || []
     originalAPIIds.value = (detail?.data.apis || []).map(api => api.id)
     selectedAPIIds.value = [...originalAPIIds.value]
@@ -250,13 +261,14 @@ function openDialog(row?: MenuNode, parentId?: number) {
   Object.assign(form, { ...defaultForm })
   if (row) {
     Object.assign(form, {
-      id: row.id, parent_id: row.parent_id, name: row.name, path: row.path,
+      id: row.id, revision: row.revision, parent_id: row.parent_id, name: row.name, path: row.path,
       icon: row.icon, sort: row.sort, type: row.type,
       permission: row.permission, visible: row.visible, status: row.status,
     })
   } else if (parentId !== undefined) {
     form.parent_id = parentId
   }
+  conflict.value = false
   dialogVisible.value = true
 }
 
@@ -264,22 +276,44 @@ async function refreshMenus() {
   await Promise.allSettled([fetchData(), userStore.fetchMenus(), userStore.fetchPermissions()])
 }
 
+async function reload() {
+  if (submitLoading.value) return
+  submitLoading.value = true
+  try {
+    await fetchData()
+    const row = flattenMenus(treeData.value).find(node => node.id === form.id)
+    if (!row) {
+      ElMessage.warning('菜单已不存在，请关闭编辑窗口')
+      return
+    }
+    openDialog(row)
+    apiRetry.value++
+    formRef.value?.clearValidate()
+  } finally {
+    submitLoading.value = false
+  }
+}
+
 async function handleSubmit() {
-  if (apiLoading.value || submitLoading.value) return
+  if (conflict.value || apiLoading.value || submitLoading.value) return
   await formRef.value?.validate()
   submitLoading.value = true
   try {
-    const { id, ...fields } = form
+    const { id, revision, ...fields } = form
     const changes = userStore.isSuperAdmin ? menuAPIChanges(originalAPIIds.value, selectedAPIIds.value) : {}
     const body = { ...fields, ...changes }
     if (id) {
-      await updateMenu(id, body)
+      await updateMenu(id, { ...body, revision })
     } else {
       await createMenu(body)
     }
     ElMessage.success('操作成功')
     dialogVisible.value = false
     await refreshMenus()
+  } catch (error) {
+    if (error instanceof ApiError && error.kind === 'conflict') {
+      conflict.value = true
+    }
   } finally {
     submitLoading.value = false
   }

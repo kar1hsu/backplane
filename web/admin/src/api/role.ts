@@ -11,6 +11,7 @@ interface RoleFields {
 
 export interface RoleRecord extends RoleFields {
   id: number
+  revision: number
   menus?: MenuNode[]
   created_at: string
   updated_at: string
@@ -25,7 +26,7 @@ export interface RolePreviewRecord extends RoleDetail {
 }
 
 export type CreateRoleBody = Pick<RoleFields, 'name' | 'code'> & Partial<Omit<RoleFields, 'name' | 'code'>> & { menu_ids?: number[] }
-export type UpdateRoleBody = Partial<Omit<RoleFields, 'code'>>
+export type UpdateRoleBody = Partial<Omit<RoleFields, 'code'>> & { revision: number }
 
 export function getRoleList(params: PageQuery, signal?: AbortSignal) {
   return request.get<PageResult<RoleRecord>>('/admin/roles', { params, signal })
