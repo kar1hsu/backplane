@@ -4,13 +4,25 @@
 
 English | [简体中文](README.md)
 
-Backplane is a modular Go admin framework. All applications share one Go module and run on a single server under one Docker Compose project. You can build and update API and Admin separately. The backend uses Gin, GORM, Casbin, and JWT. The Admin binary embeds the Vue 3 panel.
+**A modular Go foundation for building applications faster.**
 
-It provides the infrastructure most admin projects repeatedly rebuild: users and roles, button-level RBAC, automatic policy synchronization, runtime settings, operation auditing, task queues, file uploads, and Docker deployment. Keep the foundation and focus on your business modules.
+Backplane is a full-stack framework for Go and Vue 3. Build your Gin API, Vue admin panel, and background jobs in one repository. The admin panel comes with sign-in, role-based permissions, runtime settings, and audit logs so you can start with your first business feature.
 
-This guide covers Backplane 2.0.0 and its Element Plus admin panel. It includes profile management, user filters, role copying, permission previews, menu-to-API bindings, setting history, dictionary reference checks, and login auditing. The dashboard shows system status and queue backlogs according to the current user’s permissions.
+Use [`make dev`](#local-development) for local development and [Docker Compose](#docker-compose) to deploy on a single server. API and Admin share one Go module and can be built and deployed independently. The Admin binary includes the compiled Vue app.
 
-`main` is the default branch. Development for this version takes place on `2.0.0`. The [`1.0.0` archive](https://github.com/kar1hsu/backplane/tree/1.0.0) preserves the complete previous codebase and deployment documentation for reference. The current version is still under development; start with an empty database as described below.
+[Applications](#applications) · [Screenshots](#screenshots) · [Build a module](#build-your-business-module) · [Project layout](#project-layout) · [Development and operations](#development-and-operations-commands)
+
+## Applications
+
+| Application | What it does | Where to start |
+| --- | --- | --- |
+| API | Serves your client-facing endpoints. Includes health checks and an optional file upload example. | [Gin routes](apps/api/internal/router/router.go) |
+| Admin | Manages users, roles, menus, settings, and data dictionaries. Shows audit logs and task activity. | [Admin routes](apps/admin/internal/router/router.go) · [Vue app](web/admin/src) |
+| Scheduler | Evaluates cron schedules in the configured time zone and enqueues due tasks in Redis. | [Schedules](internal/task/schedules.go) · [Job registration](apps/scheduler/internal/handler) |
+| Worker | Consumes queued tasks, runs your handlers, and records each attempt. | [Task handlers](apps/worker/internal/handler) |
+| Migrate | Runs SQL migrations once at startup. On first install, it initializes permissions, built-in settings, and the admin account. | [Schema and seed SQL](apps/migrate/internal/migration/sql) |
+
+Operation log cleanup shows how the apps work together. Every day at `02:00` in the system time zone, Scheduler enqueues the job. A Worker reads the retention period (`log.operation_retain_days`) configured in Admin and deletes expired records. The default value of `0` skips deletion. [Task Operations](#dashboard-and-task-operations) shows how many records were deleted or why the run was skipped.
 
 ## Screenshots
 
@@ -24,6 +36,9 @@ The screenshots show a fresh installation with sample users, roles, settings, an
 | --- | --- |
 | ![A pending task with no worker listening](docs/images/task-alert-element-plus.png) | ![Deleted row counts and skipped cleanups](docs/images/task-executions-element-plus.png) |
 
+<details>
+<summary>More screenshots of settings, data dictionaries, permissions, and audit logs</summary>
+
 | Runtime settings | Data dictionaries |
 | --- | --- |
 | ![Runtime settings list](docs/images/settings-element-plus.png) | ![Data dictionary list](docs/images/dictionaries-element-plus.png) |
@@ -31,9 +46,6 @@ The screenshots show a fresh installation with sample users, roles, settings, an
 | Edit a setting | Manage dictionary items |
 | --- | --- |
 | ![Runtime settings editor](docs/images/settings-edit-element-plus.png) | ![Data dictionary item editor](docs/images/dictionary-items-element-plus.png) |
-
-<details>
-<summary>View bulk edits, dictionary references, permissions, and logs</summary>
 
 | Edit multiple settings | Impact of dictionary changes |
 | --- | --- |
@@ -59,24 +71,22 @@ The screenshots show a fresh installation with sample users, roles, settings, an
 
 ## Core Features
 
-- **Authentication and security:** JWT sessions, token blacklist, bcrypt password hashing, and login throttling.
-- **RBAC:** Casbin route authorization with directory, menu, and button permissions plus path-parameter matching.
-- **Privilege guards:** every request is authorized against the user's enabled roles in the database, so changes apply immediately. Only a super admin can grant the super-admin role or bind APIs to menus; other admins can only grant menus they hold and cannot change their own roles or status.
-- **Automatic policy sync:** assigning menus to a role maintains the matching Casbin policies from linked APIs.
-- **System management** covers users, roles, menus, APIs, and data dictionaries. Each dictionary groups options with a stored value, display label, sort order, and enabled status.
-- **Audit logs** separate login and logout events from admin operations. Each log has its own viewing and export permissions. Filter by account, IP, time, result, and keyword. Operation details show field changes for settings, dictionaries, and grants.
-- **Runtime settings** support group, keyword, and status filters, plus individual and bulk edits. Each setting keeps its original key and value type. Admin publishes enabled settings to Redis for services to read by key.
-- **Tasks** use Asynq for immediate, delayed, and unique jobs. Scheduler submits cron jobs and Workers consume queues. The read-only monitor shows live instances, backlog alerts, recent attempts, and failure reasons.
-- **File uploads** support local storage, date folders, randomized filenames, size limits, and MIME validation. The demo is off by default. You can enable file reads independently. [File Uploads and Access](#file-uploads-and-access)
-- **Delivery and deployment:** embedded frontend, MySQL / PostgreSQL support, and Docker Compose.
+- **Business APIs** use Gin routes. Each module can register its own URL prefix. The optional [file upload example](#file-uploads-and-access) checks size and MIME type and stores files locally in dated folders with random names. Uploads are off by default. File serving can be enabled separately.
+- **Admin authentication and authorization** include JWT sessions, token revocation, bcrypt password hashing, and login throttling. Casbin checks HTTP methods and paths, including route parameters. Assigning menus and buttons to a role synchronizes the associated API permissions.
+- **Access management** includes user filters, role copying, permission previews, and a summary of changes before you save an assignment. Each request checks the user's enabled roles. Only super admins can grant the super-admin role or bind APIs to menus. Other admins can assign only menus they hold and cannot change their own roles or status.
+- **Runtime settings and data dictionaries** support filtering by group, keyword, and status, plus individual and bulk edits. Keys and types are fixed at creation. Select fields use dictionary entries with labels, stored values, sort order, and an enabled flag. Review affected settings before saving a dictionary.
+- **Audit logs** separate sign-in and sign-out events from admin operations. Each log has its own viewing and CSV export permissions. Filter by account, IP, time, result, or keyword and compare changes to settings, dictionaries, and permissions.
+- **Background jobs and scheduling** use Asynq and Redis. Worker and Scheduler support multiple replicas. Scheduler deduplicates jobs by scheduled occurrence. The dashboard shows system health and queue backlogs according to the user's permissions. Task Operations shows live instances, backlog alerts, recent attempts, and failure reasons.
 
 ## Tech Stack
 
 | Backend | Frontend | Infrastructure |
 | --- | --- | --- |
-| Go · Gin · GORM · Casbin · JWT | Vue 3 · Element Plus · Vite · Pinia | MySQL / PostgreSQL · Redis · Asynq · Docker |
+| Go · Gin · GORM · Casbin · JWT | Vue 3 · Element Plus · Vite · Pinia | PostgreSQL / MySQL · Redis · Asynq · Docker Compose |
 
-## Run in 3 Minutes
+## Quick Start
+
+This guide covers Backplane 2.0.0. The default branch is `main` and development takes place on `2.0.0`. The [1.0.0 archive](https://github.com/kar1hsu/backplane/tree/1.0.0) preserves the previous code and deployment guide. **Version 2.0.0 is under development. Start with an empty database.** The [local development setup](#local-development) provisions isolated PostgreSQL and Redis services for you.
 
 ### Docker Compose
 
@@ -204,11 +214,15 @@ Install Go 1.25+, Node.js 22.6+, and Docker Compose. Run these commands from the
 
 ```bash
 make dev
-# Also start queue consumers and scheduled jobs
+```
+
+To include Worker and Scheduler, use this command instead.
+
+```bash
 make dev DEV_ARGS='--worker --scheduler'
 ```
 
-This starts isolated PostgreSQL and Redis services, applies SQL migrations, and launches API, Admin, and Vite. Change the default ports in `tmp/dev/.env`, created on the first run.
+Both commands start isolated PostgreSQL and Redis services, apply SQL migrations, and launch API, Admin, and Vite. Change the default ports in `tmp/dev/.env`, created on the first run.
 
 | Service | Address or port |
 | --- | --- |
@@ -294,11 +308,40 @@ Compose mounts `UPLOAD_DIR` from `deploy/.env` at `/app/storage/uploads`. Set `S
 
 ## Build Your Business Module
 
-API and Admin each enter their own `internal/app.Run` from `main.go`. Each reads its configuration, opens its logger, database pool and Redis client, and passes those dependencies to its routes and handlers. API serves health checks and an optional upload demo. Admin wires JWT, Casbin, auditing, runtime settings, and data dictionaries. Each application drains its HTTP requests before closing its resources.
+### Add your first API endpoint
 
-Services read settings through `internal/setting`. For example, the upload handler uses `site.resource_domain` to build resource URLs. Admin exposes `/admin/configs` and `/admin/dictionaries` for management. The panel sends the record revision with edits and reports concurrent changes. A dictionary and its items are saved in one transaction. Item values are unique and case-sensitive within each dictionary.
+Start with a public product list. In `RegisterRoutes` in the [API router](apps/api/internal/router/router.go), add the following code just after `rg.GET("/ready", healthHandler.Ready)`. Placing it before the upload check keeps the endpoint available when uploads are disabled.
 
-A module only needs to implement `server.Module`:
+```go
+rg.GET("/products", func(c *gin.Context) {
+	response.OK(c, []gin.H{{"id": 1, "name": "Notebook"}})
+})
+```
+
+Run `make dev` from the repository root. If it is already running, stop it with `Ctrl-C` and start it again. From a second terminal, call the API on its default development port.
+
+```bash
+curl http://127.0.0.1:18080/api/products
+```
+
+```json
+{"code":0,"message":"success","data":[{"id":1,"name":"Notebook"}]}
+```
+
+This example returns static data. Add authentication middleware in API for endpoints that require a signed-in user. Admin's JWT and Casbin policies apply only to the admin service.
+
+### Connect the database and the admin panel
+
+1. **Define the schema and queries.** Add tables to `apps/migrate/internal/migration/sql/<dialect>/schema/0001_init.sql`. Put `-- +statement` on its own line between statements. During development, edit the initialization SQL directly and verify changes on a fresh database. The migration ledger checks previously applied files by checksum. Put shared models and queries in [`internal/model`](internal/model) and [`internal/repository`](internal/repository).
+2. **Implement the endpoints.** Replace the static list with a handler, service, and repository under `apps/api/internal`. Register administrative actions such as publishing a product in [Admin's protected route group](apps/admin/internal/router/router.go) to reuse authorization and auditing.
+3. **Add the admin pages.** Build the list and editor in [`web/admin/src`](web/admin/src), then register the [Vue routes](web/admin/src/router/index.ts). Add the admin endpoints, menus, buttons, and bindings to the [RBAC bootstrap SQL](apps/migrate/internal/migration/sql/common/bootstrap/rbac.sql).
+4. **Check permissions.** Give a regular role access to the product list. Verify that the user can view products and cannot publish them. Grant the publish button permission and verify that the same request now succeeds. Admin synchronizes the corresponding Casbin policies when you assign menus.
+
+### Register modules and pass dependencies
+
+API and Admin each call their own `internal/app.Run` from `main.go`. Each reads its configuration, sets up logging, opens a database pool and a Redis client, and passes these dependencies to its routes and handlers. Both drain HTTP requests before closing their connections.
+
+The built-in API module uses the `/api` prefix. For a separate prefix, implement [`server.Module`](internal/server/server.go) and call `app.Run(ctx, *cfgFile, yourmodule.New())` in [`apps/api/main.go`](apps/api/main.go). Returning `"catalog"` from `Name()` mounts the module at `/catalog`.
 
 ```go
 type Module interface {
@@ -307,23 +350,9 @@ type Module interface {
 }
 ```
 
-Routes added in `RegisterRoutes` in `apps/api/internal/router` belong to the `/api` group. Register modules with their own route prefixes in `apps/api/main.go`.
+If your module needs a database or Redis, pass the existing connections to its constructor during [API startup](apps/api/internal/app/app.go), then register the module with `router.New`.
 
-```go
-if err := app.Run(ctx, *cfgFile, yourmodule.New()); err != nil {
-	log.Fatal(err)
-}
-```
-
-If a module needs the database or Redis, pass the service's connections to its constructor in `apps/api/internal/app` and register the module with `router.New`.
-
-Recommended workflow:
-
-1. Register routes in `apps/api` or `apps/admin`. Add handlers and business logic under that service's `internal/handler` and `internal/service`.
-2. Place service-specific queries in its `internal/repository`. Keep shared table models and queries in the repository-level `internal/model` and `internal/repository`.
-3. Define the database schema in `apps/migrate/internal/migration/sql/<dialect>/schema/0001_init.sql` and built-in permissions in `common/bootstrap/rbac.sql`. During development, maintain these complete definitions and verify them against an empty database. The ledger records versions and checksums, so rebuild development databases after changing initialization files. Separate SQL statements with a line containing `-- +statement`.
-4. Add the admin page, route, menu, and permission identifiers.
-5. Link APIs to menus so role assignment can synchronize Casbin policies automatically.
+Services read settings by key through [`internal/setting`](internal/setting). For example, the upload handler reads `site.resource_domain` to build resource URLs. Admin manages settings and dictionaries through `/admin/configs` and `/admin/dictionaries` and publishes enabled settings to Redis. The panel submits record revisions and prompts users to reload after concurrent edits. A dictionary and its items are saved in one transaction. Item values are unique and case-sensitive within a dictionary.
 
 ### Users and Role Permissions
 

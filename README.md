@@ -4,13 +4,25 @@
 
 简体中文 | [English](README.en-US.md)
 
-Backplane 是一个可以直接用于业务开发的 Go 模块化后台管理框架。所有应用共用一个 Go 模块，在同一台服务器上使用一套 Docker Compose 部署。API 和 Admin 可分别构建和更新。后端使用 Gin、GORM、Casbin 和 JWT，Vue 3 管理页面通过 Go `embed` 打包进 Admin 二进制。
+**Go 全栈快速开发框架**
 
-它已经准备好后台项目最常见、也最容易重复造轮子的部分：用户与角色、按钮级 RBAC、权限策略自动同步、运行时系统配置、操作审计、任务队列、文件上传和 Docker 部署。你可以保留这些基础能力，把精力放在自己的业务模块上。
+Backplane 将 Gin 业务 API、Vue 3 管理后台和异步任务放在同一仓库。管理端内置登录、角色权限、系统配置和审计日志，新项目可以直接从第一个业务模块开始开发。
 
-本文对应 Backplane 2.0.0，管理端使用 Element Plus。本版支持个人中心、用户筛选、角色复制、权限预览、菜单关联 API、配置变更记录、字典引用检查和登录审计。控制台按权限显示系统状态和任务积压。
+用 [`make dev`](#本地开发) 启动本地开发环境，用 [Docker Compose](#docker-compose) 在单台服务器上部署。API 和 Admin 共用一个 `go.mod`，可以独立构建和部署。Vue 管理端嵌入 Admin 二进制文件。
 
-`main` 为主分支，`2.0.0` 为当前版本的开发分支。[`1.0.0` 归档](https://github.com/kar1hsu/backplane/tree/1.0.0) 完整保留旧版代码和部署文档，仅作留档。当前版本仍处于开发阶段，首次使用需按下文初始化空库。
+[应用分工](#应用分工) · [界面预览](#界面预览) · [开始写业务](#开始写业务) · [项目结构](#项目结构) · [开发和运维命令](#开发和运维命令)
+
+## 应用分工
+
+| 应用 | 用途 | 从这里开始 |
+| --- | --- | --- |
+| API | 为客户端提供业务接口。内置健康检查和可选的文件上传示例。 | [Gin 路由](apps/api/internal/router/router.go) |
+| Admin | 管理用户、角色、菜单、配置和字典，查看日志和任务状态。 | [管理接口](apps/admin/internal/router/router.go) · [Vue 页面](web/admin/src) |
+| Scheduler | 按配置时区解析 Cron 计划，将到期任务投递到 Redis 队列。 | [调度计划](internal/task/schedules.go) · [任务注册](apps/scheduler/internal/handler) |
+| Worker | 从队列消费任务，执行业务逻辑并记录每次执行结果。 | [任务处理器](apps/worker/internal/handler) |
+| Migrate | 启动时执行一次 SQL 迁移，首次安装时初始化权限、系统配置和管理员账号。 | [建表与初始化 SQL](apps/migrate/internal/migration/sql) |
+
+以操作日志清理为例，Scheduler 每天按系统时区在 `02:00` 投递任务，Worker 读取管理端设置的保留天数 `log.operation_retain_days` 并清理过期记录。默认值为 `0`，Worker 会跳过清理。你可以在[任务运维](#控制台与任务运维)查看删除条数或跳过原因。
 
 ## 界面预览
 
@@ -24,6 +36,9 @@ Backplane 是一个可以直接用于业务开发的 Go 模块化后台管理框
 | --- | --- |
 | ![任务积压却没有 Worker 监听](docs/images/task-alert-element-plus.png) | ![日志清理实际删除条数和跳过原因](docs/images/task-executions-element-plus.png) |
 
+<details>
+<summary>查看更多截图，包括系统配置、数据字典、权限管理和日志</summary>
+
 | 系统配置 | 数据字典 |
 | --- | --- |
 | ![系统配置列表](docs/images/settings-element-plus.png) | ![数据字典列表](docs/images/dictionaries-element-plus.png) |
@@ -31,9 +46,6 @@ Backplane 是一个可以直接用于业务开发的 Go 模块化后台管理框
 | 编辑配置 | 管理字典条目 |
 | --- | --- |
 | ![系统配置编辑抽屉](docs/images/settings-edit-element-plus.png) | ![数据字典条目编辑](docs/images/dictionary-items-element-plus.png) |
-
-<details>
-<summary>查看批量编辑、字典引用、权限管理和日志</summary>
 
 | 批量编辑配置 | 字典变更影响 |
 | --- | --- |
@@ -59,24 +71,22 @@ Backplane 是一个可以直接用于业务开发的 Go 模块化后台管理框
 
 ## 核心功能
 
-- **认证与安全**：JWT 登录、Token 黑名单、密码 bcrypt 加密、登录失败限流。
-- **RBAC 权限**：Casbin 路由鉴权，支持目录、菜单、按钮三级权限和路径参数匹配。
-- **防越权**：每次请求按数据库中启用的角色鉴权，改动即时生效；只有超级管理员能授予超级管理员角色、配置菜单关联的 API；其他管理员只能分配自己拥有的菜单，也不能修改自己的角色与状态。
-- **权限自动同步**：角色分配菜单后，根据菜单关联的 API 自动维护 Casbin Policy。
-- **系统管理**支持用户、角色、菜单、API 和数据字典管理。字典按分类维护选项的存储值、显示标签、排序和启停状态。
-- **日志审计**将登录、登出事件与后台操作分开记录。两类日志可分别授权查看和导出，支持按账号、IP、时间、结果和关键词筛选。操作详情可对比配置、字典和授权等字段的变更。
-- **系统配置**支持按分组、关键词和启停状态筛选，支持单项和批量编辑。配置键和值类型在创建时确定。Admin 刷新 Redis 中已启用的配置，业务服务按键读取。
-- **任务系统**使用 Asynq 处理即时、延迟和唯一任务。Scheduler 按 Cron 计划投递，Worker 消费队列。只读运维页可查看在线实例、积压告警、最近执行和失败原因。
-- **文件上传**支持本地存储、日期目录、随机文件名、大小和 MIME 校验。上传演示默认关闭，可单独开启文件读取。[文件上传与访问](#文件上传与访问)
-- **交付与部署**：前端嵌入 Go 二进制，支持 MySQL / PostgreSQL 和 Docker Compose。
+- **业务 API** 使用 Gin 路由，支持按模块注册独立的路径前缀。可选的[文件上传示例](#文件上传与访问)按日期存储文件，随机生成文件名，校验大小和 MIME 类型。上传默认关闭，文件读取可以单独启用。
+- **管理端认证与授权** 使用 JWT、令牌黑名单、bcrypt 密码哈希和登录失败限流。Casbin 按请求方法和路径校验接口权限，支持路径参数。给角色分配菜单和按钮时，系统会自动同步关联接口的授权。
+- **权限管理** 支持按条件筛选用户、复制角色、预览权限和对比分配变更。每次请求都检查当前启用的角色。只有超级管理员能授予超级管理员角色或绑定菜单与 API。普通管理员只能分配自己拥有的菜单，不能修改自己的角色和状态。
+- **系统配置与数据字典** 支持按分组、关键词和状态筛选配置，单项或批量编辑。配置键和类型在创建后固定。单选配置引用字典，字典项可设置显示标签、存储值、排序和启停状态。保存字典前可以查看受影响的配置。
+- **日志审计** 分开记录登录、登出事件和管理操作，可分别授权查看和导出 CSV。支持按账号、IP、时间、结果和关键词筛选，详情可对比配置、字典和授权的变更。
+- **异步任务与定时调度** 使用 Asynq 和 Redis。Worker 和 Scheduler 支持多副本，同一计划按触发时间去重。控制台按权限显示系统状态和队列积压，任务运维页提供在线实例、积压告警、最近执行和失败原因。
 
 ## 技术栈
 
 | 后端 | 前端 | 基础设施 |
 | --- | --- | --- |
-| Go · Gin · GORM · Casbin · JWT | Vue 3 · Element Plus · Vite · Pinia | MySQL / PostgreSQL · Redis · Asynq · Docker |
+| Go · Gin · GORM · Casbin · JWT | Vue 3 · Element Plus · Vite · Pinia | PostgreSQL / MySQL · Redis · Asynq · Docker Compose |
 
-## 3 分钟运行
+## 快速开始
+
+本文对应 Backplane 2.0.0。默认分支为 `main`，开发分支为 `2.0.0`。[1.0.0 归档](https://github.com/kar1hsu/backplane/tree/1.0.0) 保留上一版代码和部署文档。**2.0.0 仍在开发中，首次安装请使用空库。** [本地开发](#本地开发)会自动准备独立的 PostgreSQL 和 Redis。
 
 ### Docker Compose
 
@@ -204,11 +214,15 @@ Compose 将共享的 `app_logs` 卷挂载到 `/app/logs/`。Worker 和 Scheduler
 
 ```bash
 make dev
-# 同时启动队列消费和定时调度
+```
+
+需要同时启动 Worker 和 Scheduler 时，改用以下命令。
+
+```bash
 make dev DEV_ARGS='--worker --scheduler'
 ```
 
-该入口准备独立的 PostgreSQL 和 Redis，执行 SQL 迁移，再启动 API、Admin 和 Vite。默认端口如下，可在首次运行生成的 `tmp/dev/.env` 中修改。
+两种启动方式都会准备独立的 PostgreSQL 和 Redis，执行 SQL 迁移，再启动 API、Admin 和 Vite。默认端口如下，可在首次运行生成的 `tmp/dev/.env` 中修改。
 
 | 服务 | 地址或端口 |
 | --- | --- |
@@ -294,11 +308,40 @@ Compose 通过 `deploy/.env` 的 `UPLOAD_DIR` 挂载到 `/app/storage/uploads`�
 
 ## 开始写业务
 
-API 和 Admin 从各自的 `main.go` 进入本服务的 `internal/app.Run`。启动代码读取配置，创建日志、数据库连接池和 Redis 客户端，并将依赖交给本服务的路由和处理器。API 提供健康检查和可选的上传演示，Admin 提供 JWT、Casbin、审计、系统配置和数据字典管理。服务收到退出信号后会停止接收新请求，等待进行中的请求结束，再关闭自己的连接。
+### 添加第一个 API
 
-运行时配置通过 `internal/setting` 读取。例如，上传处理器读取 `site.resource_domain` 生成资源地址。配置和字典的管理接口位于 Admin 的 `/admin/configs` 和 `/admin/dictionaries`。后台编辑时提交记录版本，遇到并发修改会提示重新加载。字典分类与全部子项在同一事务内保存，子项的存储值在分类内唯一并区分大小写。
+以公开的商品列表为例。在 [API 路由](apps/api/internal/router/router.go) 的 `RegisterRoutes` 中，紧接着 `rg.GET("/ready", healthHandler.Ready)` 添加以下代码。放在上传开关判断之前，关闭上传时也能访问这个接口。
 
-一个模块只需要实现 `server.Module`：
+```go
+rg.GET("/products", func(c *gin.Context) {
+	response.OK(c, []gin.H{{"id": 1, "name": "Notebook"}})
+})
+```
+
+在仓库根目录运行 `make dev`。如果开发环境已启动，先按 `Ctrl-C` 停止并重新启动，再从另一个终端请求默认的开发端口。
+
+```bash
+curl http://127.0.0.1:18080/api/products
+```
+
+```json
+{"code":0,"message":"success","data":[{"id":1,"name":"Notebook"}]}
+```
+
+这个例子只返回固定数据。需要登录的业务接口应在 API 内接入自己的鉴权中间件。Admin 的 JWT 和 Casbin 规则只作用于管理端。
+
+### 接入业务数据和管理页面
+
+1. **定义表和查询。** 在 `apps/migrate/internal/migration/sql/<dialect>/schema/0001_init.sql` 中定义表，SQL 语句之间用单独一行 `-- +statement` 分隔。开发阶段直接维护完整的初始化 SQL。已执行的文件有校验和，修改后请用新的空库验证。共用模型和查询放在 [`internal/model`](internal/model) 和 [`internal/repository`](internal/repository)。
+2. **实现接口。** 在 `apps/api/internal` 下按需添加处理器、业务逻辑和数据查询，用数据库查询结果替换示例中的固定列表。将商品上架、下架等管理操作注册到 [Admin 受保护的路由组](apps/admin/internal/router/router.go)，复用鉴权与审计。
+3. **添加管理页面。** 在 [`web/admin/src`](web/admin/src) 实现列表与编辑页，注册 [Vue 路由](web/admin/src/router/index.ts)。在 [权限初始化 SQL](apps/migrate/internal/migration/sql/common/bootstrap/rbac.sql) 中登记管理接口、菜单、按钮和关联关系。
+4. **验证授权。** 给普通角色分配商品列表菜单，确认该角色能查看列表。再授予上架按钮权限，验证关联接口从拒绝访问变为可用。分配菜单时，系统会同步对应的 Casbin 策略。
+
+### 模块注册与依赖
+
+API 和 Admin 从各自的 `main.go` 进入 `internal/app.Run`，读取配置，初始化日志、数据库连接池和 Redis 客户端，再将依赖传给路由和处理器。退出时先等待进行中的 HTTP 请求结束，再关闭连接。
+
+内置 API 模块使用 `/api` 前缀。需要独立前缀时，实现 [`server.Module`](internal/server/server.go)，在 [`apps/api/main.go`](apps/api/main.go) 调用 `app.Run(ctx, *cfgFile, yourmodule.New())`。`Name()` 返回 `"catalog"` 时，模块的路由组前缀是 `/catalog`。
 
 ```go
 type Module interface {
@@ -307,23 +350,9 @@ type Module interface {
 }
 ```
 
-在 `apps/api/internal/router` 的 `RegisterRoutes` 中添加的接口属于 `/api` 路由组。需要独立路由前缀的模块可以在 `apps/api/main.go` 中一同注册。
+如果模块依赖数据库或 Redis，可以在 [API 启动代码](apps/api/internal/app/app.go) 中将已有连接传给模块构造函数，再将模块传给 `router.New`。
 
-```go
-if err := app.Run(ctx, *cfgFile, yourmodule.New()); err != nil {
-	log.Fatal(err)
-}
-```
-
-如果新模块需要数据库或 Redis，在 `apps/api/internal/app` 中将本服务已有的连接传给模块构造函数，再将模块传给 `router.New`。
-
-推荐的开发顺序：
-
-1. 在 `apps/api` 或 `apps/admin` 中注册路由，在对应服务的 `internal/handler` 和 `internal/service` 中实现处理器及业务逻辑。
-2. 服务专用的查询放在该服务的 `internal/repository`，共用的表模型和查询放在仓库的 `internal/model` 和 `internal/repository`。
-3. 数据库结构定义在 `apps/migrate/internal/migration/sql/<dialect>/schema/0001_init.sql`，内置权限定义在 `common/bootstrap/rbac.sql`。开发阶段直接维护完整初始化定义，并用空库验收；数据库记录版本和校验和，修改初始化文件后需重建开发库。`-- +statement` 单独成行分隔 SQL 语句。
-4. 在管理端添加页面、路由、菜单和权限标识。
-5. 为菜单关联 API，角色授权时会自动同步对应的 Casbin Policy。
+业务服务通过 [`internal/setting`](internal/setting) 按键读取配置。例如，上传处理器读取 `site.resource_domain` 来生成资源地址。Admin 通过 `/admin/configs` 和 `/admin/dictionaries` 管理配置与字典，并将已启用的配置同步到 Redis。后台编辑时提交记录版本，遇到并发修改会提示重新加载。字典分类与全部子项在同一事务内保存，子项的存储值在分类内唯一并区分大小写。
 
 ### 用户管理与角色授权
 
